@@ -1,0 +1,14 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Local environment & cloud credentials (never commit)
+.env*
+firebase-applet-config.json
+.firebaserc
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
