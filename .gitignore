@@ -12,6 +12,7 @@ build/
 .next/
 .turbo/
 coverage/
+*.tsbuildinfo
 
 # Python
 __pycache__/

@@ -1,0 +1,50 @@
+# Feature Spec: Fantasy Fitness v1 MVP
+
+- **Slug:** `fantasy-fitness-mvp`
+- **Status:** `In Progress`
+- **Milestone:** `Milestone 1 -> Milestone 3`
+- **PR Strategy:** `Stacked PRs` (`01 -> 05`)
+- **Owner / PR(s):** `stack/mvp/01-docs-scaffold` (Slice 1)
+
+## 1. Problem & Goal
+
+Build an ESPN Fantasy Football-inspired private-league fitness app where friends connect watches (starting with an Apple Watch Shortcuts beta webhook on a mobile-first web PWA) and compete across a configurable ~16-week season using universal, anti-gaming watch metrics plus a Weekly Ally Flex pick.
+
+## 2. Scope & Non-Goals
+
+- **In Scope:**
+  - Google Sign-In + private invite-only leagues (4–12 players, configurable dates/weeks, commissioner scoring ruleset)
+  - Weekly 1v1 matchups (League Median ghost for odd player counts, 24–36h Stat Correction window, playoffs + Toilet Bowl)
+  - Own universal metrics (Steps, Sleep bell curve, Weekly Zone 2 Minutes, Active Minutes & Workouts, Consistency Streak, optional 28-day Cardio Trend) + Weekly Ally Flex Pick (cannot pick self or current week's opponent)
+  - Normalized `WearableConnector` + iPhone Apple Shortcuts webhook beta + Manual (badged) & Demo Watch Simulator
+  - Mobile-first ESPN-style PWA + audited `firestore.rules` + Cloud Run deploy
+- **Out of Scope:** Friend-drafting rosters, trades/waivers, native App Store apps, Garmin enterprise OAuth.
+
+## 3. Behavior, Interfaces & Edge Cases
+
+- **Anti-Manipulation on Ally Flex:** `validateAllyFlexPick` rejects `targetUserId === pickerId`, `targetUserId === opponentUserId`, non-members, and picks submitted after week lock. In 2-player leagues (`memberIds.length <= 2`), no eligible non-opponent ally exists, so Ally Flex is cleanly skipped/disabled.
+- **Idempotent Watch Ingestion:** Re-running an Apple Shortcut or retrying a webhook request with the same `(uid, source, localDate)` or `(uid, source, externalWorkoutId)` updates/upserts cleanly without double-counting points.
+- **League Timezone & DST:** Weeks compute boundaries in the league's IANA timezone, handling 23h/25h DST transitions without dropping Sunday night or Monday morning workouts.
+
+## 4. PR Stack Breakdown
+
+| Slice | Branch | Base Branch | Focused Scope | Independent Acceptance Check |
+| :--- | :--- | :--- | :--- | :--- |
+| `01` | `stack/mvp/01-docs-scaffold` | `main` | Finalize PRD, ADR-0001, Architecture, Spec + npm/bun TS workspaces (`scoring-engine`, `connectors`, `api`, `web`) + Dependabot + `validateAllyFlexPick` fail-if-broken tests | `bun run lint && bun run typecheck && bun run test && bun run build` + green native CI |
+| `02` | `stack/mvp/02-scoring-engine` | `main` *(after 01 merges)* | Pure `packages/scoring-engine`: Steps/Sleep/Zone2/Active/Streak/Cardio curves, Ally Flex resolution, league-TZ DST bucketing, round-robin + median schedule, stat corrections, playoffs | Fail-if-broken Vitest suite covering curves, caps, DST, tiebreakers, and Ally Flex manipulation |
+| `03` | `stack/mvp/03-connectors-ingest` | `main` *(after 02 merges)* | `packages/connectors` + `apps/api`: Apple Shortcuts webhook + personal revocable token, Manual & Simulator adapters, idempotent ingest + server-authoritative matchup scoring tests | API integration tests proving idempotency, token revocation, and forged-score rejection |
+| `04` | `stack/mvp/04-leagues-rules` | `main` *(after 03 merges)* | Private league CRUD, revocable invites, commissioner ruleset versioning, Ally Flex lock endpoint, Firebase Auth token verification, audited `firestore.rules` (>= 4/5) | API & rules audit tests proving cross-league IDOR denial and immutable past rulesets |
+| `05` | `stack/mvp/05-web-mvp-deploy` | `main` *(after 04 merges)* | ESPN-style React + Vite PWA (`Live Matchup Scoreboard`, `Standings & Playoff Bracket`, `League & Commissioner`, `Apple Watch Shortcut Setup & Ledger`), browser E2E, Cloud Run deploy | `browser` interactive QA + live Cloud Run health/auth check |
+
+## 5. Fail-if-Broken Test Plan & Acceptance Criteria (Slice 1)
+
+- [x] `validateAllyFlexPick` rejects picking self -> breaks if self-check removed (`packages/scoring-engine/src/ally-flex.test.ts`)
+- [x] `validateAllyFlexPick` rejects picking current week's opponent -> breaks if anti-manipulation check removed
+- [x] `validateAllyFlexPick` rejects non-league targets & 2-player league edge case -> breaks if membership check removed
+- [x] `apps/api` server handles `/healthz` cleanly and binds safely -> tested in `apps/api/src/server.test.ts`
+- [x] Native GitHub CI (`Checks`: lint, typecheck, tests, build) passes cleanly
+
+## 6. Assumptions (Autonomous Defaults)
+
+- Weekly Ally Flex picks are non-exclusive in v1 (multiple managers can back the same non-opponent teammate, maximizing social cheering without needing waiver-order drafts).
+- Sleep uses a sweet-spot bell curve (`7–9h` max) and Zone 2 minutes use weekly aggregation (`0.15 pt/min`, `180 min/wk` cap) so weekend long runs and mid-week workouts are equally rewarded.
