@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 2 — Core Scoring & Matchup Engine (`in_progress` — `stack/mvp/02-scoring-engine`)
-- **Next Up:** Milestone 3 — Connectors, Private Leagues, Web PWA & Cloud Run Deploy (`stack/mvp/03-connectors-ingest`)
+- **Active Milestone:** Milestone 3 — Connectors, Private Leagues, Web PWA & Deploy (`in_progress` — `stack/mvp/03-connectors-ingest`)
+- **Next Up:** `stack/mvp/04-leagues-rules` (Private leagues, Firestore Enterprise, & audited rules)
 
 ---
 
@@ -23,12 +23,12 @@
 - [x] Record tech stack decision in `docs/adr/0001-tech-stack.md` and update `docs/ARCHITECTURE.md`
 - [x] Scaffold TypeScript workspaces (`bun` + Node 22 + Biome + Vitest) with fail-if-broken tests (`f55ef4f`)
 
-## Milestone 2: Core Scoring & Matchup Engine (`in_progress` — Slice 2)
+## Milestone 2: Core Scoring & Matchup Engine (`done` — PR #12)
 
-- [x] Implement pure `packages/scoring-engine` (Steps, Sleep bell curve, Zone 2, Active Mins, Streak, Cardio Trend, Weekly Ally Flex, TZ/DST weeks, League Median, Stat Corrections, Playoffs)
+- [x] Implement pure `packages/scoring-engine` (Steps, Sleep bell curve, Zone 2, Active Mins, Streak, Cardio Trend, Weekly Ally Flex, TZ/DST weeks, League Median, Stat Corrections, Playoffs) (`70c09af`)
 
-## Milestone 3: Connectors, Private Leagues, Web PWA & Deploy (`planned` — Slices 3–5)
+## Milestone 3: Connectors, Private Leagues, Web PWA & Deploy (`in_progress` — Slice 3)
 
-- [ ] `stack/mvp/03-connectors-ingest`: Apple Shortcuts webhook + Simulator/Manual + idempotent API ingestion
+- [x] `stack/mvp/03-connectors-ingest`: Apple Shortcuts webhook + Simulator/Manual + idempotent API ingestion
 - [ ] `stack/mvp/04-leagues-rules`: Private leagues, invites, versioned rulesets, audited `firestore.rules`
 - [ ] `stack/mvp/05-web-mvp-deploy`: ESPN-style PWA, `browser` E2E QA, and Cloud Run deploy

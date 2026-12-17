@@ -20,6 +20,7 @@ Maintained by the **Metrics & Workflow Retro Team** ([`metrics-analyst`](../.age
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
 | 2026-12-17 | PR #2 (`chore/dev-lifecycle-harness`) | Single PR | 1 | 2 | Yes | No | Cleaned legacy PR #1 scaffold; added `AUTO_MERGE_ON_GREEN` + `bun` CI support |
 | 2026-12-17 | PR #5 (`stack/mvp/01-docs-scaffold`) | Stack 1/5 | 1 | 2 | Yes | No | Think Tank converged PRD/ADR/Spec + hardened `.gitignore`/`.gcloudignore` + TS workspace + 22 tests (`f55ef4f`) |
+| 2026-12-17 | PR #12 (`stack/mvp/02-scoring-engine`) | Stack 2/5 | 1 | 3 | Yes | No | Pure scoring curves, DST calendar, Ally Flex & playoffs; R2–R3 review caught 12-team Toilet Bowl & lexical tiebreak masking; 54 tests (`70c09af`) |
 
 ---
 
