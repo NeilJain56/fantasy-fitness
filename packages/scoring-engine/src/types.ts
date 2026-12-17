@@ -96,6 +96,7 @@ export type AllyFlexErrorCode =
   | "WEEK_LOCKED"
   | "INVALID_METRIC"
   | "PICKER_NOT_IN_LEAGUE"
+  | "PICKER_MISMATCH"
   | "TWO_PLAYER_LEAGUE_DISABLED"
   | "CANNOT_PICK_SELF"
   | "CANNOT_PICK_OPPONENT"
@@ -103,3 +104,143 @@ export type AllyFlexErrorCode =
 
 export type AllyFlexValidationResult =
   { ok: true; pick: AllyFlexPick } | { ok: false; code: AllyFlexErrorCode; reason: string };
+
+export type MatchupWindowStatus = "upcoming" | "live" | "correcting" | "final";
+
+export interface WeekWindow {
+  weekNumber: number;
+  startLocalDate: string;
+  endLocalDate: string;
+  localDates: string[];
+  windowStartUtc: string;
+  windowEndUtc: string;
+  allyPickLockUtc: string;
+  statCorrectionEndsAtUtc: string;
+  durationHours: number;
+}
+
+export interface CardioBaseline {
+  avgVo2Max?: number | undefined;
+  avgRestingHr?: number | undefined;
+}
+
+export interface DailyScoreBreakdown {
+  localDate: string;
+  source: string | null;
+  provenance: Provenance | null;
+  steps: number;
+  sleepMinutes: number;
+  zone2Minutes: number;
+  activeMinutes: number;
+  qualifyingWorkoutCount: number;
+  stepsPoints: number;
+  sleepPoints: number;
+  activePoints: number;
+  workoutBonusPoints: number;
+  isConsistencyDay: boolean;
+  dailyTotalPoints: number;
+}
+
+export interface WeeklyUserScoreBreakdown {
+  userId: string;
+  weekNumber: number;
+  rulesetVersion: number;
+  dailyBreakdowns: DailyScoreBreakdown[];
+  categories: Record<MetricCategory, number>;
+  consistencyStreakDays: number;
+  consistencyBonusPoints: number;
+  cardioTrendPoints: number;
+  ownTotalPoints: number;
+  resolvedDayCount: number;
+}
+
+export interface AllyFlexResolution {
+  valid: boolean;
+  pick: AllyFlexPick | null;
+  targetUserId: string | null;
+  metricCategory: MetricCategory | null;
+  points: number;
+  errorCode?: AllyFlexErrorCode | undefined;
+  reason?: string | undefined;
+}
+
+export interface MatchupSideScore {
+  userId: string;
+  isLeagueMedian: boolean;
+  ownBreakdown: WeeklyUserScoreBreakdown | null;
+  allyFlex: AllyFlexResolution;
+  irPassApplied: boolean;
+  irPassFloorPoints: number;
+  totalPoints: number;
+}
+
+export interface WeeklyMatchupResult {
+  weekNumber: number;
+  status: MatchupWindowStatus;
+  rulesetVersion: number;
+  home: MatchupSideScore;
+  away: MatchupSideScore;
+  homeWinProbability: number;
+  awayWinProbability: number;
+  provisionalWinnerId: string | null;
+  finalWinnerId: string | null;
+  isTie: boolean;
+}
+
+export interface ScheduledMatchup {
+  weekNumber: number;
+  homeUserId: string;
+  awayUserId: string;
+}
+
+export interface ScheduledWeek {
+  weekNumber: number;
+  matchups: ScheduledMatchup[];
+}
+
+export interface FinalizedMatchupSummary {
+  weekNumber: number;
+  homeUserId: string;
+  awayUserId: string;
+  homePoints: number;
+  awayPoints: number;
+  isFinal?: boolean | undefined;
+}
+
+export interface StandingsEntry {
+  rank: number;
+  userId: string;
+  wins: number;
+  losses: number;
+  ties: number;
+  gamesPlayed: number;
+  winPct: number;
+  pointsFor: number;
+  pointsAgainst: number;
+  pointDiff: number;
+  streak: string;
+}
+
+export interface PlayoffSeedMatchup {
+  bracket: "championship" | "toilet_bowl";
+  roundNumber: number;
+  weekNumber: number;
+  matchupId: string;
+  label: string;
+  homeSeed: number | null;
+  homeUserId: string | null;
+  awaySeed: number | null;
+  awayUserId: string | null;
+  byeUserId?: string | null | undefined;
+  winnerAdvancesToMatchupId?: string | null | undefined;
+  winnerSlot?: "home" | "away" | null | undefined;
+}
+
+export interface PlayoffBracketPlan {
+  playoffTeams: 4 | 6;
+  startWeek: number;
+  endWeek: number;
+  championshipSeeds: { seed: number; userId: string }[];
+  toiletBowlSeeds: { seed: number; userId: string }[];
+  matchups: PlayoffSeedMatchup[];
+}

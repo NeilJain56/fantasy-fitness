@@ -19,6 +19,7 @@ Maintained by the **Metrics & Workflow Retro Team** ([`metrics-analyst`](../.age
 | Date | PR / Stack | Strategy | Dev/QA Rounds | Review Rounds | 1st-Pass CI | Escalated? | Notes |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
 | 2026-12-17 | PR #2 (`chore/dev-lifecycle-harness`) | Single PR | 1 | 2 | Yes | No | Cleaned legacy PR #1 scaffold; added `AUTO_MERGE_ON_GREEN` + `bun` CI support |
+| 2026-12-17 | PR #5 (`stack/mvp/01-docs-scaffold`) | Stack 1/5 | 1 | 2 | Yes | No | Think Tank converged PRD/ADR/Spec + hardened `.gitignore`/`.gcloudignore` + TS workspace + 22 tests (`f55ef4f`) |
 
 ---
 
