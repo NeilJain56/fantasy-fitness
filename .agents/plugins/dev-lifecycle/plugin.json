@@ -1,0 +1,8 @@
+{
+  "name": "dev-lifecycle",
+  "displayName": "Fantasy Fitness Dev Lifecycle",
+  "version": "0.2.0",
+  "description": "Prompt-first Antigravity development lifecycle: Stage 1 Think Tank Swarm, Stacked PR decomposition, Dev/QA with fail-if-broken tests, 3-lens Reviewing Swarm, native GitHub CI, zero-impact CVE auto-patching, and a self-improving Metrics & Retro Team.",
+  "skills": ["./skills"],
+  "rules": ["./rules"]
+}

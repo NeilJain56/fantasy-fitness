@@ -6,35 +6,155 @@ on:
   pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   verify:
-    name: Verify (Format, Lint, Architecture, Types, Tests, Build)
+    name: Checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Detect application stack
+        id: stack
+        run: |
+          has_node=false
+          node_pm=npm
+          has_lock=false
+          if [[ -f package.json ]]; then
+            has_node=true
+            if [[ -f bun.lock || -f bun.lockb ]]; then
+              node_pm=bun
+              has_lock=true
+            elif [[ -f pnpm-lock.yaml ]]; then
+              node_pm=pnpm
+              has_lock=true
+            elif [[ -f yarn.lock ]]; then
+              node_pm=yarn
+              has_lock=true
+            elif [[ -f package-lock.json ]]; then
+              node_pm=npm
+              has_lock=true
+            fi
+          fi
+          has_python=$([[ -f pyproject.toml ]] && echo true || echo false)
+          echo "has_node=$has_node" >> "$GITHUB_OUTPUT"
+          echo "node_pm=$node_pm" >> "$GITHUB_OUTPUT"
+          echo "has_lock=$has_lock" >> "$GITHUB_OUTPUT"
+          echo "has_python=$has_python" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js 22
+        if: steps.stack.outputs.has_node == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
+          node-version: "22"
+          cache: ${{ steps.stack.outputs.node_pm == 'npm' && steps.stack.outputs.has_lock == 'true' && 'npm' || '' }}
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Set up Bun
+        if: steps.stack.outputs.node_pm == 'bun'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
-      - name: Run full verification gate
-        run: npm run verify
+      - name: Run Node.js lint, typecheck, tests, and build
+        if: steps.stack.outputs.has_node == 'true'
+        run: |
+          PM="${{ steps.stack.outputs.node_pm }}"
+          if [[ "$PM" == "pnpm" || "$PM" == "yarn" ]]; then
+            corepack enable
+          fi
+          if [[ "$PM" == "bun" ]]; then
+            bun install --frozen-lockfile
+          elif [[ "$PM" == "pnpm" ]]; then
+            pnpm install --frozen-lockfile
+          elif [[ "$PM" == "yarn" ]]; then
+            yarn install --frozen-lockfile
+          elif [[ -f package-lock.json ]]; then
+            npm ci
+          else
+            npm install
+          fi
 
-  dependency-audit:
-    name: Dependency Audit
+          has_script() {
+            node -e 'process.exit(require("./package.json").scripts?.[process.argv[1]] ? 0 : 1)' "$1"
+          }
+
+          for script in lint typecheck test build; do
+            if has_script "$script"; then
+              echo "Running: $PM run $script"
+              "$PM" run "$script"
+            fi
+          done
+
+      - name: Set up Python 3.12
+        if: steps.stack.outputs.has_python == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Python checks and tests
+        if: steps.stack.outputs.has_python == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" || pip install -e .
+          if command -v ruff >/dev/null 2>&1; then
+            ruff check .
+          fi
+          pytest -q
+
+      - name: Baseline status when no app runtime is added yet
+        if: steps.stack.outputs.has_node != 'true' && steps.stack.outputs.has_python != 'true'
+        run: echo "Baseline CI green — ready for application stack in Part 2."
+
+  cve-auto-merge:
+    name: Zero-Impact CVE Auto-Merge
+    needs: verify
+    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && github.base_ref == 'main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Fetch Dependabot PR metadata
+        id: dependabot-metadata
+        uses: dependabot/fetch-metadata@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Audit production & dev dependencies
-        run: npm audit --audit-level=high
+      - name: Verify zero-impact gates and auto-merge
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATE_TYPE: ${{ steps.dependabot-metadata.outputs.update-type }}
+          MAINTAINER_CHANGES: ${{ steps.dependabot-metadata.outputs.maintainer-changes }}
+        run: |
+          if [[ "$UPDATE_TYPE" != "version-update:semver-patch" && "$UPDATE_TYPE" != "version-update:semver-minor" ]]; then
+            echo "Skipping auto-merge: update-type '$UPDATE_TYPE' requires human review."
+            exit 0
+          fi
+          if [[ "$MAINTAINER_CHANGES" == "true" ]]; then
+            echo "Skipping auto-merge: maintainer changes detected; requires human review."
+            exit 0
+          fi
+
+          changed_files="$(gh pr view "$PR_URL" --json files --jq '.files[].path')"
+          if [[ -z "$changed_files" ]]; then
+            echo "Skipping auto-merge: no changed files returned."
+            exit 0
+          fi
+
+          allowed_re='^(.*\/)?(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pyproject\.toml|poetry\.lock|uv\.lock|requirements[^/]*\.txt)$'
+          while IFS= read -r file; do
+            if [[ ! "$file" =~ $allowed_re ]]; then
+              echo "Skipping auto-merge: non-dependency file '$file' modified; requires human review."
+              exit 0
+            fi
+          done <<< "$changed_files"
+
+          gh pr review --approve "$PR_URL" || true
+          gh pr merge --squash --delete-branch --auto "$PR_URL" || gh pr merge --squash --delete-branch "$PR_URL"

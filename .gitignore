@@ -1,14 +1,24 @@
-# Dependencies & build outputs
+# Environment files (keep templates committed)
+.env
+.env.local
+.env.*.local
+!.env.example
+!.env.sample
+
+# Node / JS / TS
 node_modules/
 dist/
+build/
+.next/
+.turbo/
 coverage/
-*.tsbuildinfo
 
-# Local environment & cloud credentials (never commit)
-.env*
-firebase-applet-config.json
-.firebaserc
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
 
-# OS / editor artifacts
+# OS & Logs
 .DS_Store
-Thumbs.db
+*.log
