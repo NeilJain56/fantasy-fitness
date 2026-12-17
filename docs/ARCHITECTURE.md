@@ -28,20 +28,22 @@
 
 ## 3. Data Model (Flat Top-Level Firestore Collections)
 
-- `leagues/{leagueId}`: `name`, `commissionerUid`, `memberUids[]`, `inviteCodeHash`, `timezone` (IANA), `seasonStartDate`, `totalWeeks`, `regularSeasonWeeks`, `activeRulesetVersion`, `useLeagueMedian`, `irPassesPerSeason`.
+- `leagues/{leagueId}`: `name`, `commissionerUid`, `memberUids[]`, `isDemo`, `timezone` (IANA), `seasonStartDate`, `totalWeeks`, `regularSeasonWeeks`, `activeRulesetVersion`, `useLeagueMedian`, `irPassesPerSeason` (no invite hashes stored here).
+- `leagueInvites/{tokenHash}`: server-only revocable invites (`leagueId`, `createdByUid`, `expiresAt`, `maxUses`, `usedCount`, `revokedAt?`).
 - `rulesets/{rulesetId}`: `leagueId`, `version`, immutable copy of metric caps/weights/bell curves (`steps`, `sleep`, `zone2Minutes`, `activeMinutes`, `consistencyBonus`, `cardioTrendBonus`).
-- `dailySnapshots/{snapshotId}`: keyed deterministically (`${uid}_${source}_${localDate}`) — `uid`, `localDate` (`YYYY-MM-DD`), `source`, `provenance` (`shortcut` | `oauth` | `manual` | `simulator`), `steps`, `sleepMinutes`, `zone2Minutes`, `activeMinutes`, `workoutCount`, `vo2Max?`, `restingHr?`, `ingestedAt`.
-- `workouts/{workoutId}`: keyed deterministically (`${uid}_${source}_${externalId}`) for deduplicated workout events (`>= 20 min` bonuses, zone 2 minutes).
-- `allyPicks/{pickId}`: keyed `${leagueId}_w${week}_${pickerUid}` — `pickerUid`, `targetUid`, `metricCategory`, `lockedAt` (server validates `targetUid !== pickerUid` and `targetUid !== opponentUid`).
-- `weeklyMatchups/{matchupId}`: server-owned (`allow write: if false` to clients) — `leagueId`, `weekNumber`, `rulesetVersion`, `windowStartUtc`, `windowEndUtc`, `statCorrectionEndsAt`, `status` (`live` | `correcting` | `final`), `homeUid`, `awayUid`, `homeBreakdown`, `awayBreakdown`, `winnerUid?`.
+- `dailySnapshots/{snapshotId}`: keyed deterministically using delimiter-safe SHA-256 hex key `sha256("${uid}\0${source}\0${localDate}")` — `uid`, `localDate` (`YYYY-MM-DD`), `source`, `provenance` (`shortcut` | `oauth` | `manual` | `simulator`), `steps`, `sleepMinutes`, `zone2Minutes`, `activeMinutes`, `workoutCount`, `vo2Max?`, `restingHr?`, `ingestedAt`.
+- `workouts/{workoutId}`: keyed deterministically via `sha256("${uid}\0${source}\0${externalId}")` (prevents `/` or `_` delimiter/path collisions on untrusted `externalId`) for deduplicated workout events.
+- `allyPicks/{pickId}`: keyed `${leagueId}_w${weekNumber}_${pickerUid}` — includes explicit `leagueId`, `weekNumber`, `pickerUid`, `targetUid`, `metricCategory`, `lockedAt` (server validates `targetUid !== pickerUid` and `targetUid !== opponentUid`).
+- `weeklyMatchups/{matchupId}`: server-owned — `leagueId`, `weekNumber`, `rulesetVersion`, `windowStartUtc`, `windowEndUtc`, `statCorrectionEndsAt`, `status` (`live` | `correcting` | `final`), `homeUid`, `awayUid`, `homeBreakdown`, `awayBreakdown`, `winnerUid?`.
 - `ingestTokens/{tokenHash}`: revocable personal Apple Shortcuts webhook tokens mapped to `uid` (`createdAt`, `lastUsedAt`, `revokedAt?`).
 
 ## 4. Security, Fairness & Timezone Invariants
 
-- **Private Health Data ACLs:** Users can read/write only their own raw snapshots (or ingest via revocable personal token) and read league/matchup/allyPick documents only when `request.auth.uid in league.memberUids`.
-- **Server-Authoritative Scoring:** Clients never submit fantasy points—`apps/api` runs `packages/scoring-engine` and writes `weeklyMatchups` via `firebase-admin`.
-- **League Timezone & DST Safety:** Weeks anchor to the league's IANA timezone (`Mon 00:00`–`Sun 23:59`) using explicit UTC bounds + 24–36h stat correction window.
-- **No Committed Credentials:** `.env*`, `firebase-applet-config.json`, and `.firebaserc` remain outside tracked source; `ci.yml` gates all pushes and PRs.
+- **Strict Server-Authoritative Writes:** All domain mutations (`leagues`, `leagueInvites`, `rulesets`, `dailySnapshots`, `workouts`, `allyPicks`, `weeklyMatchups`, and `ingestTokens`) flow through verified `apps/api` endpoints (`allow write: if false;` on clients in `firestore.rules`, and `allow read, write: if false;` on `ingestTokens` and `leagueInvites` so raw tokens/invite hashes and provenance fields can never be read or spoofed by clients).
+- **Private Health Data ACLs:** Signed-in league members can read `leagues`, `rulesets`, `allyPicks`, and `weeklyMatchups` only when `request.auth.uid in league.memberUids`, and can read only their own `dailySnapshots` / `workouts` (only derived league-visible scores appear in `weeklyMatchups`).
+- **Daily Precedence & Simulator Isolation:** When multiple sources report the same `(uid, localDate)`, scoring applies deterministic single-source precedence (`oauth` > `shortcut` > `manual`), and `simulator` provenance is accepted exclusively in `isDemo: true` leagues (never counted in real leagues).
+- **League Timezone & DST Safety:** Weeks anchor to the league's IANA timezone (`Mon 00:00`–`Sun 23:59`) using explicit UTC bounds + 24–36h stat correction window; ingestion rejects retroactive edits once `statCorrectionEndsAt` passes.
+- **No Committed Credentials:** `.env*`, `firebase-applet-config.json`, `.firebaserc`, and private keys remain excluded via [`.gitignore`](../.gitignore) and [`.gcloudignore`](../.gcloudignore).
 
 ## 5. Deployment
 

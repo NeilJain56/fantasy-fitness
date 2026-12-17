@@ -21,7 +21,7 @@
 
 - [x] Stage 1 Think Tank deliberation + user decisions locked in `docs/PRD.md`
 - [x] Record tech stack decision in `docs/adr/0001-tech-stack.md` and update `docs/ARCHITECTURE.md`
-- [ ] Scaffold TypeScript workspaces (`bun` + Node 22 + Biome + Vitest) with fail-if-broken tests (`stack/mvp/01-docs-scaffold`)
+- [x] Scaffold TypeScript workspaces (`bun` + Node 22 + Biome + Vitest) with fail-if-broken tests (`stack/mvp/01-docs-scaffold`)
 
 ## Milestone 2: Core Scoring & Matchup Engine (`planned` — Slice 2)
 

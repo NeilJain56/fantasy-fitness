@@ -51,6 +51,9 @@ export interface ScoringRuleset {
   activeDailyCapMinutes: number;
   workoutBonusMinMinutes: number;
   workoutBonusPoints: number;
+  workoutBonusDailyCap: number;
+  consistencyMinActiveMinutes: number;
+  consistencyMinSteps: number;
   consistencyDaysThreshold: number;
   consistencyWeeklyBonus: number;
   cardioTrendWeeklyBonus: number;
@@ -74,6 +77,9 @@ export const DEFAULT_SCORING_RULESET: ScoringRuleset = {
   activeDailyCapMinutes: 60,
   workoutBonusMinMinutes: 20,
   workoutBonusPoints: 3,
+  workoutBonusDailyCap: 1,
+  consistencyMinActiveMinutes: 20,
+  consistencyMinSteps: 6000,
   consistencyDaysThreshold: 5,
   consistencyWeeklyBonus: 5,
   cardioTrendWeeklyBonus: 4,

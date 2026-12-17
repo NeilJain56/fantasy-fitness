@@ -30,7 +30,7 @@ Build an ESPN Fantasy Football-inspired private-league fitness app where friends
 
 | Slice | Branch | Base Branch | Focused Scope | Independent Acceptance Check |
 | :--- | :--- | :--- | :--- | :--- |
-| `01` | `stack/mvp/01-docs-scaffold` | `main` | Finalize PRD, ADR-0001, Architecture, Spec + npm/bun TS workspaces (`scoring-engine`, `connectors`, `api`, `web`) + Dependabot + `validateAllyFlexPick` fail-if-broken tests | `bun run lint && bun run typecheck && bun run test && bun run build` + green native CI |
+| `01` | `stack/mvp/01-docs-scaffold` | `main` | Finalize PRD, ADR-0001, Architecture, Spec + `bun` TS workspaces (`scoring-engine`, `connectors`, `api`, `web`) + Dependabot + `validateAllyFlexPick` & server fail-if-broken tests | `bun run lint && bun run typecheck && bun run test && bun run build` + green native CI |
 | `02` | `stack/mvp/02-scoring-engine` | `main` *(after 01 merges)* | Pure `packages/scoring-engine`: Steps/Sleep/Zone2/Active/Streak/Cardio curves, Ally Flex resolution, league-TZ DST bucketing, round-robin + median schedule, stat corrections, playoffs | Fail-if-broken Vitest suite covering curves, caps, DST, tiebreakers, and Ally Flex manipulation |
 | `03` | `stack/mvp/03-connectors-ingest` | `main` *(after 02 merges)* | `packages/connectors` + `apps/api`: Apple Shortcuts webhook + personal revocable token, Manual & Simulator adapters, idempotent ingest + server-authoritative matchup scoring tests | API integration tests proving idempotency, token revocation, and forged-score rejection |
 | `04` | `stack/mvp/04-leagues-rules` | `main` *(after 03 merges)* | Private league CRUD, revocable invites, commissioner ruleset versioning, Ally Flex lock endpoint, Firebase Auth token verification, audited `firestore.rules` (>= 4/5) | API & rules audit tests proving cross-league IDOR denial and immutable past rulesets |
@@ -40,9 +40,9 @@ Build an ESPN Fantasy Football-inspired private-league fitness app where friends
 
 - [x] `validateAllyFlexPick` rejects picking self -> breaks if self-check removed (`packages/scoring-engine/src/ally-flex.test.ts`)
 - [x] `validateAllyFlexPick` rejects picking current week's opponent -> breaks if anti-manipulation check removed
-- [x] `validateAllyFlexPick` rejects non-league targets & 2-player league edge case -> breaks if membership check removed
-- [x] `apps/api` server handles `/healthz` cleanly and binds safely -> tested in `apps/api/src/server.test.ts`
-- [x] Native GitHub CI (`Checks`: lint, typecheck, tests, build) passes cleanly
+- [x] `validateAllyFlexPick` rejects non-league targets, locked weeks, & 2-player league edge case -> breaks if guards removed
+- [x] `apps/api` server validates `PORT`, binds `127.0.0.1` vs `0.0.0.0`, rejects `POST /healthz`, and serves `/healthz` with security headers -> tested in `apps/api/src/server.test.ts`
+- [ ] Native GitHub CI (`Checks`: lint, typecheck, tests, build) passes on PR #3
 
 ## 6. Assumptions (Autonomous Defaults)
 

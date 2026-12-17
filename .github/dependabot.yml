@@ -1,7 +1,10 @@
 version: 2
 updates:
-  - package-ecosystem: "npm"
-    directory: "/"
+  - package-ecosystem: "bun"
+    directories:
+      - "/"
+      - "/packages/*"
+      - "/apps/*"
     schedule:
       interval: "weekly"
     groups:
@@ -10,6 +13,8 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    allow:
+      - dependency-type: "development"
 
   - package-ecosystem: "github-actions"
     directory: "/"

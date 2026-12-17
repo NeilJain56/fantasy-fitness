@@ -59,7 +59,7 @@ jobs:
         if: steps.stack.outputs.node_pm == 'bun'
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: "1.2.14"
 
       - name: Run Node.js lint, typecheck, tests, and build
         if: steps.stack.outputs.has_node == 'true'
@@ -131,14 +131,29 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPDATE_TYPE: ${{ steps.dependabot-metadata.outputs.update-type }}
+          DEPENDENCY_TYPE: ${{ steps.dependabot-metadata.outputs.dependency-type }}
           MAINTAINER_CHANGES: ${{ steps.dependabot-metadata.outputs.maintainer-changes }}
         run: |
-          if [[ "$UPDATE_TYPE" != "version-update:semver-patch" && "$UPDATE_TYPE" != "version-update:semver-minor" ]]; then
-            echo "Skipping auto-merge: update-type '$UPDATE_TYPE' requires human review."
-            exit 0
-          fi
           if [[ "$MAINTAINER_CHANGES" == "true" ]]; then
             echo "Skipping auto-merge: maintainer changes detected; requires human review."
+            exit 0
+          fi
+
+          is_dev_bump=false
+          if [[ "$DEPENDENCY_TYPE" == "direct:development" ]] && [[ "$UPDATE_TYPE" == "version-update:semver-patch" || "$UPDATE_TYPE" == "version-update:semver-minor" ]]; then
+            is_dev_bump=true
+          fi
+
+          is_cve_patch=false
+          if [[ "$UPDATE_TYPE" == "version-update:semver-patch" ]]; then
+            pr_meta="$(gh pr view "$PR_URL" --json title,body,labels)"
+            if grep -qE 'GHSA-[a-z0-9-]+|CVE-[0-9]+-[0-9]+|"name":"security"' <<< "$pr_meta"; then
+              is_cve_patch=true
+            fi
+          fi
+
+          if [[ "$is_dev_bump" != "true" && "$is_cve_patch" != "true" ]]; then
+            echo "Skipping auto-merge: update-type='$UPDATE_TYPE', dependency-type='$DEPENDENCY_TYPE' is not an approved dev bump or CVE patch."
             exit 0
           fi
 

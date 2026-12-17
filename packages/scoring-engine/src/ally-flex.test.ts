@@ -25,6 +25,27 @@ describe("validateAllyFlexPick", () => {
     });
   });
 
+  it("allows picking an ally in the minimum 3-player league", () => {
+    const res = validateAllyFlexPick({
+      pickerId: "u-alice",
+      targetUserId: "u-carol",
+      opponentUserId: "u-bob",
+      metricCategory: "steps",
+      leagueMemberIds: ["u-alice", "u-bob", "u-carol"],
+      isWeekLocked: false,
+    });
+
+    expect(res).toEqual({
+      ok: true,
+      pick: {
+        pickerId: "u-alice",
+        targetUserId: "u-carol",
+        opponentUserId: "u-bob",
+        metricCategory: "steps",
+      },
+    });
+  });
+
   it("allows picking a teammate during a League Median / bye week (opponentUserId = null)", () => {
     const res = validateAllyFlexPick({
       pickerId: "u-alice",
@@ -32,9 +53,18 @@ describe("validateAllyFlexPick", () => {
       opponentUserId: null,
       metricCategory: "zone2Minutes",
       leagueMemberIds: leagueMembers,
+      isWeekLocked: false,
     });
 
-    expect(res.ok).toBe(true);
+    expect(res).toEqual({
+      ok: true,
+      pick: {
+        pickerId: "u-alice",
+        targetUserId: "u-dave",
+        opponentUserId: null,
+        metricCategory: "zone2Minutes",
+      },
+    });
   });
 
   it("rejects picking yourself", () => {
@@ -44,6 +74,7 @@ describe("validateAllyFlexPick", () => {
       opponentUserId: "u-bob",
       metricCategory: "steps",
       leagueMemberIds: leagueMembers,
+      isWeekLocked: false,
     });
 
     expect(res).toMatchObject({ ok: false, code: "CANNOT_PICK_SELF" });
@@ -56,6 +87,7 @@ describe("validateAllyFlexPick", () => {
       opponentUserId: "u-bob",
       metricCategory: "activeMinutes",
       leagueMemberIds: leagueMembers,
+      isWeekLocked: false,
     });
 
     expect(res).toMatchObject({ ok: false, code: "CANNOT_PICK_OPPONENT" });
@@ -68,6 +100,20 @@ describe("validateAllyFlexPick", () => {
       opponentUserId: "u-bob",
       metricCategory: "sleep",
       leagueMemberIds: ["u-alice", "u-bob"],
+      isWeekLocked: false,
+    });
+
+    expect(res).toMatchObject({ ok: false, code: "TWO_PLAYER_LEAGUE_DISABLED" });
+  });
+
+  it("deduplicates member IDs so duplicate entries cannot bypass the 2-player guard", () => {
+    const res = validateAllyFlexPick({
+      pickerId: "u-alice",
+      targetUserId: "u-bob",
+      opponentUserId: "u-bob",
+      metricCategory: "sleep",
+      leagueMemberIds: ["u-alice", "u-bob", "u-bob"],
+      isWeekLocked: false,
     });
 
     expect(res).toMatchObject({ ok: false, code: "TWO_PLAYER_LEAGUE_DISABLED" });
@@ -80,6 +126,7 @@ describe("validateAllyFlexPick", () => {
       opponentUserId: "u-bob",
       metricCategory: "steps",
       leagueMemberIds: leagueMembers,
+      isWeekLocked: false,
     });
 
     expect(res).toMatchObject({ ok: false, code: "TARGET_NOT_IN_LEAGUE" });
@@ -92,6 +139,7 @@ describe("validateAllyFlexPick", () => {
       opponentUserId: "u-bob",
       metricCategory: "steps",
       leagueMemberIds: leagueMembers,
+      isWeekLocked: false,
     });
 
     expect(res).toMatchObject({ ok: false, code: "PICKER_NOT_IN_LEAGUE" });
@@ -117,6 +165,7 @@ describe("validateAllyFlexPick", () => {
       opponentUserId: "u-bob",
       metricCategory: "vo2Max" as unknown as MetricCategory,
       leagueMemberIds: leagueMembers,
+      isWeekLocked: false,
     });
 
     expect(res).toMatchObject({ ok: false, code: "INVALID_METRIC" });

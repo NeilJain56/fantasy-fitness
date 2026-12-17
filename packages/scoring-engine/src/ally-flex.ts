@@ -13,7 +13,7 @@ export interface ValidateAllyFlexInput {
   opponentUserId: string | null;
   metricCategory: MetricCategory;
   leagueMemberIds: readonly string[];
-  isWeekLocked?: boolean | undefined;
+  isWeekLocked: boolean;
 }
 
 export function validateAllyFlexPick(input: ValidateAllyFlexInput): AllyFlexValidationResult {

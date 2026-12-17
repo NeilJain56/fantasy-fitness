@@ -31,7 +31,7 @@ All scoring uses universal watch metrics capped for safety and fairness across r
 | Metric | Default Formula & Anti-Gaming Design | Max Points |
 | :--- | :--- | :--- |
 | **Daily Steps** | `1 pt / 1,000` steps up to `10k`, then `0.5 pt / 1,000` up to `16k` daily cap | `13 pts/day` (`91/wk`) |
-| **Daily Sleep** | Sweet-spot bell curve: `7–9h = 5 pts`, `5–6.9h = 2 pts`, `>9.5h = 3 pts`, `<5h = 0 pts` | `5 pts/day` (`35/wk`) |
+| **Daily Sleep** | Sweet-spot bell curve: `<5h` (`<300 min`) = `0 pts`, `5h–<7h` (`300–419 min`) = `2 pts`, `7h–9h` (`420–540 min`) = `5 pts`, `>9h` (`>540 min`) = `3 pts` | `5 pts/day` (`35/wk`) |
 | **Weekly Zone 2 Minutes** | `0.15 pt / min` up to `180 min/wk` cap (heart-rate relative aerobic effort) | `27 pts/wk` |
 | **Daily Active Mins & Workouts** | `0.25 pt / min` (`60 min` cap = `15 pts/day`) + `+3 pts` workout bonus (`>= 20 min` session) | `18 pts/day` (`126/wk`) |
 | **Weekly Consistency Streak** | `+5 pts` for achieving `>= 5` active days (`>= 20 active min` or `>= 6k steps`) in the week | `5 pts/wk` |

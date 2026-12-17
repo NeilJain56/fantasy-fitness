@@ -1,9 +1,16 @@
 # Environment files (keep templates committed)
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
 !.env.sample
+!.env.template
+
+# Firebase & Cloud credentials
+firebase-applet-config.json
+.firebaserc
+*.pem
+*.key
+*service-account*.json
 
 # Node / JS / TS
 node_modules/
