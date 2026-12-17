@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 1 — PRD, Stack ADR, Architecture & TS Workspace Scaffold (`in_progress` — `stack/mvp/01-docs-scaffold`)
-- **Next Up:** Milestone 2 — Pure Scoring & Matchup Engine (`stack/mvp/02-scoring-engine`)
+- **Active Milestone:** Milestone 2 — Core Scoring & Matchup Engine (`in_progress` — `stack/mvp/02-scoring-engine`)
+- **Next Up:** Milestone 3 — Connectors, Private Leagues, Web PWA & Cloud Run Deploy (`stack/mvp/03-connectors-ingest`)
 
 ---
 
@@ -17,15 +17,15 @@
 - [x] PR template & native GitHub CI + CVE auto-merge (`.github/workflows/ci.yml`)
 - [x] Rebased cleanly onto `main` and squash-merged PR #2 (`78a05e7`)
 
-## Milestone 1: PRD, Stack ADR, & Workspace Scaffold (`in_progress` — Slice 1)
+## Milestone 1: PRD, Stack ADR, & Workspace Scaffold (`done` — PR #5)
 
 - [x] Stage 1 Think Tank deliberation + user decisions locked in `docs/PRD.md`
 - [x] Record tech stack decision in `docs/adr/0001-tech-stack.md` and update `docs/ARCHITECTURE.md`
-- [x] Scaffold TypeScript workspaces (`bun` + Node 22 + Biome + Vitest) with fail-if-broken tests (`stack/mvp/01-docs-scaffold`)
+- [x] Scaffold TypeScript workspaces (`bun` + Node 22 + Biome + Vitest) with fail-if-broken tests (`f55ef4f`)
 
-## Milestone 2: Core Scoring & Matchup Engine (`planned` — Slice 2)
+## Milestone 2: Core Scoring & Matchup Engine (`in_progress` — Slice 2)
 
-- [ ] Implement pure `packages/scoring-engine` (Steps, Sleep bell curve, Zone 2, Active Mins, Streak, Cardio Trend, Weekly Ally Flex, TZ/DST weeks, League Median, Stat Corrections, Playoffs)
+- [x] Implement pure `packages/scoring-engine` (Steps, Sleep bell curve, Zone 2, Active Mins, Streak, Cardio Trend, Weekly Ally Flex, TZ/DST weeks, League Median, Stat Corrections, Playoffs)
 
 ## Milestone 3: Connectors, Private Leagues, Web PWA & Deploy (`planned` — Slices 3–5)
 

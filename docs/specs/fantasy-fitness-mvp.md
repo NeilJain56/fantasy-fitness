@@ -4,7 +4,7 @@
 - **Status:** `In Progress`
 - **Milestone:** `Milestone 1 -> Milestone 3`
 - **PR Strategy:** `Stacked PRs` (`01 -> 05`)
-- **Owner / PR(s):** `stack/mvp/01-docs-scaffold` (Slice 1)
+- **Owner / PR(s):** `stack/mvp/01-docs-scaffold` (PR #5 merged) -> `stack/mvp/02-scoring-engine` (active)
 
 ## 1. Problem & Goal
 
@@ -36,13 +36,17 @@ Build an ESPN Fantasy Football-inspired private-league fitness app where friends
 | `04` | `stack/mvp/04-leagues-rules` | `main` *(after 03 merges)* | Private league CRUD, revocable invites, commissioner ruleset versioning, Ally Flex lock endpoint, Firebase Auth token verification, audited `firestore.rules` (>= 4/5) | API & rules audit tests proving cross-league IDOR denial and immutable past rulesets |
 | `05` | `stack/mvp/05-web-mvp-deploy` | `main` *(after 04 merges)* | ESPN-style React + Vite PWA (`Live Matchup Scoreboard`, `Standings & Playoff Bracket`, `League & Commissioner`, `Apple Watch Shortcut Setup & Ledger`), browser E2E, Cloud Run deploy | `browser` interactive QA + live Cloud Run health/auth check |
 
-## 5. Fail-if-Broken Test Plan & Acceptance Criteria (Slice 1)
+## 5. Fail-if-Broken Test Plan & Acceptance Criteria (Slices 1–2)
 
 - [x] `validateAllyFlexPick` rejects picking self -> breaks if self-check removed (`packages/scoring-engine/src/ally-flex.test.ts`)
 - [x] `validateAllyFlexPick` rejects picking current week's opponent -> breaks if anti-manipulation check removed
 - [x] `validateAllyFlexPick` rejects non-league targets, locked weeks, & 2-player league edge case -> breaks if guards removed
 - [x] `apps/api` server validates `PORT`, binds `127.0.0.1` vs `0.0.0.0`, rejects `POST /healthz`, and serves `/healthz` with security headers -> tested in `apps/api/src/server.test.ts`
-- [ ] Native GitHub CI (`Checks`: lint, typecheck, tests, build) passes on PR #3
+- [x] Native GitHub CI (`Checks`: lint, typecheck, tests, build) passed on PR #5
+- [x] Pure scoring curves (steps tiers/caps, contiguous sleep bell curve, weekly Zone 2 cap, active + daily workout bonus, consistency streak, cardio trend) + `RangeError` negative/NaN/rulesets guards (`packages/scoring-engine/src/scoring.test.ts`)
+- [x] Source precedence (`oauth > shortcut > manual`) invariant to order, strict simulator exclusion outside demo leagues, and deduplicated workout bonuses without double-counting (`scoring.test.ts`)
+- [x] DST-safe IANA timezone week boundaries (167h spring-forward, 169h fall-back, Sunday 23:59 vs Monday 00:00) & window status transitions (`calendar.test.ts`)
+- [x] Ally Flex bonus resolution (zeroing tampered opponent picks), IR 70% floor, League Median, stat-correction W/L flips, round-robin schedule, standings tiebreakers, and 4/6-team playoffs + Toilet Bowl (`matchup.test.ts`, `schedule.test.ts`)
 
 ## 6. Assumptions (Autonomous Defaults)
 
