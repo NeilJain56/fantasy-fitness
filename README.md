@@ -1,52 +1,22 @@
 # Fantasy Fitness
 
-Fantasy football for real-life health metrics. Create a league, invite friends, connect your watch (**Apple Watch**, **Whoop**, **Garmin**, **Fitbit**, **Oura**), score points all week from sleep, steps, active minutes, workouts, and recovery, compete in weekly 1v1 matchups, and fight for a spot in the playoffs.
+A weekly-matchup fantasy sports league scored by real workouts.
 
-## Self-Sustaining AI Repository Setup
+This repository is organized in two parts:
+1. **Prompt-First Antigravity Dev Lifecycle** ([`.agents/plugins/dev-lifecycle/`](./.agents/plugins/dev-lifecycle/plugin.json)): Native Antigravity rules, skills, and specialized AI teams that run end-to-end from idea to shipped PR:
+   - **Stage 1 Think Tank Swarm (`think-tank` + `product-architect`):** `thinker-product`, `thinker-architect`, and `thinker-devil` deliberate first, converge `docs/specs/<slug>.md`, and split big ideas into **GitHub Stacked PRs**.
+   - **Development Team (`dev-engineer`):** Implements each PR/slice with **fail-if-broken regression tests** (`Red -> Green`).
+   - **Testing & QA Team (`qa-tester`):** Audits test break-sensitivity, adds edge-case/integration checks, runs full checks + `browser` UI QA, and iterates with Dev up to 5 rounds.
+   - **Reviewing Swarm (`code-reviewer`):** 3 parallel read-only lenses (`reviewer-spec`, `reviewer-security`, `reviewer-qa`) loop fixes through Dev + QA (up to 5 rounds) until unanimous `APPROVE`.
+   - **Native GitHub CI & Zero-Impact CVE Auto-Merge:** [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) runs tests natively on all PRs (including `stack/**`) and auto-merges verified patch/minor zero-impact security patches into `main`.
+   - **Metrics & Retro Team (`metrics-analyst`):** Tracks flow effectiveness in [`docs/METRICS.md`](./docs/METRICS.md) and ships surgical prompt/workflow improvements (adding nuance or removing rigid prompt bloat).
+2. **Application Codebase** *(Part 2 — upcoming)*: Product requirements, architecture, core scoring/matchup engine, and full-stack application.
 
-This repository is structured so ideas flow cleanly into high-quality, tested code:
+## Living Documentation
 
-- **[AGENTS.md](AGENTS.md)**: Core engineering rules, architecture boundaries, performance standards, and the continuous learning protocol.
-- **[.agents/skills/](.agents/skills/)**: Repeatable workflows for `idea-to-pr`, `patch-and-verify`, `retrospective-learn`, and `wearable-adapter`.
-- **[.agents/hooks.json](.agents/hooks.json)**: Pre-tool git safety gate discouraging direct pushes to `main` or destructive resets.
-- **[.agents/environment.json](.agents/environment.json)**: Reproducible session bootstrap (`npm ci`).
-- **[docs/VISION.md](docs/VISION.md)** & **[docs/BACKLOG.md](docs/BACKLOG.md)**: Living product direction and vertical-slice backlog.
-- **[docs/LEARNINGS.md](docs/LEARNINGS.md)** & **[docs/adr/](docs/adr/)**: Pitfall log and Architecture Decision Records.
-
-## Architecture
-
-```text
-src/
-  domain/      # Pure, zero-dependency rules, types, and invariants
-  wearables/   # Device catalog and provider normalization adapters
-  index.ts     # Public package entry point
-scripts/
-  check-architecture.mjs   # Enforces layer boundaries & .agents config health
-tests/
-  domain/      # Unit + fast-check property tests
-  wearables/   # Wearable catalog & adapter tests
-  repo/        # Architecture checker & hook safety tests
-```
-
-## Quality & Testing Pipeline
-
-Run the full verification gate locally (also enforced by GitHub Actions on every PR):
-
-```bash
-npm ci
-npm run verify
-```
-
-`npm run verify` runs in order:
-
-1. `npm run format:check` — Biome formatting check
-2. `npm run lint` — Biome lint rules
-3. `npm run arch:check` — Layer boundary, skill frontmatter, and config health checks
-4. `npm run typecheck` — Strict TypeScript check (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`)
-5. `npm run test:coverage` — Vitest unit & `fast-check` property tests (>= 90% coverage)
-6. `npm run build` — Emits compiled JS, `.d.ts`, and source maps to `dist/`
-
-## How to Iterate
-
-1. Drop a raw idea in chat (or via GitHub Issues using the **Product Idea** template).
-2. We turn it into the next vertical slice in `docs/BACKLOG.md`, write failing tests first, implement cleanly within layer boundaries, run `npm run verify`, open a PR, and record any lessons in `docs/LEARNINGS.md`.
+- [Product Requirements (`docs/PRD.md`)](./docs/PRD.md)
+- [Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md)
+- [Milestones & Focus (`docs/MILESTONES.md`)](./docs/MILESTONES.md)
+- [Flow Metrics & Workflow Evolution (`docs/METRICS.md`)](./docs/METRICS.md)
+- [Feature Mini-Specs (`docs/specs/`)](./docs/specs/README.md)
+- [Architecture Decision Records (`docs/adr/`)](./docs/adr/README.md)

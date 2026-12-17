@@ -1,18 +1,30 @@
-## Summary
+## Linked Spec / ADR
 
-<!-- What changed and why? -->
+- Mini-spec or ADR: `docs/specs/<slug>.md` (or N/A for trivial fix)
+- Milestone: `Milestone N`
 
-## Spec / ADR / Backlog Reference
+## Stack Map *(Keep N/A for Single PR)*
 
-- Backlog item or issue:
-- ADR (if architectural):
+- Slice `N` of `Total` | Base branch: `main` (or `stack/<slug>/0(N-1)-...`)
+- Previous / Next PRs in stack: `#...`
 
-## Verification & Invariants
+## Development Summary
 
-- [ ] `npm run verify` passes locally (`format:check`, `lint`, `arch:check`, `typecheck`, `test:coverage`, `build`)
-- [ ] New behavior includes unit tests and, for domain rules, `fast-check` property tests
-- [ ] Bug fixes include a failing-then-passing regression test
+- ...
 
-## Self-Improvement Loop
+## Fail-if-Broken Tests & QA Evidence
 
-- [ ] Checked whether `docs/BACKLOG.md`, `docs/LEARNINGS.md`, `AGENTS.md`, or `.agents/skills/` should be updated
+- [ ] Added/updated tests verified to fail if changed behavior breaks (`Red -> Green`)
+- [ ] Native GitHub CI (`Checks`) passes on this PR
+- [ ] Interactive UI flows verified via `browser` subagent (if UI changed)
+
+```text
+Paste QA commands & fail-if-broken verification summary here
+```
+
+## Reviewing Swarm Verdict
+
+- `reviewer-spec` (Spec & Logic): `APPROVE`
+- `reviewer-security` (Security & Data Integrity): `APPROVE`
+- `reviewer-qa` (Tests & Maintainability): `APPROVE`
+- Rounds: `1` | Notes: ...
