@@ -1,0 +1,9 @@
+{
+  "name": "@fantasy-fitness/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fantasy-fitness/scoring-engine": "workspace:*"
+  }
+}
