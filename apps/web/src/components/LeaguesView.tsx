@@ -11,6 +11,7 @@ import {
   getTimeZoneOptions,
   getTodayLocalDate,
 } from "../lib/mvp-helpers.js";
+import { getPublicAppOrigin } from "../lib/native-platform.js";
 import type {
   InviteSummary,
   LeagueDetailResponse,
@@ -767,7 +768,7 @@ export function LeaguesView({
                       <strong>New Invite Link (copy once):</strong>
                       {typeof window !== "undefined" ? (
                         <div className="code-block break-token" style={{ marginTop: "6px" }}>
-                          {buildJoinShareUrl(window.location.origin, freshInviteCode)}
+                          {buildJoinShareUrl(getPublicAppOrigin(), freshInviteCode)}
                         </div>
                       ) : null}
                       <div className="small muted" style={{ marginTop: "4px" }}>
@@ -782,7 +783,7 @@ export function LeaguesView({
                           onClick={() =>
                             void copyInvite(
                               "link",
-                              buildJoinShareUrl(window.location.origin, freshInviteCode),
+                              buildJoinShareUrl(getPublicAppOrigin(), freshInviteCode),
                             )
                           }
                         >

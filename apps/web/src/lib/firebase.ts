@@ -1,14 +1,18 @@
+import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
 import { type FirebaseApp, getApps, initializeApp } from "firebase/app";
 import {
   type Auth,
   GoogleAuthProvider,
   getAuth,
   getRedirectResult,
+  OAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut,
   type User,
 } from "firebase/auth";
+import { getNativePlatform, isNativeApp } from "./native-platform.js";
 import type { PublicFirebaseConfig } from "./types.js";
 
 export interface AuthSession {
@@ -66,6 +70,9 @@ export function getFirebaseAuth(config: PublicFirebaseConfig): Auth {
 export async function consumeGoogleRedirectResult(
   config: PublicFirebaseConfig,
 ): Promise<AuthSession | null> {
+  if (isNativeApp()) {
+    return null;
+  }
   const auth = getFirebaseAuth(config);
   const result = await getRedirectResult(auth);
   return result?.user ? toAuthSession(result.user) : null;
@@ -81,6 +88,19 @@ function shouldFallbackToRedirect(err: unknown): boolean {
 }
 
 export async function signInWithGoogle(config: PublicFirebaseConfig): Promise<AuthSession | null> {
+  if (isNativeApp()) {
+    const auth = getFirebaseAuth(config);
+    const result = await FirebaseAuthentication.signInWithGoogle();
+    const idToken = result.credential?.idToken;
+    const accessToken = result.credential?.accessToken;
+    if (!idToken && !accessToken) {
+      throw new Error("Google Sign-In did not return a credential.");
+    }
+    const credential = GoogleAuthProvider.credential(idToken ?? null, accessToken ?? null);
+    const cred = await signInWithCredential(auth, credential);
+    return toAuthSession(cred.user);
+  }
+
   if (typeof window !== "undefined" && window.location.hostname === "127.0.0.1") {
     const localhostUrl = getCanonicalLocalhostUrl(window.location.href);
     if (localhostUrl) {
@@ -105,7 +125,29 @@ export async function signInWithGoogle(config: PublicFirebaseConfig): Promise<Au
   }
 }
 
+export async function signInWithApple(config: PublicFirebaseConfig): Promise<AuthSession | null> {
+  if (!isNativeApp() || getNativePlatform() !== "ios") {
+    throw new Error("Sign in with Apple is available in the iOS app.");
+  }
+  const auth = getFirebaseAuth(config);
+  const result = await FirebaseAuthentication.signInWithApple();
+  const idToken = result.credential?.idToken;
+  if (!idToken) {
+    throw new Error("Sign in with Apple did not return an identity token.");
+  }
+  const provider = new OAuthProvider("apple.com");
+  const credential = provider.credential({
+    idToken,
+    ...(result.credential?.nonce ? { rawNonce: result.credential.nonce } : {}),
+  });
+  const cred = await signInWithCredential(auth, credential);
+  return toAuthSession(cred.user);
+}
+
 export async function signOutGoogle(config: PublicFirebaseConfig): Promise<void> {
+  if (isNativeApp()) {
+    await FirebaseAuthentication.signOut().catch(() => undefined);
+  }
   const auth = getFirebaseAuth(config);
   await signOut(auth);
 }
@@ -115,10 +157,10 @@ export function formatAuthErrorWithFallback(err: unknown): {
   standaloneUrl: string | null;
 } {
   const standaloneUrl =
-    typeof window !== "undefined"
+    !isNativeApp() && typeof window !== "undefined"
       ? (getCanonicalLocalhostUrl(window.location.href) ?? window.location.href)
       : null;
-  const msg = err instanceof Error ? err.message : "Google Sign-In failed.";
+  const msg = err instanceof Error ? err.message : "Sign-in failed.";
   const isPopupBlockedOrUnauthorized =
     msg.includes("popup-blocked") ||
     msg.includes("popup-closed") ||
