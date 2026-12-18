@@ -5,6 +5,7 @@ import {
   type AllyFlexPick,
   type AllyFlexResolution,
   DEFAULT_SCORING_RULESET,
+  LEAGUE_MEDIAN_OPPONENT_ID,
   type MatchupSideScore,
   type ScoringRuleset,
   type WeeklyMatchupResult,
@@ -12,7 +13,7 @@ import {
   type WeekWindow,
 } from "./types.js";
 
-export const LEAGUE_MEDIAN_OPPONENT_ID = "LEAGUE_MEDIAN";
+export { LEAGUE_MEDIAN_OPPONENT_ID };
 
 function assertNonNegativeFinitePoints(value: number, label: string): number {
   if (!Number.isFinite(value) || value < 0) {
@@ -110,9 +111,15 @@ export function resolveAllyFlexBonus(input: ResolveAllyFlexBonusInput): AllyFlex
 export function computeIrPassScore(
   trailingFourWeekTotals: readonly number[],
   factor = 0.7,
+  fallbackFloorPoints = 0,
 ): number {
   if (!Number.isFinite(factor) || factor < 0 || factor > 1) {
     throw new RangeError(`IR pass factor must be between 0 and 1, got ${factor}.`);
+  }
+  if (!Number.isFinite(fallbackFloorPoints) || fallbackFloorPoints < 0) {
+    throw new RangeError(
+      `IR fallback floor points must be finite and non-negative, got ${fallbackFloorPoints}.`,
+    );
   }
   for (const score of trailingFourWeekTotals) {
     if (!Number.isFinite(score) || score < 0) {
@@ -121,7 +128,7 @@ export function computeIrPassScore(
   }
   const recent = trailingFourWeekTotals.slice(-4);
   if (recent.length === 0) {
-    return 0;
+    return roundPoints(fallbackFloorPoints);
   }
   const sum = recent.reduce((acc, value) => acc + value, 0);
   return roundPoints((sum / recent.length) * factor);
@@ -186,9 +193,13 @@ export interface ScoreWeeklyMatchupInput {
     | ReadonlyMap<string, WeeklyUserScoreBreakdown>
     | Record<string, WeeklyUserScoreBreakdown>;
   homeAllyPick?: AllyFlexPick | null | undefined;
+  homeAllyAutoRolledOver?: boolean | undefined;
   awayAllyPick?: AllyFlexPick | null | undefined;
+  awayAllyAutoRolledOver?: boolean | undefined;
   homeIrTrailingTotals?: readonly number[] | null | undefined;
   awayIrTrailingTotals?: readonly number[] | null | undefined;
+  homeIrFallbackFloorPoints?: number | undefined;
+  awayIrFallbackFloorPoints?: number | undefined;
   ruleset?: ScoringRuleset | undefined;
 }
 
@@ -200,24 +211,32 @@ function buildUserSideScore(params: {
     | ReadonlyMap<string, WeeklyUserScoreBreakdown>
     | Record<string, WeeklyUserScoreBreakdown>;
   allyPick?: AllyFlexPick | null | undefined;
+  allyAutoRolledOver?: boolean | undefined;
   irTrailingTotals?: readonly number[] | null | undefined;
+  irFallbackFloorPoints?: number | undefined;
 }): MatchupSideScore {
   const ownBreakdown = getBreakdown(params.memberBreakdowns, params.userId);
   const ownTotal = assertNonNegativeFinitePoints(
     ownBreakdown?.ownTotalPoints ?? 0,
     `${params.userId}.ownTotalPoints`,
   );
-  const allyFlex = resolveAllyFlexBonus({
+  const allyFlexBase = resolveAllyFlexBonus({
     pick: params.allyPick,
     expectedPickerId: params.userId,
     leagueMemberIds: params.leagueMemberIds,
     opponentUserId: params.opponentUserId,
     memberBreakdowns: params.memberBreakdowns,
   });
+  const allyFlex: AllyFlexResolution =
+    params.allyAutoRolledOver && allyFlexBase.valid
+      ? { ...allyFlexBase, isAutoRolledOver: true }
+      : allyFlexBase;
 
   const liveTotal = roundPoints(ownTotal + allyFlex.points);
   const irPassApplied = params.irTrailingTotals !== undefined && params.irTrailingTotals !== null;
-  const irPassFloorPoints = irPassApplied ? computeIrPassScore(params.irTrailingTotals ?? []) : 0;
+  const irPassFloorPoints = irPassApplied
+    ? computeIrPassScore(params.irTrailingTotals ?? [], 0.7, params.irFallbackFloorPoints ?? 0)
+    : 0;
   const totalPoints = irPassApplied
     ? roundPoints(Math.max(liveTotal, irPassFloorPoints))
     : liveTotal;
@@ -254,7 +273,9 @@ export function scoreWeeklyMatchup(input: ScoreWeeklyMatchupInput): WeeklyMatchu
     leagueMemberIds: input.leagueMemberIds,
     memberBreakdowns: input.memberBreakdowns,
     allyPick: input.homeAllyPick,
+    allyAutoRolledOver: input.homeAllyAutoRolledOver,
     irTrailingTotals: input.homeIrTrailingTotals,
+    irFallbackFloorPoints: input.homeIrFallbackFloorPoints,
   });
 
   let away: MatchupSideScore;
@@ -290,7 +311,9 @@ export function scoreWeeklyMatchup(input: ScoreWeeklyMatchupInput): WeeklyMatchu
       leagueMemberIds: input.leagueMemberIds,
       memberBreakdowns: input.memberBreakdowns,
       allyPick: input.awayAllyPick,
+      allyAutoRolledOver: input.awayAllyAutoRolledOver,
       irTrailingTotals: input.awayIrTrailingTotals,
+      irFallbackFloorPoints: input.awayIrFallbackFloorPoints,
     });
   }
 

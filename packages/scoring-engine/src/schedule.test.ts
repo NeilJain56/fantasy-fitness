@@ -4,6 +4,7 @@ import {
   computeStandings,
   generateRegularSeasonSchedule,
   LEAGUE_MEDIAN_OPPONENT_ID,
+  replaceDepartedMemberInSchedule,
   seedPlayoffBracket,
 } from "./index.js";
 
@@ -307,5 +308,71 @@ describe("standings tiebreakers & 4/6-team playoffs with multi-round Toilet Bowl
         },
       ]),
     ).toThrow(RangeError);
+  });
+
+  it("replaces departed members from a future week onward, keeps humans as homeUserId vs LEAGUE_MEDIAN, and drops degenerate pairs", () => {
+    const schedule = [
+      {
+        weekNumber: 1,
+        matchups: [
+          { weekNumber: 1, homeUserId: "u-1", awayUserId: "u-2" },
+          { weekNumber: 1, homeUserId: "u-3", awayUserId: "u-4" },
+        ],
+      },
+      {
+        weekNumber: 2,
+        matchups: [
+          { weekNumber: 2, homeUserId: "u-2", awayUserId: "u-1" },
+          { weekNumber: 2, homeUserId: "u-4", awayUserId: "u-3" },
+        ],
+      },
+      {
+        weekNumber: 3,
+        matchups: [
+          { weekNumber: 3, homeUserId: "u-2", awayUserId: "u-4" },
+          { weekNumber: 3, homeUserId: "u-1", awayUserId: "u-3" },
+        ],
+      },
+    ];
+
+    const afterU2Drops = replaceDepartedMemberInSchedule(schedule, "u-2", 2);
+    // Week 1 untouched
+    expect(afterU2Drops[0]?.matchups[0]).toEqual({
+      weekNumber: 1,
+      homeUserId: "u-1",
+      awayUserId: "u-2",
+    });
+    // Week 2: u-2 was homeUserId -> human u-1 MUST swap to homeUserId and LEAGUE_MEDIAN to awayUserId!
+    expect(afterU2Drops[1]?.matchups[0]).toEqual({
+      weekNumber: 2,
+      homeUserId: "u-1",
+      awayUserId: LEAGUE_MEDIAN_OPPONENT_ID,
+    });
+
+    // If u-4 also drops from Week 3 onward, Week 3's u-2 vs u-4 (both LEAGUE_MEDIAN) is cleanly dropped!
+    const afterU4Drops = replaceDepartedMemberInSchedule(afterU2Drops, "u-4", 3);
+    expect(afterU4Drops[2]?.matchups).toEqual([
+      { weekNumber: 3, homeUserId: "u-1", awayUserId: "u-3" },
+    ]);
+
+    // Human replacementUserId swaps in cleanly without disturbing Week 1 history
+    const replacedWithU5 = replaceDepartedMemberInSchedule(schedule, "u-2", 2, "u-5");
+    expect(replacedWithU5[0]?.matchups[0]).toEqual({
+      weekNumber: 1,
+      homeUserId: "u-1",
+      awayUserId: "u-2",
+    });
+    expect(replacedWithU5[1]?.matchups[0]).toEqual({
+      weekNumber: 2,
+      homeUserId: "u-5",
+      awayUserId: "u-1",
+    });
+
+    // Reject BYE_SENTINEL, departedUserId === replacementUserId, and double-scheduling an active player
+    expect(() => replaceDepartedMemberInSchedule(schedule, "u-2", 2, "__BYE__")).toThrow(
+      RangeError,
+    );
+    expect(() => replaceDepartedMemberInSchedule(schedule, "u-2", 2, "u-2")).toThrow(RangeError);
+    expect(() => replaceDepartedMemberInSchedule(schedule, "u-2", 2, "u-3")).toThrow(RangeError);
   });
 });

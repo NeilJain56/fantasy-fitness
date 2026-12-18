@@ -70,7 +70,7 @@ export const DEFAULT_SCORING_RULESET: ScoringRuleset = {
   sleepSweetSpotPoints: 5,
   sleepModerateMinMinutes: 300,
   sleepModeratePoints: 2,
-  sleepOverMaxPoints: 3,
+  sleepOverMaxPoints: 5,
   zone2PointsPerMinute: 0.15,
   zone2WeeklyCapMinutes: 180,
   activePointsPerMinute: 0.25,
@@ -83,6 +83,98 @@ export const DEFAULT_SCORING_RULESET: ScoringRuleset = {
   consistencyDaysThreshold: 5,
   consistencyWeeklyBonus: 5,
   cardioTrendWeeklyBonus: 4,
+};
+
+export type ScoringPresetId = "balanced" | "strength" | "endurance" | "casual";
+
+export interface ScoringPresetDefinition {
+  id: ScoringPresetId;
+  name: string;
+  subtitle: string;
+  ruleset: ScoringRuleset;
+}
+
+export const SCORING_PRESETS: Record<ScoringPresetId, ScoringPresetDefinition> = {
+  balanced: {
+    id: "balanced",
+    name: "All-Around (Default)",
+    subtitle: "Balanced steps, sleep (7h+ full points), Zone 2, workouts, and consistency streak.",
+    ruleset: { ...DEFAULT_SCORING_RULESET },
+  },
+  strength: {
+    id: "strength",
+    name: "Strength & Gym",
+    subtitle: "Rewards heavy lifting/HIIT volume, two-a-day sessions, and 4/7d recovery cadence.",
+    ruleset: {
+      ...DEFAULT_SCORING_RULESET,
+      stepsTier1Cap: 8000,
+      stepsTier1PerThousand: 0.75,
+      stepsTier2Cap: 12000,
+      stepsTier2PerThousand: 0.25,
+      activePointsPerMinute: 0.35,
+      activeDailyCapMinutes: 90,
+      workoutBonusMinMinutes: 15,
+      workoutBonusPoints: 6,
+      workoutBonusDailyCap: 2,
+      consistencyMinActiveMinutes: 20,
+      consistencyMinSteps: 5000,
+      consistencyDaysThreshold: 4,
+      consistencyWeeklyBonus: 8,
+      cardioTrendWeeklyBonus: 0,
+    },
+  },
+  endurance: {
+    id: "endurance",
+    name: "Endurance & Cardio",
+    subtitle:
+      "Higher Zone 2 aerobic ceiling (360m/wk) and 120m/day active cap for runners & cyclists.",
+    ruleset: {
+      ...DEFAULT_SCORING_RULESET,
+      stepsTier1Cap: 10000,
+      stepsTier1PerThousand: 0.5,
+      stepsTier2Cap: 15000,
+      stepsTier2PerThousand: 0.25,
+      zone2PointsPerMinute: 0.2,
+      zone2WeeklyCapMinutes: 360,
+      activePointsPerMinute: 0.25,
+      activeDailyCapMinutes: 120,
+      workoutBonusMinMinutes: 20,
+      workoutBonusPoints: 4,
+      workoutBonusDailyCap: 2,
+      cardioTrendWeeklyBonus: 6,
+    },
+  },
+  casual: {
+    id: "casual",
+    name: "Casual / Phone & Studio",
+    subtitle:
+      "Wearable-optional mode focused on achievable steps, 6h+ sleep, classes, and 4-day streaks.",
+    ruleset: {
+      ...DEFAULT_SCORING_RULESET,
+      stepsTier1Cap: 8000,
+      stepsTier1PerThousand: 1.25,
+      stepsTier2Cap: 12000,
+      stepsTier2PerThousand: 0.5,
+      sleepModerateMinMinutes: 240,
+      sleepModeratePoints: 3,
+      sleepSweetSpotMinMinutes: 360,
+      sleepSweetSpotMaxMinutes: 540,
+      sleepSweetSpotPoints: 5,
+      sleepOverMaxPoints: 5,
+      zone2PointsPerMinute: 0,
+      zone2WeeklyCapMinutes: 0,
+      activePointsPerMinute: 0.25,
+      activeDailyCapMinutes: 60,
+      workoutBonusMinMinutes: 15,
+      workoutBonusPoints: 6,
+      workoutBonusDailyCap: 1,
+      consistencyMinActiveMinutes: 15,
+      consistencyMinSteps: 5000,
+      consistencyDaysThreshold: 4,
+      consistencyWeeklyBonus: 10,
+      cardioTrendWeeklyBonus: 0,
+    },
+  },
 };
 
 export interface AllyFlexPick {
@@ -124,10 +216,36 @@ export interface CardioBaseline {
   avgRestingHr?: number | undefined;
 }
 
+export type DailyMetricField =
+  | "steps"
+  | "sleepMinutes"
+  | "zone2Minutes"
+  | "activeMinutes"
+  | "workoutCount"
+  | "vo2Max"
+  | "restingHr";
+
+export const LEAGUE_MEDIAN_OPPONENT_ID = "LEAGUE_MEDIAN";
+
+export type SyncTrustTier =
+  "verified_oauth" | "watch_synced" | "hybrid" | "manual_only" | "no_data";
+
+export interface SyncTrustSummary {
+  oauthDays: number;
+  watchDays: number;
+  manualDays: number;
+  patchedDays: number;
+  simulatorDays: number;
+  scoredDays: number;
+  tier: SyncTrustTier;
+}
+
 export interface DailyScoreBreakdown {
   localDate: string;
   source: string | null;
   provenance: Provenance | null;
+  fieldProvenance?: Partial<Record<DailyMetricField, Provenance>> | undefined;
+  manualPatchedFields?: DailyMetricField[] | undefined;
   steps: number;
   sleepMinutes: number;
   zone2Minutes: number;
@@ -152,6 +270,7 @@ export interface WeeklyUserScoreBreakdown {
   cardioTrendPoints: number;
   ownTotalPoints: number;
   resolvedDayCount: number;
+  syncTrust?: SyncTrustSummary | undefined;
 }
 
 export interface AllyFlexResolution {
@@ -160,6 +279,7 @@ export interface AllyFlexResolution {
   targetUserId: string | null;
   metricCategory: MetricCategory | null;
   points: number;
+  isAutoRolledOver?: boolean | undefined;
   errorCode?: AllyFlexErrorCode | undefined;
   reason?: string | undefined;
 }

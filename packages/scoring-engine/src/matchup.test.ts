@@ -201,12 +201,41 @@ describe("Ally Flex, IR passes, League Median & Matchup evaluation", () => {
     expect(tieWithIrLiveAboveFloor.provisionalWinnerId).toBeNull();
     expect(tieWithIrLiveAboveFloor.finalWinnerId).toBeNull();
     expect(tieWithIrLiveAboveFloor.homeWinProbability).toBe(0.5);
+
+    const carol = makeWeeklyBreakdown("u-carol", {
+      steps: 60,
+      sleep: 35,
+      zone2Minutes: 20,
+      activeMinutes: 40,
+    });
+    const week1FallbackAndRollover = scoreWeeklyMatchup({
+      window: week1,
+      nowUtcIso: "2026-04-15T00:00:00.000Z",
+      homeUserId: "u-alice",
+      awayUserId: "u-bob",
+      leagueMemberIds: leagueMembers,
+      memberBreakdowns: { "u-alice": alice, "u-bob": bob, "u-carol": carol },
+      homeAllyPick: {
+        pickerId: "u-alice",
+        targetUserId: "u-carol",
+        opponentUserId: "u-bob",
+        metricCategory: "sleep",
+      },
+      homeAllyAutoRolledOver: true,
+      homeIrTrailingTotals: [],
+      homeIrFallbackFloorPoints: 185,
+    });
+    expect(week1FallbackAndRollover.home.allyFlex.isAutoRolledOver).toBe(true);
+    expect(week1FallbackAndRollover.home.allyFlex.points).toBe(35);
+    expect(week1FallbackAndRollover.home.irPassFloorPoints).toBe(185);
+    expect(week1FallbackAndRollover.home.totalPoints).toBe(185);
   });
 
-  it("computes IR trailing 70% floor and exact odd/even League Median", () => {
+  it("computes IR trailing 70% floor, Week-1 fallback floor, and exact odd/even League Median", () => {
     expect(computeIrPassScore([100, 120, 140, 160])).toBe(91);
     expect(computeIrPassScore([50, 100, 120, 140, 160])).toBe(91);
     expect(computeIrPassScore([])).toBe(0);
+    expect(computeIrPassScore([], 0.7, 94.5)).toBe(94.5);
 
     expect(computeLeagueMedianScore([150, 90, 120])).toBe(120);
     expect(computeLeagueMedianScore([150, 90, 110, 130])).toBe(120);
