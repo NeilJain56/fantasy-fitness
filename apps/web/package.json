@@ -9,6 +9,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "^8.7.0",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "^8.0.5",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/preferences": "^8.0.1",
+    "@capgo/capacitor-health": "^8.14.1",
     "@fantasy-fitness/connectors": "workspace:*",
     "@fantasy-fitness/scoring-engine": "workspace:*",
     "@fontsource/barlow-condensed": "^5.3.1",

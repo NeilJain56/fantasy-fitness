@@ -164,8 +164,8 @@ export function formatIrPassCount(count: number): string {
   return normalized === 1 ? "1 pass" : `${normalized} passes`;
 }
 
-export function isInAppWebView(userAgent: string): boolean {
-  if (!userAgent) return false;
+export function isInAppWebView(userAgent: string, isNative = false): boolean {
+  if (isNative || !userAgent) return false;
   return /(Instagram|FBAN|FBAV|BytedanceWebview|musical_ly|TikTok|Snapchat|\bLine\/|LinkedInApp|;\s*wv\b)/i.test(
     userAgent,
   );

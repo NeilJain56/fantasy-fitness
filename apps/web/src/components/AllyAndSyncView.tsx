@@ -38,6 +38,13 @@ import {
   resolvePersonalLedgerRows,
   sleepMinutesToHoursMinutes,
 } from "../lib/mvp-helpers.js";
+import {
+  getNativePlatform,
+  getPublicAppOrigin,
+  isNativeApp,
+  openExternalUrl,
+  resolveSafeExternalUrl,
+} from "../lib/native-platform.js";
 import type {
   IngestTokenSummary,
   LeagueDetailResponse,
@@ -139,6 +146,25 @@ interface AllyAndSyncViewProps {
   oauthAvailable: { strava: boolean; fitbit: boolean };
   oauthConnections: OAuthConnectionSummary[];
   appleShortcutUrl: string | null;
+  mobileApps?:
+    | {
+        iosAppUrl: string | null;
+        androidAppUrl: string | null;
+      }
+    | undefined;
+  nativeWatchState?:
+    | {
+        connected: boolean;
+        lastSyncedAt: string | null;
+        permissionDenied: boolean;
+        availabilityReason: string | null;
+        syncing: boolean;
+      }
+    | undefined;
+  onConnectNativeWatch?: (() => Promise<void>) | undefined;
+  onSyncNativeWatch?: (() => Promise<void>) | undefined;
+  onDisconnectNativeWatch?: (() => Promise<void>) | undefined;
+  onOpenNativeHealthSettings?: (() => Promise<void>) | undefined;
   personalMetrics: PersonalSnapshotEntry[];
   personalWorkouts: PersonalWorkoutEntry[];
   metricsRange: { from: string; to: string } | null;
@@ -201,6 +227,12 @@ export function AllyAndSyncView({
   oauthAvailable,
   oauthConnections,
   appleShortcutUrl,
+  mobileApps,
+  nativeWatchState,
+  onConnectNativeWatch,
+  onSyncNativeWatch,
+  onDisconnectNativeWatch,
+  onOpenNativeHealthSettings,
   personalMetrics,
   personalWorkouts,
   metricsRange,
@@ -380,8 +412,7 @@ export function AllyAndSyncView({
 
   const parsedSleepParts = sleepMinutesToHoursMinutes(Number(sleepMinutes) || 0);
 
-  const originBase =
-    typeof window !== "undefined" ? window.location.origin : "https://fantasy-fitness.cloud.run";
+  const originBase = getPublicAppOrigin();
   const haeWebhookUrl = `${originBase}/api/ingest/health-auto-export`;
   const shortcutWebhookUrl = `${originBase}/api/ingest/metrics`;
 
@@ -428,7 +459,7 @@ export function AllyAndSyncView({
             ) : !enabled && isSignedInAccount ? (
               <span className="stamp stamp-upcoming">Admin setup pending</span>
             ) : (
-              <span className="stamp stamp-navy">1-CLICK OAUTH</span>
+              <span className="stamp stamp-navy">1-CLICK SYNC</span>
             )}
           </div>
           <div className="small muted" style={{ marginTop: "3px" }}>
@@ -722,7 +753,7 @@ export function AllyAndSyncView({
               <Watch size={16} aria-hidden="true" />
               Connect Your Gear · Sync Your Way
             </h2>
-            {oauthConnectedCount > 0 ? (
+            {nativeWatchState?.connected || oauthConnectedCount > 0 ? (
               <span className="stamp stamp-turf">GEAR CONNECTED</span>
             ) : testResult?.ok ? (
               <span className="stamp stamp-turf">SYNC VERIFIED</span>
@@ -759,6 +790,305 @@ export function AllyAndSyncView({
           className="module-body"
           style={{ display: "flex", flexDirection: "column", gap: "14px" }}
         >
+          {(() => {
+            const nativeMode = isNativeApp();
+            const platform = getNativePlatform();
+            const isConnected = Boolean(nativeWatchState?.connected);
+            const isSyncing = Boolean(nativeWatchState?.syncing);
+            const isDenied = Boolean(nativeWatchState?.permissionDenied);
+            const syncTz =
+              detail.league.memberPreferences?.[currentUserId]?.timeZone ?? detail.league.timezone;
+            const lastSyncLabel = nativeWatchState?.lastSyncedAt
+              ? `Last synced ${formatLocalDateTime(nativeWatchState.lastSyncedAt, syncTz)}`
+              : isConnected
+                ? "Connected · waiting for first sync"
+                : null;
+            const iosStoreUrl = mobileApps?.iosAppUrl ?? null;
+            const androidStoreUrl = mobileApps?.androidAppUrl ?? null;
+            const prefersAndroid =
+              typeof navigator !== "undefined" && /android/i.test(navigator.userAgent);
+            const garminAppUrl = prefersAndroid
+              ? (androidStoreUrl ?? iosStoreUrl)
+              : (iosStoreUrl ?? androidStoreUrl);
+            const iosRecoveryCopy =
+              "Access turned off. Open Settings → Health → Data Access → Fantasy Fitness and allow Steps, Sleep, and Workouts.";
+            const androidRecoveryCopy =
+              "Access turned off. Open Health Connect → App permissions → Fantasy Fitness and allow Steps, Sleep, and Exercise.";
+
+            const renderStoreLink = (url: string, label: string) => {
+              const safeUrl = resolveSafeExternalUrl(url);
+              if (!safeUrl) return null;
+              return (
+                <a
+                  href={safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-primary btn-sm"
+                  onClick={(e) => {
+                    if (nativeMode) {
+                      e.preventDefault();
+                      void openExternalUrl(safeUrl).catch(() => undefined);
+                    }
+                  }}
+                >
+                  {label}
+                </a>
+              );
+            };
+
+            type BrandCard = {
+              id: "apple-watch" | "garmin" | "pixel-watch";
+              name: string;
+              hint: string;
+              stampClass: string;
+              stampLabel: string;
+              connected: boolean;
+              lastSyncedLabel: string | null;
+              permissionDenied: boolean;
+              recoveryCopy: string | null;
+              actions: ReturnType<typeof renderStoreLink> | null;
+              nativeSupportsDirect: boolean;
+              secondaryAction?: { label: string; onClick: () => void } | undefined;
+            };
+
+            const brands: BrandCard[] = [
+              {
+                id: "apple-watch",
+                name: "Apple Watch",
+                hint: nativeMode
+                  ? platform === "ios"
+                    ? "Reads steps, sleep, and workouts directly from Apple Health."
+                    : "Requires iPhone. Use Strava or file import on Android."
+                  : iosStoreUrl
+                    ? "Best on the iOS app for automatic daily Apple Health sync."
+                    : "Automatic daily sync with Apple Shortcuts or a health export file.",
+                stampClass:
+                  nativeMode && platform === "ios" && isConnected
+                    ? "stamp stamp-turf"
+                    : nativeMode && platform === "android"
+                      ? "stamp stamp-upcoming"
+                      : "stamp stamp-navy",
+                stampLabel:
+                  nativeMode && platform === "ios"
+                    ? isConnected
+                      ? "CONNECTED"
+                      : "1-TAP SETUP"
+                    : nativeMode && platform === "android"
+                      ? "IPHONE ONLY"
+                      : iosStoreUrl
+                        ? "IOS APP"
+                        : "FILE / SHORTCUT",
+                connected: nativeMode && platform === "ios" && isConnected,
+                lastSyncedLabel: nativeMode && platform === "ios" ? lastSyncLabel : null,
+                permissionDenied: nativeMode && platform === "ios" && isDenied,
+                recoveryCopy: platform === "ios" ? iosRecoveryCopy : null,
+                actions:
+                  !nativeMode && iosStoreUrl
+                    ? renderStoreLink(iosStoreUrl, "Open in iOS App")
+                    : null,
+                nativeSupportsDirect: nativeMode && platform === "ios",
+                secondaryAction:
+                  !nativeMode || platform !== "ios"
+                    ? {
+                        label:
+                          nativeMode && platform === "android"
+                            ? "Use Strava / Import"
+                            : iosStoreUrl
+                              ? "Use Shortcut / Import"
+                              : "Set Up Apple Watch",
+                        onClick: () => setGearDoor("apple-import"),
+                      }
+                    : undefined,
+              },
+              {
+                id: "garmin",
+                name: "Garmin",
+                hint: nativeMode
+                  ? platform === "ios"
+                    ? "Via Apple Health — turn on Garmin Connect sharing once."
+                    : "Via Health Connect — turn on Garmin Connect sharing once."
+                  : garminAppUrl
+                    ? "Syncs automatically through Apple Health or Health Connect in the mobile app."
+                    : "Upload a Garmin activity export or link Strava for automatic sync.",
+                stampClass: nativeMode && isConnected ? "stamp stamp-turf" : "stamp stamp-navy",
+                stampLabel: nativeMode
+                  ? isConnected
+                    ? "CONNECTED"
+                    : "1-TAP SETUP"
+                  : garminAppUrl
+                    ? "MOBILE APP"
+                    : "EASY IMPORT",
+                connected: nativeMode && isConnected,
+                lastSyncedLabel: nativeMode ? lastSyncLabel : null,
+                permissionDenied: nativeMode && isDenied,
+                recoveryCopy: platform === "ios" ? iosRecoveryCopy : androidRecoveryCopy,
+                actions:
+                  !nativeMode && garminAppUrl
+                    ? renderStoreLink(
+                        garminAppUrl,
+                        prefersAndroid && androidStoreUrl
+                          ? "Open in Android App"
+                          : iosStoreUrl
+                            ? "Open in iOS App"
+                            : "Open in Android App",
+                      )
+                    : null,
+                nativeSupportsDirect: nativeMode,
+                secondaryAction: !nativeMode
+                  ? {
+                      label: oauthAvailable.strava ? "Connect via Strava" : "Upload Garmin File",
+                      onClick: () => setGearDoor(oauthAvailable.strava ? "oauth" : "apple-import"),
+                    }
+                  : undefined,
+              },
+              {
+                id: "pixel-watch",
+                name: "Pixel Watch",
+                hint: nativeMode
+                  ? platform === "android"
+                    ? "Reads steps, sleep, and workouts directly from Health Connect."
+                    : "On iPhone, connect your Fitbit account for automatic Pixel Watch sync."
+                  : androidStoreUrl
+                    ? "Best on the Android app for automatic daily Health Connect sync."
+                    : "Connect your Fitbit account or upload an activity file.",
+                stampClass:
+                  nativeMode && platform === "android" && isConnected
+                    ? "stamp stamp-turf"
+                    : "stamp stamp-navy",
+                stampLabel:
+                  nativeMode && platform === "android"
+                    ? isConnected
+                      ? "CONNECTED"
+                      : "1-TAP SETUP"
+                    : androidStoreUrl
+                      ? "ANDROID APP"
+                      : oauthAvailable.fitbit
+                        ? "FITBIT SYNC"
+                        : "VIA FITBIT",
+                connected: nativeMode && platform === "android" && isConnected,
+                lastSyncedLabel: nativeMode && platform === "android" ? lastSyncLabel : null,
+                permissionDenied: nativeMode && platform === "android" && isDenied,
+                recoveryCopy: platform === "android" ? androidRecoveryCopy : null,
+                actions:
+                  !nativeMode && androidStoreUrl
+                    ? renderStoreLink(androidStoreUrl, "Open in Android App")
+                    : null,
+                nativeSupportsDirect: nativeMode && platform === "android",
+                secondaryAction:
+                  !nativeMode || platform !== "android"
+                    ? {
+                        label: oauthAvailable.fitbit ? "Connect via Fitbit" : "Open Sync Options",
+                        onClick: () => setGearDoor("oauth"),
+                      }
+                    : undefined,
+              },
+            ];
+
+            return (
+              <>
+                <fieldset className="watch-brand-grid">
+                  <legend className="sr-only">Connect your watch</legend>
+                  {brands.map((brand) => (
+                    <div
+                      key={brand.id}
+                      className={`watch-brand-card${brand.connected ? " is-connected" : ""}`}
+                    >
+                      <div className="watch-brand-head">
+                        <div className="watch-brand-identity">
+                          <span className="watch-brand-icon" aria-hidden="true">
+                            <Watch size={18} />
+                          </span>
+                          <h3 className="watch-brand-name">{brand.name}</h3>
+                        </div>
+                        <span className={brand.stampClass}>{brand.stampLabel}</span>
+                      </div>
+                      <p className="watch-brand-hint">{brand.hint}</p>
+                      {brand.lastSyncedLabel ? (
+                        <p className="watch-brand-sync tabular">{brand.lastSyncedLabel}</p>
+                      ) : null}
+                      {brand.permissionDenied && brand.recoveryCopy ? (
+                        <div className="watch-permission-tip" role="alert">
+                          <span>{brand.recoveryCopy}</span>
+                          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                            {platform === "android" && onOpenNativeHealthSettings ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => void onOpenNativeHealthSettings()}
+                              >
+                                Open Settings
+                              </button>
+                            ) : null}
+                            {onConnectNativeWatch ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={busy || isSyncing}
+                                onClick={() => void onConnectNativeWatch()}
+                              >
+                                Retry
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+                      <div className="watch-brand-actions">
+                        {brand.nativeSupportsDirect ? (
+                          brand.connected ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-turf btn-sm"
+                                disabled={busy || isSyncing}
+                                onClick={() => void onSyncNativeWatch?.()}
+                              >
+                                <RefreshCw size={13} aria-hidden="true" />
+                                {isSyncing ? "Syncing..." : "Sync Now"}
+                              </button>
+                              {onDisconnectNativeWatch ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={busy || isSyncing}
+                                  onClick={() => void onDisconnectNativeWatch()}
+                                >
+                                  Disconnect
+                                </button>
+                              ) : null}
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={busy || isSyncing}
+                              onClick={() => void onConnectNativeWatch?.()}
+                            >
+                              {isSyncing ? "Connecting..." : `Connect ${brand.name}`}
+                            </button>
+                          )
+                        ) : (
+                          <>
+                            {brand.actions}
+                            {brand.secondaryAction ? (
+                              <button
+                                type="button"
+                                className={`btn ${brand.actions ? "btn-secondary" : "btn-primary"} btn-sm`}
+                                onClick={brand.secondaryAction.onClick}
+                              >
+                                {brand.secondaryAction.label}
+                              </button>
+                            ) : null}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </fieldset>
+                <div className="sync-divider-label">More sync options</div>
+              </>
+            );
+          })()}
+
           <div className="watch-tabs" role="tablist" aria-label="Choose how to sync activity">
             <button
               type="button"
@@ -829,30 +1159,41 @@ export function AllyAndSyncView({
                     <span className="stamp stamp-navy">FREE iOS</span>
                   </div>
                   <p className="small muted" style={{ margin: "3px 0 0" }}>
-                    {appleShortcutUrl
+                    {appleShortcutUrl && resolveSafeExternalUrl(appleShortcutUrl)
                       ? "Install once on iPhone and pair it with your Personal Sync Code in Advanced Setup below."
                       : "Automatic iCloud Shortcut installer is not published on this server yet — drop any Apple Health, Garmin, Whoop, Fitbit, or Strava CSV export below."}
                   </p>
                 </div>
-                {appleShortcutUrl ? (
-                  <a
-                    href={appleShortcutUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-primary btn-sm"
-                  >
-                    <Download size={14} aria-hidden="true" />
-                    Install Shortcut
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setGearDoor("studio")}
-                  >
-                    Use 1-Tap Check-In
-                  </button>
-                )}
+                {(() => {
+                  const safeAppleShortcutUrl = appleShortcutUrl
+                    ? resolveSafeExternalUrl(appleShortcutUrl)
+                    : null;
+                  return safeAppleShortcutUrl ? (
+                    <a
+                      href={safeAppleShortcutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-primary btn-sm"
+                      onClick={(e) => {
+                        if (isNativeApp()) {
+                          e.preventDefault();
+                          void openExternalUrl(safeAppleShortcutUrl).catch(() => undefined);
+                        }
+                      }}
+                    >
+                      <Download size={14} aria-hidden="true" />
+                      Install Shortcut
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setGearDoor("studio")}
+                    >
+                      Use 1-Tap Check-In
+                    </button>
+                  );
+                })()}
               </div>
 
               <div className="dropzone">
@@ -861,8 +1202,8 @@ export function AllyAndSyncView({
                   <strong>Upload Garmin, Whoop, Fitbit, Strava, or Apple Health File</strong>
                 </div>
                 <p className="small muted" style={{ margin: 0 }}>
-                  Supports <code>.csv</code> and <code>.json</code> exports processed right in your
-                  browser. Only empty fields are filled if you already have synced watch data.
+                  Supports CSV and health export files processed right in your browser. Only empty
+                  fields are filled if you already have synced watch data.
                 </p>
                 <div
                   style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}
@@ -883,7 +1224,7 @@ export function AllyAndSyncView({
                         setImportResult(null);
                         setImportFileName(file.name);
                         setImportError(
-                          "Selected export exceeds the 5 MB browser import limit. Upload a daily CSV/JSON summary rather than raw Apple Health export XML.",
+                          "Selected export exceeds the 5 MB browser import limit. Upload a daily summary export rather than a full raw health archive.",
                         );
                         return;
                       }
@@ -958,7 +1299,7 @@ export function AllyAndSyncView({
                       <span className="stamp stamp-navy">{importResult.format}</span>
                       <strong className="tabular">
                         {importResult.days.length} day(s) · {importResult.workouts.length}{" "}
-                        workout(s) · {importResult.batches.length} batch(es)
+                        workout(s)
                       </strong>
                     </div>
                     {isDemoSession ? (
@@ -1343,9 +1684,7 @@ export function AllyAndSyncView({
             <summary className="advanced-sync-summary">
               <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
                 <KeyRound size={15} aria-hidden="true" />
-                <span>
-                  Advanced &amp; Automation Setup (Sync Codes, REST &amp; Webhook Templates)
-                </span>
+                <span>Advanced &amp; Automation Setup (Personal Sync Codes)</span>
               </span>
               <span className="small muted tabular">
                 {activeTokenCount > 0 ? `${activeTokenCount} active` : "Optional"}
@@ -1584,6 +1923,24 @@ export function AllyAndSyncView({
               </div>
             </div>
           </details>
+        </div>
+        <div className="sync-module-footer">
+          <span className="small muted">
+            Raw watch data stays private and can be deleted anytime.
+          </span>
+          <a
+            href={isNativeApp() ? `${getPublicAppOrigin()}/privacy` : "/privacy"}
+            className="link-inline sync-privacy-link"
+            onClick={(e) => {
+              if (isNativeApp()) {
+                e.preventDefault();
+                void openExternalUrl(`${getPublicAppOrigin()}/privacy`).catch(() => undefined);
+              }
+            }}
+          >
+            <Shield size={13} aria-hidden="true" />
+            Privacy Policy
+          </a>
         </div>
       </section>
 

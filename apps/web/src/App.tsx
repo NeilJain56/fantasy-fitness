@@ -1,3 +1,4 @@
+import { App as CapApp } from "@capacitor/app";
 import type { ParsedHealthImportBatch } from "@fantasy-fitness/connectors/import-parser";
 import {
   localDateTimeToUtcIso,
@@ -17,6 +18,7 @@ import {
   Ticket,
   Trophy,
   Watch,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllyAndSyncView } from "./components/AllyAndSyncView.js";
@@ -90,6 +92,7 @@ import {
   consumeGoogleRedirectResult,
   formatAuthErrorWithFallback,
   getFirebaseAuth,
+  signInWithApple,
   signInWithGoogle,
   signOutGoogle,
 } from "./lib/firebase.js";
@@ -99,6 +102,23 @@ import {
   formatCalendarDate,
   isInAppWebView,
 } from "./lib/mvp-helpers.js";
+import {
+  checkNativeHealthAvailability,
+  openNativeHealthSettings,
+  requestNativeHealthPermissions,
+  syncNativeWatchHealth,
+} from "./lib/native-health.js";
+import {
+  clearAllNativeWatchPrefs,
+  getLastNativeSyncAt,
+  getNativeDeviceSyncLabel,
+  getNativePlatform,
+  getNativeWatchConnected,
+  getPublicAppOrigin,
+  isNativeApp,
+  openExternalUrl,
+  resolveSafeExternalUrl,
+} from "./lib/native-platform.js";
 import type {
   AllowedMessageReaction,
   AppTab,
@@ -200,6 +220,20 @@ export function App() {
   const [launchpadJoinCode, setLaunchpadJoinCode] = useState<string>("");
   const [privacyModalOpen, setPrivacyModalOpen] = useState<boolean>(false);
   const [webViewCopied, setWebViewCopied] = useState<boolean>(false);
+  const [watchBannerDismissed, setWatchBannerDismissed] = useState<boolean>(false);
+  const [nativeWatchState, setNativeWatchState] = useState<{
+    connected: boolean;
+    lastSyncedAt: string | null;
+    permissionDenied: boolean;
+    availabilityReason: string | null;
+    syncing: boolean;
+  }>({
+    connected: false,
+    lastSyncedAt: null,
+    permissionDenied: false,
+    availabilityReason: null,
+    syncing: false,
+  });
 
   const [freshInviteCode, setFreshInviteCode] = useState<string | null>(null);
   const [freshTokenSecret, setFreshTokenSecret] = useState<string | null>(null);
@@ -215,6 +249,8 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
   const lastFocusedTabRef = useRef<AppTab>("matchup");
   const oauthHandledRef = useRef<boolean>(false);
+  const nativeSyncEpochRef = useRef<number>(0);
+  const nativeSyncInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -456,7 +492,16 @@ export function App() {
 
   const sessionUid = session?.uid ?? null;
   useEffect(() => {
+    nativeSyncEpochRef.current += 1;
+    nativeSyncInFlightRef.current = false;
     if (!sessionUid || !sessionRef.current) {
+      setNativeWatchState((prev) => ({
+        ...prev,
+        connected: false,
+        lastSyncedAt: null,
+        permissionDenied: false,
+        syncing: false,
+      }));
       setActiveLeagueId("lg_demo");
       setSelectedWeek(3);
       setDemoOptIn(false);
@@ -478,6 +523,13 @@ export function App() {
       setFreshInviteCode(null);
       return;
     }
+    setNativeWatchState((prev) => ({
+      ...prev,
+      connected: false,
+      lastSyncedAt: null,
+      permissionDenied: false,
+      syncing: false,
+    }));
     setPendingJoinTeamName((prev) =>
       prev.trim() ? prev : (sessionRef.current?.displayName ?? ""),
     );
@@ -536,7 +588,9 @@ export function App() {
         );
       })
       .catch((err: unknown) => {
-        setBannerError(err instanceof Error ? err.message : "Could not complete watch OAuth sync.");
+        setBannerError(
+          err instanceof Error ? err.message : "Could not finish connecting your watch.",
+        );
       })
       .finally(() => {
         setBusy(false);
@@ -585,6 +639,127 @@ export function App() {
     setBannerSuccess(null);
   }
 
+  useEffect(() => {
+    if (!session) {
+      setWatchBannerDismissed(false);
+      return;
+    }
+    try {
+      const dismissed =
+        typeof window !== "undefined" &&
+        window.localStorage.getItem(`ff_watch_banner_dismissed:${session.uid}`) === "1";
+      setWatchBannerDismissed(dismissed);
+    } catch {
+      setWatchBannerDismissed(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let active = true;
+    void (async () => {
+      const [connected, lastSyncedAt, availability] = await Promise.all([
+        sessionUid ? getNativeWatchConnected(sessionUid) : Promise.resolve(false),
+        sessionUid ? getLastNativeSyncAt(sessionUid) : Promise.resolve(null),
+        checkNativeHealthAvailability(),
+      ]);
+      const currentUid = sessionRef.current?.uid ?? null;
+      if (!active || currentUid !== sessionUid) return;
+      setNativeWatchState((prev) => ({
+        ...prev,
+        connected,
+        lastSyncedAt,
+        availabilityReason: availability.available ? null : (availability.reason ?? null),
+      }));
+    })();
+    return () => {
+      active = false;
+    };
+  }, [sessionUid]);
+
+  useEffect(() => {
+    if (!isNativeApp() || !session || !nativeWatchState.connected) return;
+    let removed = false;
+    const handlePromise = CapApp.addListener("appStateChange", ({ isActive }) => {
+      if (!isActive || removed || !sessionRef.current || nativeSyncInFlightRef.current) return;
+      const activeSession = sessionRef.current;
+      const originalUid = activeSession.uid;
+      const epoch = nativeSyncEpochRef.current;
+      const isStale = () =>
+        removed || nativeSyncEpochRef.current !== epoch || sessionRef.current?.uid !== originalUid;
+      const browserTz =
+        typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+          : "America/Los_Angeles";
+      const liveLeague =
+        isLiveAuthenticated && liveDetail && !liveDetail.league.isDemo ? liveDetail.league : null;
+      const myPrefs = liveLeague?.memberPreferences?.[originalUid];
+      const tz = myPrefs?.timeZone ?? liveLeague?.timezone ?? browserTz;
+
+      nativeSyncInFlightRef.current = true;
+      void syncNativeWatchHealth({
+        getFirebaseIdToken: () => activeSession.getToken(),
+        userId: originalUid,
+        timeZone: tz,
+        dayResetHour: myPrefs?.dayResetHour,
+        force: false,
+        isStale,
+      })
+        .then(async (res) => {
+          if (isStale() || res.skipReason === "cancelled") return;
+          if (res.syncedAt) {
+            setNativeWatchState((prev) => ({ ...prev, lastSyncedAt: res.syncedAt }));
+          }
+          if (!res.skipped) {
+            if (isLiveAuthenticated) {
+              await refreshLiveWorkspace(
+                activeSession,
+                activeLeagueId,
+                selectedWeek,
+                includeProvisionalRef.current,
+              );
+            } else {
+              const idToken = await activeSession.getToken();
+              if (isStale()) return;
+              const tokenRes = await listSyncTokens(idToken);
+              if (isStale()) return;
+              setLiveTokens(tokenRes.tokens);
+              await loadPersonalMetricsWindow(idToken, tz);
+            }
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (nativeSyncEpochRef.current === epoch) {
+            nativeSyncInFlightRef.current = false;
+          }
+        });
+    });
+    return () => {
+      removed = true;
+      void handlePromise.then((h) => h.remove()).catch(() => undefined);
+    };
+  }, [
+    session,
+    nativeWatchState.connected,
+    isLiveAuthenticated,
+    activeLeagueId,
+    selectedWeek,
+    liveDetail,
+    refreshLiveWorkspace,
+    loadPersonalMetricsWindow,
+  ]);
+
+  function handleDismissWatchBanner() {
+    setWatchBannerDismissed(true);
+    if (!session) return;
+    try {
+      window.localStorage.setItem(`ff_watch_banner_dismissed:${session.uid}`, "1");
+    } catch {
+      // Ignore storage quota/privacy failures
+    }
+  }
+
   async function handleSignIn() {
     clearAlerts();
     if (!serverConfig?.authEnabled || !serverConfig.firebase) {
@@ -609,8 +784,246 @@ export function App() {
     }
   }
 
+  async function handleSignInApple() {
+    clearAlerts();
+    if (!serverConfig?.authEnabled || !serverConfig.firebase) {
+      setBannerError("Sign in with Apple is waiting for live environment configuration.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const nextSession = await signInWithApple(serverConfig.firebase);
+      if (nextSession) {
+        setSession(nextSession);
+        setBannerSuccess(`Signed in as ${nextSession.displayName}.`);
+      }
+    } catch (err) {
+      const formatted = formatAuthErrorWithFallback(err);
+      setBannerError(formatted.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConnectNativeWatch(): Promise<void> {
+    if (!session) {
+      void handleSignIn();
+      return;
+    }
+    if (nativeSyncInFlightRef.current) return;
+    const activeSession = session;
+    const originalUid = activeSession.uid;
+    const epoch = nativeSyncEpochRef.current;
+    const isStale = () =>
+      nativeSyncEpochRef.current !== epoch || sessionRef.current?.uid !== originalUid;
+    clearAlerts();
+    nativeSyncInFlightRef.current = true;
+    setNativeWatchState((prev) => ({ ...prev, syncing: true, permissionDenied: false }));
+    try {
+      const availability = await checkNativeHealthAvailability();
+      if (isStale()) return;
+      if (!availability.available) {
+        setNativeWatchState((prev) => ({
+          ...prev,
+          availabilityReason: availability.reason ?? "Watch sync is unavailable on this device.",
+        }));
+        setBannerError(
+          availability.reason ??
+            "Watch sync is unavailable on this device. Install Health Connect or update your OS.",
+        );
+        return;
+      }
+      const perm = await requestNativeHealthPermissions();
+      if (isStale()) return;
+      if (!perm.granted) {
+        setNativeWatchState((prev) => ({ ...prev, permissionDenied: true }));
+        return;
+      }
+      const browserTz =
+        typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+          : "America/Los_Angeles";
+      const liveLeague =
+        isLiveAuthenticated && liveDetail && !liveDetail.league.isDemo ? liveDetail.league : null;
+      const myPrefs = liveLeague?.memberPreferences?.[originalUid];
+      const tz = myPrefs?.timeZone ?? liveLeague?.timezone ?? browserTz;
+      const result = await syncNativeWatchHealth({
+        getFirebaseIdToken: () => activeSession.getToken(),
+        userId: originalUid,
+        timeZone: tz,
+        dayResetHour: myPrefs?.dayResetHour,
+        force: true,
+        isStale,
+      });
+      if (isStale() || result.skipReason === "cancelled") return;
+      setNativeWatchState((prev) => ({
+        ...prev,
+        connected: true,
+        permissionDenied: false,
+        lastSyncedAt: result.syncedAt ?? prev.lastSyncedAt,
+      }));
+      if (isLiveAuthenticated) {
+        await refreshLiveWorkspace(activeSession, activeLeagueId, selectedWeek, includeProvisional);
+      } else {
+        const idToken = await activeSession.getToken();
+        if (isStale()) return;
+        const tokenRes = await listSyncTokens(idToken);
+        if (isStale()) return;
+        setLiveTokens(tokenRes.tokens);
+        await loadPersonalMetricsWindow(idToken, tz);
+      }
+      if (isStale()) return;
+      setBannerSuccess(
+        result.daysSynced > 0
+          ? `Watch connected! Synced ${result.daysSynced} day(s) and ${result.workoutsSynced} workout(s).`
+          : "Watch connected! New activity will sync automatically whenever you open the app.",
+      );
+    } catch (err) {
+      if (!isStale()) {
+        setBannerError(err instanceof Error ? err.message : "Could not connect watch sync.");
+      }
+    } finally {
+      if (nativeSyncEpochRef.current === epoch) {
+        nativeSyncInFlightRef.current = false;
+        setNativeWatchState((prev) => ({ ...prev, syncing: false }));
+      }
+    }
+  }
+
+  async function handleSyncNativeWatch(): Promise<void> {
+    if (!session || nativeSyncInFlightRef.current) return;
+    const activeSession = session;
+    const originalUid = activeSession.uid;
+    const epoch = nativeSyncEpochRef.current;
+    const isStale = () =>
+      nativeSyncEpochRef.current !== epoch || sessionRef.current?.uid !== originalUid;
+    clearAlerts();
+    nativeSyncInFlightRef.current = true;
+    setNativeWatchState((prev) => ({ ...prev, syncing: true, permissionDenied: false }));
+    try {
+      const browserTz =
+        typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+          : "America/Los_Angeles";
+      const liveLeague =
+        isLiveAuthenticated && liveDetail && !liveDetail.league.isDemo ? liveDetail.league : null;
+      const myPrefs = liveLeague?.memberPreferences?.[originalUid];
+      const tz = myPrefs?.timeZone ?? liveLeague?.timezone ?? browserTz;
+      const result = await syncNativeWatchHealth({
+        getFirebaseIdToken: () => activeSession.getToken(),
+        userId: originalUid,
+        timeZone: tz,
+        dayResetHour: myPrefs?.dayResetHour,
+        force: true,
+        isStale,
+      });
+      if (isStale() || result.skipReason === "cancelled") return;
+      setNativeWatchState((prev) => ({
+        ...prev,
+        connected: true,
+        lastSyncedAt: result.syncedAt ?? prev.lastSyncedAt,
+      }));
+      if (isLiveAuthenticated) {
+        await refreshLiveWorkspace(activeSession, activeLeagueId, selectedWeek, includeProvisional);
+      } else {
+        const idToken = await activeSession.getToken();
+        if (isStale()) return;
+        const tokenRes = await listSyncTokens(idToken);
+        if (isStale()) return;
+        setLiveTokens(tokenRes.tokens);
+        await loadPersonalMetricsWindow(idToken, tz);
+      }
+      if (isStale()) return;
+      setBannerSuccess(
+        result.daysSynced > 0
+          ? `Synced ${result.daysSynced} day(s) and ${result.workoutsSynced} workout(s) from your watch.`
+          : "Your watch stats are already up to date.",
+      );
+    } catch (err) {
+      if (!isStale()) {
+        setBannerError(err instanceof Error ? err.message : "Could not sync watch data.");
+      }
+    } finally {
+      if (nativeSyncEpochRef.current === epoch) {
+        nativeSyncInFlightRef.current = false;
+        setNativeWatchState((prev) => ({ ...prev, syncing: false }));
+      }
+    }
+  }
+
+  async function handleDisconnectNativeWatch(): Promise<void> {
+    clearAlerts();
+    nativeSyncEpochRef.current += 1;
+    nativeSyncInFlightRef.current = false;
+    const disconnectEpoch = nativeSyncEpochRef.current;
+    const activeSession = session;
+    const originalUid = activeSession?.uid ?? null;
+    setNativeWatchState((prev) => ({ ...prev, syncing: true }));
+    let revokeFailureMessage: string | null = null;
+    try {
+      if (activeSession) {
+        const label = getNativeDeviceSyncLabel(getNativePlatform());
+        try {
+          const idToken = await activeSession.getToken();
+          const { tokens } = await listSyncTokens(idToken);
+          const matchingTokens = tokens.filter((t) => !t.revokedAt && t.label === label);
+          for (const matching of matchingTokens) {
+            await revokeSyncToken(idToken, matching.tokenId);
+          }
+        } catch (err) {
+          revokeFailureMessage =
+            err instanceof Error ? err.message : "Could not revoke the server sync code right now.";
+        }
+      }
+      await clearAllNativeWatchPrefs();
+      if (sessionRef.current?.uid !== (originalUid ?? undefined) && originalUid !== null) {
+        return;
+      }
+      setNativeWatchState((prev) => ({
+        ...prev,
+        connected: false,
+        lastSyncedAt: null,
+        permissionDenied: false,
+      }));
+      if (activeSession && sessionRef.current?.uid === originalUid) {
+        if (isLiveAuthenticated) {
+          await refreshLiveWorkspace(
+            activeSession,
+            activeLeagueId,
+            selectedWeek,
+            includeProvisional,
+          );
+        } else {
+          const idToken = await activeSession.getToken();
+          if (sessionRef.current?.uid === originalUid) {
+            setLiveTokens((await listSyncTokens(idToken)).tokens);
+          }
+        }
+      }
+      if (revokeFailureMessage) {
+        setBannerError(
+          `Disconnected on this device, but could not revoke the server sync code (${revokeFailureMessage}). Retry revoking it under Advanced & Automation Setup.`,
+        );
+      } else {
+        setBannerSuccess("Disconnected watch sync on this device.");
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not disconnect watch sync.");
+    } finally {
+      if (nativeSyncEpochRef.current === disconnectEpoch) {
+        setNativeWatchState((prev) => ({ ...prev, syncing: false }));
+      }
+    }
+  }
+
+  async function handleOpenNativeHealthSettings(): Promise<void> {
+    await openNativeHealthSettings().catch(() => undefined);
+  }
+
   async function handleSignOut() {
     clearAlerts();
+    nativeSyncEpochRef.current += 1;
+    nativeSyncInFlightRef.current = false;
     try {
       if (serverConfig?.firebase) {
         await signOutGoogle(serverConfig.firebase);
@@ -618,6 +1031,14 @@ export function App() {
     } catch {
       // Clear local session even if remote revoke/sign-out fails cleanly.
     } finally {
+      await clearAllNativeWatchPrefs().catch(() => undefined);
+      setNativeWatchState((prev) => ({
+        ...prev,
+        connected: false,
+        lastSyncedAt: null,
+        permissionDenied: false,
+        syncing: false,
+      }));
       setSession(null);
       setDemoOptIn(false);
       setActiveLeagueId("lg_demo");
@@ -1061,10 +1482,7 @@ export function App() {
       const token = await session.getToken();
       const minted = await mintInvite(token, activeLeagueId, { maxUses: 12, expiresInHours: 168 });
       setFreshInviteCode(minted.inviteCode);
-      const shareUrl =
-        typeof window !== "undefined"
-          ? buildJoinShareUrl(window.location.origin, minted.inviteCode)
-          : minted.inviteCode;
+      const shareUrl = buildJoinShareUrl(getPublicAppOrigin(), minted.inviteCode);
       try {
         await navigator.clipboard?.writeText(shareUrl);
       } catch {
@@ -1432,8 +1850,14 @@ export function App() {
     try {
       const token = await session.getToken();
       const started = await startOAuthConnection(token, provider);
-      if (typeof window !== "undefined") {
-        window.location.assign(started.authorizeUrl);
+      if (isNativeApp()) {
+        await openExternalUrl(started.authorizeUrl);
+      } else if (typeof window !== "undefined") {
+        const safeUrl = resolveSafeExternalUrl(started.authorizeUrl);
+        if (!safeUrl) {
+          throw new Error("Blocked unsafe authorization URL.");
+        }
+        window.location.assign(safeUrl);
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : `Could not connect ${provider}.`);
@@ -1496,10 +1920,20 @@ export function App() {
       return false;
     }
     clearAlerts();
+    nativeSyncEpochRef.current += 1;
+    nativeSyncInFlightRef.current = false;
     setBusy(true);
     try {
       const token = await session.getToken();
       await purgeAllMyHealthData(token);
+      await clearAllNativeWatchPrefs().catch(() => undefined);
+      setNativeWatchState((prev) => ({
+        ...prev,
+        connected: false,
+        lastSyncedAt: null,
+        permissionDenied: false,
+        syncing: false,
+      }));
       setPersonalMetrics([]);
       setPersonalWorkouts([]);
       setLiveTokens([]);
@@ -1581,7 +2015,9 @@ export function App() {
             ))}
           </nav>
 
-          <div className="header-actions">
+          <div
+            className={`header-actions${!session && isNativeApp() && getNativePlatform() === "ios" ? " has-dual-auth" : ""}`}
+          >
             {!isLiveAuthenticated && !showZeroLeagueLaunchpad ? (
               <button type="button" className="btn btn-dark btn-sm" onClick={handleResetDemo}>
                 <RotateCcw size={14} aria-hidden="true" />
@@ -1599,50 +2035,62 @@ export function App() {
                 Sign Out
               </button>
             ) : (
-              <button
-                type="button"
-                className="btn btn-red btn-sm"
-                disabled={busy}
-                onClick={() => void handleSignIn()}
-              >
-                <LogIn size={14} aria-hidden="true" />
-                Sign In with Google
-              </button>
+              <>
+                {isNativeApp() && getNativePlatform() === "ios" ? (
+                  <button
+                    type="button"
+                    className="btn btn-apple btn-sm"
+                    disabled={busy}
+                    onClick={() => void handleSignInApple()}
+                  >
+                    Sign in with Apple
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-red btn-sm"
+                  disabled={busy}
+                  onClick={() => void handleSignIn()}
+                >
+                  <LogIn size={14} aria-hidden="true" />
+                  Sign In with Google
+                </button>
+              </>
             )}
           </div>
         </div>
-
-        {!isLiveAuthenticated && !showZeroLeagueLaunchpad ? (
-          <div className="demo-strip">
-            <div className="demo-strip-inner">
-              <span className="stamp-demo">DEMO</span>
-              <span>
-                Interactive 16-week sandbox ·{" "}
-                {session
-                  ? "Exploring the Demo League."
-                  : "Sign in with Google above to save private leagues and sync Watch data."}
-              </span>
-              {session && demoOptIn ? (
-                <button
-                  type="button"
-                  className="btn btn-dark btn-sm"
-                  onClick={() => {
-                    const firstLive = liveLeagues[0];
-                    if (firstLive) {
-                      void handleSelectLeague(firstLive.leagueId);
-                    } else {
-                      setDemoOptIn(false);
-                      setActiveTab("matchup");
-                    }
-                  }}
-                >
-                  {liveLeagues.length > 0 ? "Back to My League" : "Return to Launchpad"}
-                </button>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
       </header>
+
+      {!isLiveAuthenticated && !showZeroLeagueLaunchpad ? (
+        <div className="demo-strip">
+          <div className="demo-strip-inner">
+            <span className="stamp-demo">DEMO</span>
+            <span>
+              Interactive 16-week sandbox ·{" "}
+              {session
+                ? "Exploring the Demo League."
+                : "Sign in with Google above to save private leagues and sync Watch data."}
+            </span>
+            {session && demoOptIn ? (
+              <button
+                type="button"
+                className="btn btn-dark btn-sm"
+                onClick={() => {
+                  const firstLive = liveLeagues[0];
+                  if (firstLive) {
+                    void handleSelectLeague(firstLive.leagueId);
+                  } else {
+                    setDemoOptIn(false);
+                    setActiveTab("matchup");
+                  }
+                }}
+              >
+                {liveLeagues.length > 0 ? "Back to My League" : "Return to Launchpad"}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {!showZeroLeagueLaunchpad ? (
         <ScoreboardTicker
@@ -1679,7 +2127,9 @@ export function App() {
           </div>
         ) : null}
 
-        {!session && typeof navigator !== "undefined" && isInAppWebView(navigator.userAgent) ? (
+        {!session &&
+        typeof navigator !== "undefined" &&
+        isInAppWebView(navigator.userAgent, isNativeApp()) ? (
           <div className="webview-banner" role="note">
             <span className="small">
               Opening from an in-app browser? Google Sign-In works best in Safari or Chrome — copy
@@ -1809,17 +2259,30 @@ export function App() {
                       ) : (
                         <>
                           <span className="muted small">
-                            Sign in with Google to claim your spot in this private league.
+                            Sign in to claim your spot in this private league.
                           </span>
-                          <button
-                            type="button"
-                            className="btn btn-red"
-                            disabled={busy}
-                            onClick={() => void handleSignIn()}
-                          >
-                            <LogIn size={14} aria-hidden="true" />
-                            Sign In with Google to Join
-                          </button>
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                            {isNativeApp() && getNativePlatform() === "ios" ? (
+                              <button
+                                type="button"
+                                className="btn btn-apple"
+                                disabled={busy}
+                                onClick={() => void handleSignInApple()}
+                              >
+                                <LogIn size={14} aria-hidden="true" />
+                                Sign in with Apple
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="btn btn-red"
+                              disabled={busy}
+                              onClick={() => void handleSignIn()}
+                            >
+                              <LogIn size={14} aria-hidden="true" />
+                              Sign In with Google to Join
+                            </button>
+                          </div>
                         </>
                       )}
                     </div>
@@ -1910,7 +2373,7 @@ export function App() {
               </div>
               <div className="launchpad-sandbox-bar">
                 <span className="muted small">
-                  Connect your Apple Watch, Garmin, Oura, or Whoop now — or explore the interactive
+                  Connect your Apple Watch, Garmin, or Pixel Watch now — or explore the interactive
                   sandbox first.
                 </span>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -1937,6 +2400,50 @@ export function App() {
               </div>
             </div>
           </section>
+        ) : null}
+
+        {activeTab === "matchup" &&
+        !showZeroLeagueLaunchpad &&
+        session !== null &&
+        !workspaceLoading &&
+        !watchBannerDismissed &&
+        !(
+          nativeWatchState.connected ||
+          oauthConnections.length > 0 ||
+          liveTokens.some((t) => Boolean(t.lastUsedAt)) ||
+          personalMetrics.some(
+            (m) =>
+              m.provenance === "watch" || m.provenance === "shortcut" || m.provenance === "oauth",
+          )
+        ) ? (
+          <aside className="watch-nudge-banner" aria-label="Connect your watch">
+            <div className="watch-nudge-lead">
+              <Watch size={16} color="var(--navy)" aria-hidden="true" />
+              <div className="watch-nudge-copy">
+                <strong className="watch-nudge-title">Connect Your Watch (30 sec)</strong>
+                <span className="watch-nudge-sub">
+                  Apple Watch, Garmin, or Pixel Watch — automatic daily points.
+                </span>
+              </div>
+            </div>
+            <div className="watch-nudge-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm watch-nudge-cta"
+                onClick={() => setActiveTab("ally-sync")}
+              >
+                Connect Watch
+              </button>
+              <button
+                type="button"
+                className="watch-nudge-dismiss"
+                aria-label="Dismiss connect watch banner"
+                onClick={handleDismissWatchBanner}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </aside>
         ) : null}
 
         {activeTab === "matchup" && !showZeroLeagueLaunchpad ? (
@@ -1987,6 +2494,12 @@ export function App() {
             oauthAvailable={oauthAvailable}
             oauthConnections={oauthConnections}
             appleShortcutUrl={serverConfig?.features.appleShortcutUrl ?? null}
+            mobileApps={serverConfig?.features.mobileApps}
+            nativeWatchState={nativeWatchState}
+            onConnectNativeWatch={handleConnectNativeWatch}
+            onSyncNativeWatch={handleSyncNativeWatch}
+            onDisconnectNativeWatch={handleDisconnectNativeWatch}
+            onOpenNativeHealthSettings={handleOpenNativeHealthSettings}
             personalMetrics={personalMetrics}
             personalWorkouts={personalWorkouts}
             metricsRange={metricsRange}

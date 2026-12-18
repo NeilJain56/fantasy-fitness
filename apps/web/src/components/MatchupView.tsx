@@ -31,6 +31,7 @@ import {
   formatLocalDateTime,
   formatLockCountdown,
 } from "../lib/mvp-helpers.js";
+import { getPublicAppOrigin } from "../lib/native-platform.js";
 import { buildMatchupSharePayload, exportMatchupShareCard } from "../lib/share-card.js";
 import type {
   AllowedMessageReaction,
@@ -659,7 +660,7 @@ export function MatchupView({
                     </div>
                     {freshInviteCode && typeof window !== "undefined" ? (
                       <div className="code-block break-token" style={{ marginTop: "8px" }}>
-                        {buildJoinShareUrl(window.location.origin, freshInviteCode)}
+                        {buildJoinShareUrl(getPublicAppOrigin(), freshInviteCode)}
                       </div>
                     ) : null}
                   </div>
@@ -671,7 +672,7 @@ export function MatchupView({
                         onClick={() =>
                           void handleCopyText(
                             "lobby-invite",
-                            buildJoinShareUrl(window.location.origin, freshInviteCode),
+                            buildJoinShareUrl(getPublicAppOrigin(), freshInviteCode),
                           )
                         }
                       >
@@ -1026,7 +1027,7 @@ export function MatchupView({
                             allyPickLockUtc: selectedWindowObj.allyPickLockUtc,
                             weekEndUtc:
                               myPersonalWeekWindow?.windowEndUtc ?? selectedWindowObj.windowEndUtc,
-                            url: typeof window !== "undefined" ? window.location.origin : undefined,
+                            url: typeof window !== "undefined" ? getPublicAppOrigin() : undefined,
                           })
                         }
                       >

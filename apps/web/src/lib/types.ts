@@ -40,6 +40,12 @@ export interface PublicServerConfig {
           fitbit: boolean;
         }
       | undefined;
+    mobileApps?:
+      | {
+          iosAppUrl: string | null;
+          androidAppUrl: string | null;
+        }
+      | undefined;
   };
 }
 

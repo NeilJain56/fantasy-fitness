@@ -1,0 +1,261 @@
+import { Browser } from "@capacitor/browser";
+import { Capacitor } from "@capacitor/core";
+import { Preferences } from "@capacitor/preferences";
+
+export type NativePlatformName = "ios" | "android" | "web";
+
+export const DEFAULT_PUBLIC_APP_ORIGIN = "https://fantasy-fitness.cloud.run";
+
+const PREF_SYNC_TOKEN_KEY = "ff_native_sync_token_v1";
+const PREF_SYNC_TOKEN_UID_KEY = "ff_native_sync_uid_v1";
+const PREF_LAST_SYNC_AT_KEY = "ff_native_last_sync_at_v1";
+const PREF_LAST_SYNC_UID_KEY = "ff_native_last_sync_uid_v1";
+const PREF_WATCH_CONNECTED_KEY = "ff_native_watch_connected_v1";
+const PREF_WATCH_CONNECTED_UID_KEY = "ff_native_watch_connected_uid_v1";
+
+function readViteEnv(name: string): string | undefined {
+  const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
+  const raw = meta.env?.[name];
+  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined;
+}
+
+function sanitizeHttpsOrigin(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username !== "" || parsed.password !== "") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function getNativePlatform(): NativePlatformName {
+  try {
+    const p = Capacitor.getPlatform();
+    if (p === "ios" || p === "android") return p;
+    return "web";
+  } catch {
+    return "web";
+  }
+}
+
+export function isNativeApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+export function getApiBaseUrl(): string {
+  if (!isNativeApp()) {
+    return "";
+  }
+  return sanitizeHttpsOrigin(readViteEnv("VITE_API_BASE_URL")) ?? DEFAULT_PUBLIC_APP_ORIGIN;
+}
+
+export function getPublicAppOrigin(): string {
+  if (isNativeApp()) {
+    return sanitizeHttpsOrigin(readViteEnv("VITE_PUBLIC_APP_ORIGIN")) ?? DEFAULT_PUBLIC_APP_ORIGIN;
+  }
+  if (typeof window !== "undefined" && window.location?.origin) {
+    const origin = window.location.origin;
+    if (origin.startsWith("https://") || origin.startsWith("http://")) {
+      return origin;
+    }
+  }
+  return DEFAULT_PUBLIC_APP_ORIGIN;
+}
+
+export function resolveSafeExternalUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.username !== "" || parsed.password !== "") {
+      return null;
+    }
+    if (isNativeApp()) {
+      if (parsed.protocol !== "https:") {
+        return null;
+      }
+      return parsed.toString();
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export async function openExternalUrl(rawUrl: string): Promise<void> {
+  const safeUrl = resolveSafeExternalUrl(rawUrl);
+  if (!safeUrl) {
+    throw new Error("Blocked unsafe external URL.");
+  }
+  if (isNativeApp()) {
+    await Browser.open({ url: safeUrl });
+    return;
+  }
+  if (typeof window !== "undefined") {
+    window.open(safeUrl, "_blank", "noopener,noreferrer");
+  }
+}
+
+async function getUidScopedPref(
+  valueKey: string,
+  uidKey: string,
+  expectedUid?: string,
+): Promise<string | null> {
+  try {
+    const [{ value }, { value: storedUid }] = await Promise.all([
+      Preferences.get({ key: valueKey }),
+      Preferences.get({ key: uidKey }),
+    ]);
+    if (!value || value.trim().length === 0) return null;
+    if (expectedUid !== undefined && storedUid !== expectedUid) {
+      return null;
+    }
+    return value.trim();
+  } catch {
+    return null;
+  }
+}
+
+async function setUidScopedPref(
+  valueKey: string,
+  uidKey: string,
+  value: string,
+  uid?: string,
+): Promise<void> {
+  // Remove value first so a mid-write interruption cannot pair a new value with a prior user's UID
+  await Preferences.remove({ key: valueKey });
+  if (uid !== undefined && uid.trim().length > 0) {
+    await Preferences.set({ key: uidKey, value: uid.trim() });
+  } else {
+    await Preferences.remove({ key: uidKey });
+  }
+  await Preferences.set({ key: valueKey, value });
+}
+
+export async function getStoredSyncToken(expectedUid?: string): Promise<string | null> {
+  return getUidScopedPref(PREF_SYNC_TOKEN_KEY, PREF_SYNC_TOKEN_UID_KEY, expectedUid);
+}
+
+export async function saveStoredSyncToken(token: string, uid?: string): Promise<void> {
+  await setUidScopedPref(PREF_SYNC_TOKEN_KEY, PREF_SYNC_TOKEN_UID_KEY, token.trim(), uid);
+}
+
+export async function clearStoredSyncToken(): Promise<void> {
+  await Promise.all([
+    Preferences.remove({ key: PREF_SYNC_TOKEN_KEY }),
+    Preferences.remove({ key: PREF_SYNC_TOKEN_UID_KEY }),
+  ]);
+}
+
+export async function clearAllNativeWatchPrefs(): Promise<void> {
+  await Promise.all([
+    Preferences.remove({ key: PREF_SYNC_TOKEN_KEY }),
+    Preferences.remove({ key: PREF_SYNC_TOKEN_UID_KEY }),
+    Preferences.remove({ key: PREF_LAST_SYNC_AT_KEY }),
+    Preferences.remove({ key: PREF_LAST_SYNC_UID_KEY }),
+    Preferences.remove({ key: PREF_WATCH_CONNECTED_KEY }),
+    Preferences.remove({ key: PREF_WATCH_CONNECTED_UID_KEY }),
+  ]);
+}
+
+export async function getLastNativeSyncAt(expectedUid?: string): Promise<string | null> {
+  return getUidScopedPref(PREF_LAST_SYNC_AT_KEY, PREF_LAST_SYNC_UID_KEY, expectedUid);
+}
+
+export async function setLastNativeSyncAt(iso: string, uid?: string): Promise<void> {
+  await setUidScopedPref(PREF_LAST_SYNC_AT_KEY, PREF_LAST_SYNC_UID_KEY, iso, uid);
+}
+
+export async function getNativeWatchConnected(expectedUid?: string): Promise<boolean> {
+  const value = await getUidScopedPref(
+    PREF_WATCH_CONNECTED_KEY,
+    PREF_WATCH_CONNECTED_UID_KEY,
+    expectedUid,
+  );
+  return value === "1";
+}
+
+export async function setNativeWatchConnected(connected: boolean, uid?: string): Promise<void> {
+  if (connected) {
+    await setUidScopedPref(PREF_WATCH_CONNECTED_KEY, PREF_WATCH_CONNECTED_UID_KEY, "1", uid);
+    return;
+  }
+  await Promise.all([
+    Preferences.remove({ key: PREF_WATCH_CONNECTED_KEY }),
+    Preferences.remove({ key: PREF_WATCH_CONNECTED_UID_KEY }),
+  ]);
+}
+
+export function getNativeDeviceSyncLabel(platform: NativePlatformName): string {
+  if (platform === "ios") return "iOS HealthKit Watch Sync";
+  if (platform === "android") return "Android Health Connect Watch Sync";
+  return "Web Watch Sync";
+}
+
+export interface EnsureSyncTokenDeps {
+  getStoredToken: (expectedUid?: string) => Promise<string | null>;
+  saveToken: (token: string, uid?: string) => Promise<void>;
+  fetchFn: typeof fetch;
+  apiBaseUrl: string;
+}
+
+const DEFAULT_ENSURE_TOKEN_DEPS: EnsureSyncTokenDeps = {
+  getStoredToken: getStoredSyncToken,
+  saveToken: saveStoredSyncToken,
+  fetchFn: (...args) => fetch(...args),
+  apiBaseUrl: "",
+};
+
+export async function ensureNativeSyncToken(
+  getFirebaseIdToken: () => Promise<string>,
+  platform: NativePlatformName,
+  options?: {
+    forceRotate?: boolean | undefined;
+    userId?: string | undefined;
+    deps?: Partial<EnsureSyncTokenDeps> | undefined;
+  },
+): Promise<string> {
+  const deps: EnsureSyncTokenDeps = {
+    ...DEFAULT_ENSURE_TOKEN_DEPS,
+    apiBaseUrl: getApiBaseUrl(),
+    ...options?.deps,
+  };
+
+  if (!options?.forceRotate) {
+    const existing = await deps.getStoredToken(options?.userId);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const idToken = await getFirebaseIdToken();
+  const label = getNativeDeviceSyncLabel(platform);
+  const res = await deps.fetchFn(`${deps.apiBaseUrl}/api/tokens/ingest`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${idToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      label,
+      replaceExistingWithLabel: true,
+    }),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    error?: string;
+  };
+  if (!res.ok || typeof payload.token !== "string" || payload.token.length === 0) {
+    throw new Error(payload.error ?? `Failed to provision sync token (${res.status}).`);
+  }
+  await deps.saveToken(payload.token, options?.userId);
+  return payload.token;
+}

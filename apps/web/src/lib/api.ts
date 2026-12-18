@@ -3,6 +3,7 @@ import type {
   ScoringPresetId,
   ScoringRuleset,
 } from "@fantasy-fitness/scoring-engine";
+import { getApiBaseUrl } from "./native-platform.js";
 import type {
   AllowedMessageReaction,
   AllyPickRecord,
@@ -51,7 +52,8 @@ async function requestJson<T>(
     headers["content-type"] = "application/json";
   }
 
-  const res = await fetch(path, {
+  const baseUrl = path.startsWith("/") && !path.startsWith("//") ? getApiBaseUrl() : "";
+  const res = await fetch(`${baseUrl}${path}`, {
     method: options.method ?? "GET",
     headers,
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
@@ -554,14 +556,25 @@ export function listSyncTokens(token: string): Promise<{ tokens: IngestTokenSumm
 export function mintSyncToken(
   token: string,
   label: string,
+  options?: { replaceExistingWithLabel?: boolean | undefined },
 ): Promise<{
   tokenId: string;
   token: string;
   label: string;
   createdAt: string;
+  rotatedTokenIds?: string[] | undefined;
   shortcutGuide: { endpoint: string };
 }> {
-  return requestJson("/api/tokens/ingest", { method: "POST", token, body: { label } });
+  return requestJson("/api/tokens/ingest", {
+    method: "POST",
+    token,
+    body: {
+      label,
+      ...(options?.replaceExistingWithLabel !== undefined
+        ? { replaceExistingWithLabel: options.replaceExistingWithLabel }
+        : {}),
+    },
+  });
 }
 
 export function revokeSyncToken(
