@@ -4,13 +4,13 @@ A weekly-matchup fantasy sports league scored by real workouts.
 
 This repository is organized in two parts:
 1. **Prompt-First Antigravity Dev Lifecycle** ([`.agents/plugins/dev-lifecycle/`](./.agents/plugins/dev-lifecycle/plugin.json)): Native Antigravity rules, skills, and specialized AI teams (`product-architect`, `design-director`, `dev-engineer`, `qa-tester`, `code-reviewer`, `metrics-analyst`) that take ideas through Think Tank deliberation, Broadcast Design blueprints/audits, Stacked PRs, fail-if-broken tests, 3/4-lens review, native CI, and automatic merge.
-2. **Application Codebase** *(Milestone 7 complete — Milestone 8 domain migration & Milestone 9 Standalone Broadcast Marketing Front-Site in progress — see [`docs/specs/marketing-frontsite.md`](./docs/specs/marketing-frontsite.md) & [`docs/DESIGN.md`](./docs/DESIGN.md))*:
+2. **Application Codebase** *(Milestone 7 & Milestone 9 complete — Milestone 8 domain migration in progress — see [`docs/specs/marketing-frontsite.md`](./docs/specs/marketing-frontsite.md) & [`docs/DESIGN.md`](./docs/DESIGN.md))*:
    - [`packages/scoring-engine`](./packages/scoring-engine/package.json): Pure TypeScript scoring rules, Ally Flex anti-manipulation invariants, and weekly schedule math
    - [`packages/connectors`](./packages/connectors/package.json): Wearable ingestion adapter contracts (Apple Watch, Garmin, Pixel Watch, Strava, Fitbit, Shortcuts beta, Manual, Simulator)
    - [`apps/api`](./apps/api/package.json): Cloud Run Node 22 HTTP API
    - [`apps/web`](./apps/web/package.json): ESPN-inspired mobile-first PWA
    - [`apps/mobile`](./apps/mobile/package.json): Capacitor 8 iOS & Android companion shell (beta)
-   - [`apps/marketing`](./apps/marketing/package.json): Zero-runtime-dependency broadcast marketing front-site
+   - [`apps/marketing`](./apps/marketing/package.json): Zero-runtime-dependency broadcast marketing front-site (live on Cloud Run as `fantasy-fitness-site` at [`https://get-fantasy-fitness.cloud.run`](https://get-fantasy-fitness.cloud.run), pointing to `https://fantasy-fitness.cloud.run`; `join-fantasy-fitness.cloud.run` was rejected because `join` is prohibited in `.cloud.run` subdomains; switchable later via `APP_BASE_URL=https://app.fantasyfitness.club` with zero rebuild)
 
 ## Living Documentation
 
