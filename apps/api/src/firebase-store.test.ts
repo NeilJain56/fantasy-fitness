@@ -108,6 +108,9 @@ function createFakeFirestore() {
         data: () => (data ? cloneDoc(data) : undefined),
       };
     },
+    async delete() {
+      getCol(colName).delete(id);
+    },
   });
 
   const makeQuery = (
@@ -189,6 +192,11 @@ function createFakeFirestore() {
               throw new Error(`NOT_FOUND: ${ref.__colName}/${ref.id}`);
             }
             getCol(ref.__colName).set(ref.id, applyFieldUpdates(existing, data));
+          });
+        },
+        delete(ref: { __colName: string; id: string }) {
+          stagedWrites.push(() => {
+            getCol(ref.__colName).delete(ref.id);
           });
         },
       };
@@ -431,5 +439,50 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
     expect(fake.committedBatches[0]?.ops).toHaveLength(450);
     expect(fake.committedBatches[1]?.ops).toHaveLength(11);
     expect(allyCol.get("pick-459")?.memberUids).toEqual(["u-alice", "u-bob"]);
+  });
+
+  it("deleteWorkout deletes owner manual workout while refusing cross-user deletion and listWorkoutsByKeys filters by owner", async () => {
+    const fake = createFakeFirestore();
+    const store = new FirestoreAppStore(
+      { projectId: "proj-del", firestoreDatabaseId: "ff-db" },
+      fake.db,
+    );
+
+    await store.upsertWorkout({
+      idempotencyKey: "w-alice-1",
+      userId: "u-alice",
+      source: "manual",
+      externalId: "manual-2026-04-06",
+      type: "Manual Activity",
+      startedAt: "2026-04-06T12:00:00.000Z",
+      durationSec: 1800,
+      provenance: "manual",
+    });
+    await store.upsertWorkout({
+      idempotencyKey: "w-bob-1",
+      userId: "u-bob",
+      source: "manual",
+      externalId: "manual-2026-04-06",
+      type: "Manual Activity",
+      startedAt: "2026-04-06T12:00:00.000Z",
+      durationSec: 1800,
+      provenance: "manual",
+    });
+
+    const filtered = await store.listWorkoutsByKeys(
+      ["w-alice-1", "w-bob-1", "w-missing"],
+      "u-alice",
+    );
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]?.idempotencyKey).toBe("w-alice-1");
+
+    // Cross-user deletion must be refused and preserve document
+    expect(await store.deleteWorkout("w-alice-1", "u-bob")).toBe(false);
+    expect(fake.collections.get("workouts")?.has("w-alice-1")).toBe(true);
+
+    // Owner deletion succeeds and removes document
+    expect(await store.deleteWorkout("w-alice-1", "u-alice")).toBe(true);
+    expect(fake.collections.get("workouts")?.has("w-alice-1")).toBe(false);
+    expect(await store.deleteWorkout("w-alice-1", "u-alice")).toBe(false);
   });
 });

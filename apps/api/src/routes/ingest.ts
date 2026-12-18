@@ -2,9 +2,14 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   AppleShortcutConnector,
+  assertCleanObjectKeys,
   buildAppleShortcutTemplate,
+  buildHealthAutoExportGuide,
+  buildWorkoutKey,
   ConnectorValidationError,
+  HealthAutoExportConnector,
   hashSecretToken,
+  isHealthAutoExportPayload,
   ManualConnector,
   type NormalizedPayload,
   SimulatorConnector,
@@ -30,13 +35,18 @@ import {
 import { HttpError, readJsonBody, sendJson } from "../http.js";
 import type { AppStore } from "../store.js";
 
+const HEALTH_AUTO_EXPORT_MAX_BYTES = 512 * 1024;
+const MAX_CLEAR_WORKOUT_DATES = 14;
+
 const appleShortcutConnector = new AppleShortcutConnector();
+const healthAutoExportConnector = new HealthAutoExportConnector();
 const manualConnector = new ManualConnector();
 const simulatorConnector = new SimulatorConnector();
 
 const USER_ALLOWED_CONNECTORS: Record<string, WearableConnector> = {
   manual: manualConnector,
   apple_shortcut: appleShortcutConnector,
+  health_auto_export: healthAutoExportConnector,
   simulator: simulatorConnector,
 };
 
@@ -75,6 +85,150 @@ function assertUserSession(
       "Personal sync tokens are restricted to metric ingestion.",
     );
   }
+}
+
+function parseClearManualWorkoutDates(raw: unknown): string[] {
+  if (raw === undefined) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new HttpError(400, "INVALID_PAYLOAD", "clearManualWorkoutDates must be an array.");
+  }
+  if (raw.length > MAX_CLEAR_WORKOUT_DATES) {
+    throw new HttpError(
+      400,
+      "OUT_OF_RANGE",
+      `clearManualWorkoutDates cannot exceed ${MAX_CLEAR_WORKOUT_DATES} dates.`,
+    );
+  }
+  const unique = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string" || !isValidLocalDate(item)) {
+      throw new HttpError(
+        400,
+        "INVALID_DATE",
+        `clearManualWorkoutDates entries must be valid YYYY-MM-DD dates, received "${String(item)}".`,
+      );
+    }
+    unique.add(item);
+  }
+  return [...unique];
+}
+
+async function applyNormalizedIngest(params: {
+  store: AppStore;
+  auth: RequestAuth;
+  normalized: NormalizedPayload | null;
+  clearManualDates?: string[];
+  now: () => Date;
+}): Promise<{
+  snapshotsUpserted: number;
+  workoutsUpserted: number;
+  workoutsDeleted: number;
+}> {
+  const nowDate = params.now();
+  const nowMs = nowDate.getTime();
+  const nowUtcIso = nowDate.toISOString();
+  const maxFutureLocalDate = addCalendarDays(getLocalDateInTimeZone(nowUtcIso, "UTC"), 2);
+  const maxFutureWorkoutMs = nowMs + 48 * 3_600_000;
+
+  const snapshots = params.normalized?.snapshots ?? [];
+  const workouts = params.normalized?.workouts ?? [];
+  const clearManualDates = params.clearManualDates ?? [];
+
+  for (const snap of snapshots) {
+    if (snap.localDate > maxFutureLocalDate) {
+      throw new HttpError(
+        400,
+        "FUTURE_DATE_NOT_ALLOWED",
+        `Cannot ingest future metrics for localDate "${snap.localDate}".`,
+      );
+    }
+  }
+  for (const clearDate of clearManualDates) {
+    if (clearDate > maxFutureLocalDate) {
+      throw new HttpError(
+        400,
+        "FUTURE_DATE_NOT_ALLOWED",
+        `Cannot clear manual workouts for future localDate "${clearDate}".`,
+      );
+    }
+  }
+  for (const workout of workouts) {
+    const startedMs = Date.parse(workout.startedAt);
+    if (startedMs > maxFutureWorkoutMs) {
+      throw new HttpError(
+        400,
+        "FUTURE_DATE_NOT_ALLOWED",
+        `Cannot ingest future workout timestamp "${workout.startedAt}".`,
+      );
+    }
+    if (params.normalized?.source === "manual") {
+      const manualMatch = /^manual-(\d{4}-\d{2}-\d{2})$/.exec(workout.externalId);
+      if (manualMatch?.[1]) {
+        const expectedNoonMs = Date.parse(`${manualMatch[1]}T12:00:00.000Z`);
+        if (Math.abs(startedMs - expectedNoonMs) > 36 * 3_600_000) {
+          throw new HttpError(
+            400,
+            "INVALID_WORKOUT",
+            `Manual workout externalId "${workout.externalId}" must match startedAt date window.`,
+          );
+        }
+      }
+    }
+  }
+
+  const clearKeys = clearManualDates.map((localDate) =>
+    buildWorkoutKey(params.auth.uid, "manual", `manual-${localDate}`),
+  );
+  const existingToClear =
+    clearKeys.length > 0 ? await params.store.listWorkoutsByKeys(clearKeys, params.auth.uid) : [];
+
+  const allLocalDates = [...new Set([...snapshots.map((s) => s.localDate), ...clearManualDates])];
+  const allWorkoutTimestamps = [
+    ...workouts.map((w) => w.startedAt),
+    ...existingToClear.map((w) => w.startedAt),
+  ];
+
+  const locked = await params.store.isIngestTargetLockedForUser(
+    params.auth.uid,
+    {
+      localDates: allLocalDates,
+      workoutTimestamps: allWorkoutTimestamps,
+    },
+    nowUtcIso,
+  );
+  if (locked) {
+    throw new HttpError(
+      409,
+      "FINALIZED_WEEK_LOCKED",
+      "Stat correction window has closed for one or more submitted dates.",
+    );
+  }
+
+  let workoutsDeleted = 0;
+  for (const workoutKey of clearKeys) {
+    const deleted = await params.store.deleteWorkout(workoutKey, params.auth.uid);
+    if (deleted) {
+      workoutsDeleted += 1;
+    }
+  }
+
+  for (const snap of snapshots) {
+    await params.store.upsertDailySnapshot(snap);
+  }
+  for (const workout of workouts) {
+    await params.store.upsertWorkout(workout);
+  }
+  if (params.auth.kind === "ingest_token") {
+    await params.store.touchIngestToken(params.auth.tokenId, nowUtcIso);
+  }
+
+  return {
+    snapshotsUpserted: snapshots.length,
+    workoutsUpserted: workouts.length,
+    workoutsDeleted,
+  };
 }
 
 export interface IngestRouteDeps {
@@ -135,12 +289,14 @@ export async function handleIngestRoutes(
         createdAt,
       });
 
+      const baseUrl = getBaseUrl(req);
       sendJson(res, 201, {
         tokenId,
         token: rawToken,
         label,
         createdAt,
-        shortcutGuide: buildAppleShortcutTemplate(getBaseUrl(req)),
+        shortcutGuide: buildAppleShortcutTemplate(baseUrl),
+        healthAutoExportGuide: buildHealthAutoExportGuide(baseUrl),
       });
       return true;
     }
@@ -184,6 +340,81 @@ export async function handleIngestRoutes(
     return true;
   }
 
+  if (pathname === "/api/ingest/test" && method === "POST") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    const verifiedAt = deps.now().toISOString();
+    if (auth.kind === "ingest_token") {
+      await deps.store.touchIngestToken(auth.tokenId, verifiedAt);
+    }
+    sendJson(res, 200, {
+      ok: true,
+      authKind: auth.kind,
+      userId: auth.uid,
+      verifiedAt,
+      ...(auth.kind === "ingest_token" ? { tokenId: auth.tokenId } : {}),
+    });
+    return true;
+  }
+
+  if (pathname === "/api/ingest/health-auto-export" && method === "POST") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    const body = await readJsonBody(req, { maxBytes: HEALTH_AUTO_EXPORT_MAX_BYTES });
+    if (!isPlainRecord(body)) {
+      throw new HttpError(400, "INVALID_PAYLOAD", "Request body must be a JSON object.");
+    }
+    if (body.source !== undefined && body.source !== "health_auto_export") {
+      if (auth.kind === "ingest_token" || body.source === "oauth") {
+        throw new HttpError(
+          403,
+          "FORBIDDEN_SOURCE",
+          "Health Auto Export endpoint accepts health_auto_export payloads only.",
+        );
+      }
+      throw new HttpError(
+        400,
+        "UNSUPPORTED_SOURCE",
+        `Unsupported ingest source "${String(body.source)}".`,
+      );
+    }
+
+    let normalized: NormalizedPayload;
+    try {
+      normalized = healthAutoExportConnector.normalize(body, {
+        userId: auth.uid,
+        defaultTimeZone: "UTC",
+      });
+    } catch (err) {
+      if (err instanceof ConnectorValidationError) {
+        throw new HttpError(400, err.code, err.message);
+      }
+      throw err;
+    }
+
+    const result = await applyNormalizedIngest({
+      store: deps.store,
+      auth,
+      normalized,
+      now: deps.now,
+    });
+
+    sendJson(res, 200, {
+      ok: true,
+      source: normalized.source,
+      provenance: normalized.provenance,
+      snapshotsUpserted: result.snapshotsUpserted,
+      workoutsUpserted: result.workoutsUpserted,
+    });
+    return true;
+  }
+
   if (pathname === "/api/ingest/metrics" && method === "POST") {
     const auth = await resolveRequestAuth({
       authHeader: req.headers.authorization,
@@ -195,16 +426,32 @@ export async function handleIngestRoutes(
       throw new HttpError(400, "INVALID_PAYLOAD", "Request body must be a JSON object.");
     }
 
+    const clearManualDates = parseClearManualWorkoutDates(body.clearManualWorkoutDates);
+
     let connector: WearableConnector;
     if (auth.kind === "ingest_token") {
-      if (body.source !== undefined && body.source !== "apple_shortcut") {
+      if (clearManualDates.length > 0) {
         throw new HttpError(
           403,
           "FORBIDDEN_SOURCE",
-          "Personal sync tokens may only submit apple_shortcut metrics.",
+          "Personal sync tokens cannot clear manual workouts.",
         );
       }
-      connector = appleShortcutConnector;
+      if (body.source === undefined) {
+        connector = isHealthAutoExportPayload(body)
+          ? healthAutoExportConnector
+          : appleShortcutConnector;
+      } else if (body.source === "apple_shortcut") {
+        connector = appleShortcutConnector;
+      } else if (body.source === "health_auto_export") {
+        connector = healthAutoExportConnector;
+      } else {
+        throw new HttpError(
+          403,
+          "FORBIDDEN_SOURCE",
+          "Personal sync tokens may only submit apple_shortcut or health_auto_export metrics.",
+        );
+      }
     } else {
       if (body.source !== undefined && typeof body.source !== "string") {
         throw new HttpError(400, "UNSUPPORTED_SOURCE", "source must be a string when provided.");
@@ -219,79 +466,58 @@ export async function handleIngestRoutes(
             : `Unsupported ingest source "${requestedSource}".`,
         );
       }
+      if (clearManualDates.length > 0 && requestedSource !== "manual") {
+        throw new HttpError(
+          400,
+          "INVALID_PAYLOAD",
+          "clearManualWorkoutDates is only valid for manual metric submissions.",
+        );
+      }
       connector = USER_ALLOWED_CONNECTORS[requestedSource] as WearableConnector;
     }
 
-    let normalized: NormalizedPayload;
-    try {
-      normalized = connector.normalize(body, {
-        userId: auth.uid,
-        defaultTimeZone: "UTC",
-      });
-    } catch (err) {
-      if (err instanceof ConnectorValidationError) {
-        throw new HttpError(400, err.code, err.message);
-      }
-      throw err;
-    }
+    const hasMetricPayload =
+      body.days !== undefined || body.localDate !== undefined || body.workouts !== undefined;
+    let normalized: NormalizedPayload | null = null;
 
-    const nowDate = deps.now();
-    const nowMs = nowDate.getTime();
-    const nowUtcIso = nowDate.toISOString();
-    const maxFutureLocalDate = addCalendarDays(getLocalDateInTimeZone(nowUtcIso, "UTC"), 2);
-    const maxFutureWorkoutMs = nowMs + 48 * 3_600_000;
-
-    for (const snap of normalized.snapshots) {
-      if (snap.localDate > maxFutureLocalDate) {
-        throw new HttpError(
-          400,
-          "FUTURE_DATE_NOT_ALLOWED",
-          `Cannot ingest future metrics for localDate "${snap.localDate}".`,
-        );
+    if (hasMetricPayload || clearManualDates.length === 0) {
+      try {
+        normalized = connector.normalize(body, {
+          userId: auth.uid,
+          defaultTimeZone: "UTC",
+        });
+      } catch (err) {
+        if (err instanceof ConnectorValidationError) {
+          throw new HttpError(400, err.code, err.message);
+        }
+        throw err;
       }
-    }
-    for (const workout of normalized.workouts) {
-      if (Date.parse(workout.startedAt) > maxFutureWorkoutMs) {
-        throw new HttpError(
-          400,
-          "FUTURE_DATE_NOT_ALLOWED",
-          `Cannot ingest future workout timestamp "${workout.startedAt}".`,
-        );
+    } else {
+      try {
+        assertCleanObjectKeys(body, "payload");
+      } catch (err) {
+        if (err instanceof ConnectorValidationError) {
+          throw new HttpError(400, err.code, err.message);
+        }
+        throw err;
       }
     }
 
-    const locked = await deps.store.isIngestTargetLockedForUser(
-      auth.uid,
-      {
-        localDates: normalized.snapshots.map((s) => s.localDate),
-        workoutTimestamps: normalized.workouts.map((w) => w.startedAt),
-      },
-      nowUtcIso,
-    );
-    if (locked) {
-      throw new HttpError(
-        409,
-        "FINALIZED_WEEK_LOCKED",
-        "Stat correction window has closed for one or more submitted dates.",
-      );
-    }
-
-    for (const snap of normalized.snapshots) {
-      await deps.store.upsertDailySnapshot(snap);
-    }
-    for (const workout of normalized.workouts) {
-      await deps.store.upsertWorkout(workout);
-    }
-    if (auth.kind === "ingest_token") {
-      await deps.store.touchIngestToken(auth.tokenId, nowUtcIso);
-    }
+    const result = await applyNormalizedIngest({
+      store: deps.store,
+      auth,
+      normalized,
+      clearManualDates,
+      now: deps.now,
+    });
 
     sendJson(res, 200, {
       ok: true,
-      source: normalized.source,
-      provenance: normalized.provenance,
-      snapshotsUpserted: normalized.snapshots.length,
-      workoutsUpserted: normalized.workouts.length,
+      source: normalized?.source ?? connector.source,
+      provenance: normalized?.provenance ?? connector.provenance,
+      snapshotsUpserted: result.snapshotsUpserted,
+      workoutsUpserted: result.workoutsUpserted,
+      ...(clearManualDates.length > 0 ? { workoutsDeleted: result.workoutsDeleted } : {}),
     });
     return true;
   }
