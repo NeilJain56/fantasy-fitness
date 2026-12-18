@@ -251,6 +251,7 @@ const PRIVACY_HTML = `<!doctype html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
     <title>Privacy Policy — Fantasy Fitness</title>
     <style>
       :root { color-scheme: light; }
@@ -305,7 +306,7 @@ const PRIVACY_HTML = `<!doctype html>
       <h2>What League Members Can See</h2>
       <p>Only members inside your private league can see your weekly category totals and matchup score. Raw minute-by-minute heart-rate samples remain on your device and are never uploaded to our servers; only aggregated daily totals and summarized workout durations are synced.</p>
       <h2>Data Retention &amp; Permanent Deletion</h2>
-      <p>Your synced health metrics and workout summaries are retained only while your account is active, until you delete them. You can revoke watch access at any time in Apple Health (iOS Settings &rarr; Privacy &amp; Security &rarr; Health) or Google Health Connect settings. To permanently erase all stored metrics, workouts, sync tokens, and OAuth connections from our servers, use the <strong>Delete My Health Data</strong> action inside the Sync tab (or send an authenticated <code>DELETE /api/me/data</code> request).</p>
+      <p>Your synced health metrics and workout summaries are retained only while your account is active, until you delete them. You can revoke watch access at any time in Apple Health (iOS Settings &rarr; Privacy &amp; Security &rarr; Health) or Google Health Connect settings. To permanently erase all stored metrics, workouts, sync tokens, and OAuth connections from our servers, use the <strong>Delete All My Health Data</strong> action inside the <strong>Privacy &amp; Data Control</strong> modal (or send an authenticated <code>DELETE /api/me/data</code> request).</p>
       <h2>Back to App</h2>
       <p><a href="/">Return to Fantasy Fitness &rarr;</a></p>
     </main>

@@ -1,0 +1,233 @@
+name: Mobile Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile/**"
+      - "apps/web/**"
+      - "packages/**"
+      - "package.json"
+      - "bun.lock"
+      - "tsconfig.base.json"
+      - ".github/workflows/mobile-build.yml"
+  pull_request:
+    paths:
+      - "apps/mobile/**"
+      - "apps/web/**"
+      - "packages/**"
+      - "package.json"
+      - "bun.lock"
+      - "tsconfig.base.json"
+      - ".github/workflows/mobile-build.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: mobile-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  android-apk:
+    name: Android Debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.14"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build web assets and workspace packages
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Install mobile dependencies and sync Android shell
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Assemble Android debug APK
+        working-directory: apps/mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Verify merged AndroidManifest least-privilege Health Connect permissions
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+
+          matches = sorted(glob.glob("apps/mobile/android/app/build/intermediates/merged_manifests/debug/**/AndroidManifest.xml", recursive=True))
+          if not matches:
+              print("ERROR: Could not locate merged debug AndroidManifest.xml", file=sys.stderr)
+              sys.exit(1)
+
+          ns_android = "{http://schemas.android.com/apk/res/android}"
+          expected_read = {
+              "android.permission.health.READ_STEPS",
+              "android.permission.health.READ_SLEEP",
+              "android.permission.health.READ_EXERCISE",
+              "android.permission.health.READ_HEART_RATE",
+              "android.permission.health.READ_RESTING_HEART_RATE",
+              "android.permission.health.READ_VO2_MAX",
+          }
+
+          for manifest_path in matches:
+              print(f"Checking merged manifest: {manifest_path}")
+              root = ET.parse(manifest_path).getroot()
+
+              app = root.find("application")
+              allow_backup = app.get(f"{ns_android}allowBackup") if app is not None else None
+              if allow_backup != "false":
+                  print(f"ERROR: Expected android:allowBackup='false', got {allow_backup!r}", file=sys.stderr)
+                  sys.exit(1)
+
+              cleartext = app.get(f"{ns_android}usesCleartextTraffic") if app is not None else None
+              if cleartext == "true":
+                  print("ERROR: android:usesCleartextTraffic must not be 'true'", file=sys.stderr)
+                  sys.exit(1)
+
+              perm_elems = root.findall("uses-permission") + root.findall("uses-permission-sdk-23")
+              perms = sorted({elem.get(f"{ns_android}name", "") for elem in perm_elems})
+              health_perms = [p for p in perms if p.startswith("android.permission.health.")]
+              print("Merged Health Connect permissions:", health_perms)
+
+              actual_health = set(health_perms)
+              if actual_health != expected_read:
+                  extra = sorted(actual_health - expected_read)
+                  missing = sorted(expected_read - actual_health)
+                  print(f"ERROR: Health Connect permission mismatch! extra={extra}, missing={missing}", file=sys.stderr)
+                  sys.exit(1)
+
+          print("Merged AndroidManifest check PASSED (allowBackup=false, no cleartext, exact 6 read-only Health Connect permissions).")
+          PY
+
+      - name: Upload Android debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fantasy-fitness-android-debug-apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+  ios-simulator:
+    name: iOS Simulator Build
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16.3+ (Swift 6.1+ for SPM traits)
+        run: |
+          BEST_XCODE=$(python3 - <<'PY'
+          import glob, plistlib, sys
+
+          candidates = []
+          for app in sorted(glob.glob("/Applications/Xcode*.app")):
+              if "beta" in app.lower():
+                  continue
+              try:
+                  with open(f"{app}/Contents/Info.plist", "rb") as f:
+                      info = plistlib.load(f)
+                  raw = str(info.get("CFBundleShortVersionString", "0.0"))
+                  if not all(part.isdigit() for part in raw.split(".")):
+                      continue
+                  ver = tuple(int(p) for p in raw.split("."))
+                  candidates.append((ver, raw, app))
+              except Exception:
+                  pass
+
+          eligible = [c for c in candidates if c[0][:2] >= (16, 3)]
+          if not eligible:
+              print(f"Found Xcodes: {candidates}", file=sys.stderr)
+              sys.exit(1)
+          eligible.sort(reverse=True)
+          print(eligible[0][2])
+          PY
+          )
+          echo "Selecting $BEST_XCODE"
+          sudo xcode-select -s "$BEST_XCODE"
+          xcodebuild -version
+          swift --version
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.14"
+
+      - name: Build web assets and workspace packages
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Install mobile dependencies and sync iOS shell
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npx cap sync ios
+
+      - name: Build iOS Simulator target (unsigned)
+        working-directory: apps/mobile
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify Facebook SDK excluded and GoogleSignIn present in resolved Swift packages
+        run: |
+          python3 - <<'PY'
+          import glob, os, sys
+
+          dd = os.environ.get("RUNNER_TEMP", "")
+          candidates = sorted(set(
+              glob.glob("apps/mobile/ios/**/Package.resolved", recursive=True)
+              + (glob.glob(os.path.join(dd, "DerivedData/**/Package.resolved"), recursive=True) if dd else [])
+          ))
+          if not candidates:
+              print("ERROR: Could not locate Package.resolved under apps/mobile/ios/ or DerivedData", file=sys.stderr)
+              sys.exit(1)
+
+          found_google = False
+          for path in candidates:
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read().lower()
+              if "facebook" in text:
+                  print(f"ERROR: Unexpected Facebook SDK dependency found in {path}", file=sys.stderr)
+                  sys.exit(1)
+              if "googlesignin" in text:
+                  found_google = True
+              print(f"Verified no Facebook SDK in {path}")
+
+          if not found_google:
+              print("ERROR: Expected GoogleSignIn dependency not found in resolved Swift packages", file=sys.stderr)
+              sys.exit(1)
+          print("SwiftPM Package.resolved check PASSED (GoogleSignIn present, Facebook SDK excluded).")
+          PY
