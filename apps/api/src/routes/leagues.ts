@@ -287,12 +287,7 @@ async function seedDemoWeekDataForLeague(params: {
     }
 
     // Seed realistic Ally Flex pick for the commissioner from a guaranteed non-opponent teammate.
-    const schedule = generateRegularSeasonSchedule({
-      memberIds: params.league.memberUids,
-      regularSeasonWeeks: params.league.regularSeasonWeeks,
-      useLeagueMedian: params.league.useLeagueMedian,
-      seed: params.league.scheduleSeed,
-    });
+    const schedule = getEffectiveRegularSchedule(params.league);
     const weekSchedule = schedule.find((s) => s.weekNumber === week.weekNumber);
     const ownerMatchup = weekSchedule?.matchups.find(
       (m) =>
@@ -388,11 +383,16 @@ function evaluateWeekMatchups(params: {
     memberBreakdowns.set(uid, breakdown);
   }
 
+  const isAllyLocked = Date.parse(params.nowUtcIso) >= Date.parse(window.allyPickLockUtc);
   const pickByPicker = new Map<string, (typeof params.ctx.allyPicks)[number]>();
   for (const pick of params.ctx.allyPicks) {
-    if (pick.weekNumber === params.weekNumber) {
-      pickByPicker.set(pick.pickerId, pick);
+    if (pick.weekNumber !== params.weekNumber) {
+      continue;
     }
+    if (params.redactOtherUsersDaily && !isAllyLocked && pick.pickerId !== params.callerUid) {
+      continue;
+    }
+    pickByPicker.set(pick.pickerId, pick);
   }
 
   const results = params.pairings.map((pairing) => {
@@ -616,11 +616,16 @@ export async function handleLeagueRoutes(
     }
 
     const rawName = body.name;
-    if (typeof rawName !== "string" || rawName.trim().length < 2 || rawName.trim().length > 64) {
+    if (
+      typeof rawName !== "string" ||
+      containsControlChars(rawName) ||
+      rawName.trim().length < 2 ||
+      rawName.trim().length > 64
+    ) {
       throw new HttpError(
         400,
         "INVALID_PAYLOAD",
-        "League name must be a string between 2 and 64 characters.",
+        "League name must be a clean string between 2 and 64 characters.",
       );
     }
 
@@ -984,6 +989,13 @@ export async function handleLeagueRoutes(
 
     const leagueId = decodeSegment(lockScheduleMatch[1], "leagueId");
     const league = await requireCommissioner(deps.store, leagueId, auth.uid);
+    if (league.isDemo) {
+      throw new HttpError(
+        409,
+        "DEMO_SCHEDULE_DYNAMIC",
+        "Demo sandlot leagues keep rosters and schedules flexible so new visitors can join.",
+      );
+    }
     if (league.memberUids.length < 2) {
       throw new HttpError(
         409,
@@ -992,17 +1004,15 @@ export async function handleLeagueRoutes(
       );
     }
 
-    const schedule = getEffectiveRegularSchedule(league);
-    const updated = await deps.store.lockLeagueSchedule(
-      league.leagueId,
-      schedule,
-      deps.now().toISOString(),
-    );
+    const updated = await deps.store.lockLeagueSchedule(league.leagueId, deps.now().toISOString());
     if (!updated) {
       throw new HttpError(404, "LEAGUE_NOT_FOUND", "League not found.");
     }
 
-    sendJson(res, 200, { league: updated, schedule: updated.lockedSchedule ?? schedule });
+    sendJson(res, 200, {
+      league: updated,
+      schedule: updated.lockedSchedule ?? getEffectiveRegularSchedule(updated),
+    });
     return true;
   }
 
@@ -1036,13 +1046,12 @@ export async function handleLeagueRoutes(
     const currentWeekNumber = resolveCurrentWeekNumber(windows, nowUtcIso);
     if (
       league.memberUids.length > 1 &&
-      (Boolean(league.lockedSchedule?.length) || currentWeekNumber > 0) &&
-      !league.isDemo
+      (Boolean(league.lockedSchedule?.length) || (currentWeekNumber > 0 && !league.isDemo))
     ) {
       throw new HttpError(
         409,
         "SEASON_ALREADY_STARTED",
-        "Cannot leave a real league once the season or schedule has started.",
+        "Cannot leave a league once the season or schedule has started.",
       );
     }
 
@@ -1221,6 +1230,17 @@ export async function handleLeagueRoutes(
           400,
           "INVALID_PAYLOAD",
           "irPassesPerSeason must be an integer between 0 and 4.",
+        );
+      }
+      const maxUsedIr = Object.values(league.irUsageByUser).reduce(
+        (max, wks) => Math.max(max, wks.length),
+        0,
+      );
+      if (body.irPassesPerSeason < maxUsedIr) {
+        throw new HttpError(
+          400,
+          "INVALID_PAYLOAD",
+          `irPassesPerSeason cannot be lower than already-used IR passes (${maxUsedIr}).`,
         );
       }
       patch.irPassesPerSeason = body.irPassesPerSeason;
@@ -1505,10 +1525,10 @@ export async function handleLeagueRoutes(
     const nowUtcIso = deps.now().toISOString();
     const isWeekLocked = Date.parse(nowUtcIso) >= Date.parse(window.allyPickLockUtc);
 
-    let regularScheduleForLock: ScheduledWeek[] = [];
+    const regularScheduleForLock =
+      league.memberUids.length >= 2 ? getEffectiveRegularSchedule(league) : [];
     let opponentUserId: string | null = null;
     if (weekNumber <= league.regularSeasonWeeks && league.memberUids.length >= 2) {
-      regularScheduleForLock = getEffectiveRegularSchedule(league);
       const weekSched = regularScheduleForLock.find((s) => s.weekNumber === weekNumber);
       const myMatch = weekSched?.matchups.find(
         (m) => m.homeUserId === auth.uid || m.awayUserId === auth.uid,
@@ -1522,7 +1542,6 @@ export async function handleLeagueRoutes(
       league.memberUids.length >= 4 &&
       league.totalWeeks - league.regularSeasonWeeks >= 2
     ) {
-      regularScheduleForLock = getEffectiveRegularSchedule(league);
       const ctx = await loadLeagueEvaluationContext(deps.store, league);
       const evaluatedAll = buildLeagueMatchupsAndStandings({
         ctx,
@@ -1582,7 +1601,7 @@ export async function handleLeagueRoutes(
       (!league.lockedSchedule || league.lockedSchedule.length === 0) &&
       regularScheduleForLock.length > 0
     ) {
-      await deps.store.lockLeagueSchedule(league.leagueId, regularScheduleForLock, nowUtcIso);
+      await deps.store.lockLeagueSchedule(league.leagueId, nowUtcIso);
     }
     sendJson(res, 200, { pick: pickRecord });
     return true;
@@ -1679,7 +1698,7 @@ export async function handleLeagueRoutes(
       (!league.lockedSchedule || league.lockedSchedule.length === 0) &&
       evaluatedAll.weeklyResults.get(1)?.results.some((m) => m.status === "final")
     ) {
-      await deps.store.lockLeagueSchedule(league.leagueId, evaluatedAll.regularSchedule, nowUtcIso);
+      await deps.store.lockLeagueSchedule(league.leagueId, nowUtcIso);
     }
 
     const weekEval = evaluatedAll.weeklyResults.get(weekNumber);

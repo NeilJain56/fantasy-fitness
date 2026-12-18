@@ -1029,7 +1029,6 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
   });
 
   it("enforces public invite preview privacy, schedule locks, team/league lifecycle updates, ACL cleanup on leave/delete, cheeringForMe secrecy, and Starter-Tier write guards", async () => {
-    const { InMemoryAppStore } = await import("./memory-store.js");
     let nowIso = "2026-04-08T12:00:00.000Z";
     const store = new InMemoryAppStore();
     let upsertMatchupCalls = 0;
@@ -1061,6 +1060,26 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       srv.listen(0, "127.0.0.1", () => resolveListen());
     });
     const baseUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+
+    // Control characters rejected on POST /api/leagues and missing inviteCode rejected on preview
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ name: "Bad\u0007League", timezone: "UTC" }),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/invites/preview`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        })
+      ).status,
+    ).toBe(400);
 
     // 1. Pre-season league starting next Monday (2026-04-13, currentWeekNumber === 0)
     const createRes = await fetch(`${baseUrl}/api/leagues`, {
@@ -1341,15 +1360,71 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     expect(lateJoinAttempt.status).toBe(409);
     await expect(lateJoinAttempt.json()).resolves.toMatchObject({ code: "SCHEDULE_LOCKED" });
 
-    // Before allyPickLockUtc, cheeringForMe must still be [] (anti-manipulation secrecy)
+    // Before allyPickLockUtc, cheeringForMe MUST be [] AND other users' allyFlex in matchups MUST be redacted,
+    // while cheererUid still sees their own saved pre-lock pick.
     const preLockCheerCheck = await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/1/matchups`, {
       headers: { authorization: "Bearer tok-alice" },
     });
-    const preLockCheerJson = (await preLockCheerCheck.json()) as { cheeringForMe: unknown[] };
+    const preLockCheerJson = (await preLockCheerCheck.json()) as {
+      matchups: {
+        home: {
+          userId: string;
+          allyFlex: {
+            valid: boolean;
+            targetUserId: string | null;
+            metricCategory: string | null;
+            points: number;
+          };
+        };
+        away: {
+          userId: string;
+          allyFlex: {
+            valid: boolean;
+            targetUserId: string | null;
+            metricCategory: string | null;
+            points: number;
+          };
+        };
+      }[];
+      cheeringForMe: unknown[];
+    };
     expect(preLockCheerJson.cheeringForMe).toEqual([]);
+    const cheererSideForAlice = preLockCheerJson.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === cheererUid);
+    expect(cheererSideForAlice?.allyFlex).toMatchObject({
+      valid: false,
+      targetUserId: null,
+      metricCategory: null,
+      points: 0,
+    });
     expect(upsertMatchupCalls).toBe(0);
 
-    // Non-commissioner cannot call lock-schedule -> 403; commissioner lock-schedule returns locked schedule
+    const cheererOwnView = (await (
+      await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/1/matchups`, {
+        headers: { authorization: `Bearer ${cheererTok}` },
+      })
+    ).json()) as {
+      matchups: {
+        home: { userId: string; allyFlex: { valid: boolean; targetUserId: string | null } };
+        away: { userId: string; allyFlex: { valid: boolean; targetUserId: string | null } };
+      }[];
+    };
+    const cheererOwnSide = cheererOwnView.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === cheererUid);
+    expect(cheererOwnSide?.allyFlex).toMatchObject({ valid: true, targetUserId: "u-alice" });
+
+    // Already-enrolled Bob can idempotently re-join even after SCHEDULE_LOCKED
+    const reJoinLocked = await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode: multiInv.inviteCode }),
+    });
+    expect(reJoinLocked.status).toBe(200);
+    await expect(reJoinLocked.json()).resolves.toMatchObject({ ok: true, alreadyMember: true });
+
+    // Non-commissioner cannot call lock-schedule / PATCH / DELETE -> 403 FORBIDDEN_COMMISSIONER
     expect(
       (
         await fetch(`${baseUrl}/api/leagues/${leagueId}/lock-schedule`, {
@@ -1358,13 +1433,31 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         })
       ).status,
     ).toBe(403);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${leagueId}`, {
+          method: "PATCH",
+          headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+          body: JSON.stringify({ name: "Bob Hijack" }),
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${leagueId}`, {
+          method: "DELETE",
+          headers: { authorization: "Bearer tok-bob" },
+        })
+      ).status,
+    ).toBe(403);
+
     const commishLockRes = await fetch(`${baseUrl}/api/leagues/${leagueId}/lock-schedule`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice" },
     });
     expect(commishLockRes.status).toBe(200);
 
-    // Locked multi-member real league: rename still works, season edits/leave/delete blocked with 409
+    // Locked multi-member real league: rename still works, empty PATCH 400, season edits/leave/delete blocked 409
     expect(
       (
         await fetch(`${baseUrl}/api/leagues/${leagueId}`, {
@@ -1374,6 +1467,15 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         })
       ).status,
     ).toBe(200);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${leagueId}`, {
+          method: "PATCH",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({}),
+        })
+      ).status,
+    ).toBe(400);
 
     const lockedSettingsAttempt = await fetch(`${baseUrl}/api/leagues/${leagueId}`, {
       method: "PATCH",
@@ -1403,8 +1505,35 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       ).status,
     ).toBe(409);
 
-    // Advance into active Week 1 (after allyPickLockUtc): cheeringForMe reveals cheerer and matchup upsert persists
+    // Advance into active Week 1 (after allyPickLockUtc): cheeringForMe reveals cheerer and matchup upsert persists.
+    // Submit a pre-lock Week 2 ally pick targeting u-alice to verify weekNumber & targetUserId isolation!
     nowIso = "2026-04-13T12:00:00.000Z";
+    const w2ViewForAlice = (await (
+      await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/2/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      matchups: { home: { userId: string }; away: { userId: string } }[];
+    };
+    const w2Match = w2ViewForAlice.matchups.find(
+      (m) => m.home.userId === "u-alice" || m.away.userId === "u-alice",
+    );
+    const w2Opp =
+      w2Match?.home.userId === "u-alice" ? w2Match.away.userId : (w2Match?.home.userId ?? "");
+    const w2CheererUid = ["u-bob", "u-carol", "u-dave"].find((u) => u !== w2Opp) ?? "u-bob";
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/2/ally-pick`, {
+          method: "PUT",
+          headers: {
+            authorization: `Bearer tok-${w2CheererUid.slice(2)}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ targetUserId: "u-alice", metricCategory: "sleep" }),
+        })
+      ).status,
+    ).toBe(200);
+
     const postLockCheerCheck = await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/1/matchups`, {
       headers: { authorization: "Bearer tok-alice" },
     });
@@ -1416,7 +1545,231 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     ]);
     expect(upsertMatchupCalls).toBeGreaterThanOrEqual(1);
 
-    // 5. Week 1 final auto-lock + solo delete & demo delete succeed
+    // Other members do NOT receive Alice's cheeringForMe, and pre-lock Week 2 hides Week 2 cheeringForMe + peer allyFlex
+    const bobW1Cheer = (await (
+      await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/1/matchups`, {
+        headers: { authorization: "Bearer tok-bob" },
+      })
+    ).json()) as { cheeringForMe: unknown[] };
+    expect(bobW1Cheer.cheeringForMe).toEqual([]);
+
+    const aliceW2Cheer = (await (
+      await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/2/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      cheeringForMe: unknown[];
+      matchups: {
+        home: { userId: string; allyFlex: { valid: boolean; targetUserId: string | null } };
+        away: { userId: string; allyFlex: { valid: boolean; targetUserId: string | null } };
+      }[];
+    };
+    expect(aliceW2Cheer.cheeringForMe).toEqual([]);
+    const w2CheererRedacted = aliceW2Cheer.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === w2CheererUid);
+    expect(w2CheererRedacted?.allyFlex).toMatchObject({ valid: false, targetUserId: null });
+
+    // 5. Unlocked active real league (currentWeekNumber >= 1, unlocked) enforces 409 SEASON_ALREADY_STARTED
+    nowIso = "2026-04-08T12:00:00.000Z";
+    const activeUnlockedRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Active Unlocked League",
+        timezone: "UTC",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 6,
+        regularSeasonWeeks: 4,
+      }),
+    });
+    const activeUnlocked = (await activeUnlockedRes.json()) as { league: { leagueId: string } };
+    const activeInv = (await (
+      await fetch(`${baseUrl}/api/leagues/${activeUnlocked.league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 5 }),
+      })
+    ).json()) as { inviteCode: string };
+    await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode: activeInv.inviteCode }),
+    });
+    // Verify league is unlocked yet still blocks season edits/leave/delete because currentWeekNumber === 1
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${activeUnlocked.league.leagueId}`, {
+          method: "PATCH",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ totalWeeks: 8 }),
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${activeUnlocked.league.leagueId}/leave`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-bob" },
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${activeUnlocked.league.leagueId}`, {
+          method: "DELETE",
+          headers: { authorization: "Bearer tok-alice" },
+        })
+      ).status,
+    ).toBe(409);
+
+    // Explicit POST /lock-schedule on an unlocked 2-member pre-season league blocks late joins,
+    // while pre-season multi-member DELETE succeeds when still unlocked.
+    const explicitLockRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Explicit Lock League",
+        timezone: "UTC",
+        seasonStartDate: "2026-04-13",
+        totalWeeks: 6,
+        regularSeasonWeeks: 4,
+        irPassesPerSeason: 1,
+      }),
+    });
+    const explicitLg = (await explicitLockRes.json()) as { league: { leagueId: string } };
+    const explicitInv = (await (
+      await fetch(`${baseUrl}/api/leagues/${explicitLg.league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 5 }),
+      })
+    ).json()) as { inviteCode: string };
+    await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode: explicitInv.inviteCode }),
+    });
+    // Invalid playoff gap & lowering irPassesPerSeason below used pass both fail 400
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${explicitLg.league.leagueId}`, {
+          method: "PATCH",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ totalWeeks: 5, regularSeasonWeeks: 4 }),
+        })
+      ).status,
+    ).toBe(400);
+    await fetch(`${baseUrl}/api/leagues/${explicitLg.league.leagueId}/weeks/2/ir-pass`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob" },
+    });
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${explicitLg.league.leagueId}`, {
+          method: "PATCH",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ irPassesPerSeason: 0 }),
+        })
+      ).status,
+    ).toBe(400);
+
+    const lockedExplicit = await fetch(
+      `${baseUrl}/api/leagues/${explicitLg.league.leagueId}/lock-schedule`,
+      {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice" },
+      },
+    );
+    expect(lockedExplicit.status).toBe(200);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/join`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+          body: JSON.stringify({ inviteCode: explicitInv.inviteCode }),
+        })
+      ).status,
+    ).toBe(409);
+
+    // 3-member playoff-week Ally pick also auto-locks schedule; pre-season multi-member DELETE succeeds when unlocked
+    const threePlayoffRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Three Playoff League",
+        timezone: "UTC",
+        seasonStartDate: "2026-04-13",
+        totalWeeks: 6,
+        regularSeasonWeeks: 4,
+      }),
+    });
+    const threeLg = (await threePlayoffRes.json()) as { league: { leagueId: string } };
+    const threeInv = (await (
+      await fetch(`${baseUrl}/api/leagues/${threeLg.league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 5 }),
+      })
+    ).json()) as { inviteCode: string };
+    for (const tok of ["tok-bob", "tok-carol"]) {
+      await fetch(`${baseUrl}/api/leagues/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: threeInv.inviteCode }),
+      });
+    }
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${threeLg.league.leagueId}/weeks/5/ally-pick`, {
+          method: "PUT",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ targetUserId: "u-bob", metricCategory: "steps" }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/join`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-dave", "content-type": "application/json" },
+          body: JSON.stringify({ inviteCode: threeInv.inviteCode }),
+        })
+      ).status,
+    ).toBe(409);
+
+    const preSeasonDelRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Pre-season Deletable",
+        timezone: "UTC",
+        seasonStartDate: "2026-04-13",
+      }),
+    });
+    const preSeasonDel = (await preSeasonDelRes.json()) as { league: { leagueId: string } };
+    const preDelInv = (await (
+      await fetch(`${baseUrl}/api/leagues/${preSeasonDel.league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 5 }),
+      })
+    ).json()) as { inviteCode: string };
+    await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode: preDelInv.inviteCode }),
+    });
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${preSeasonDel.league.leagueId}`, {
+          method: "DELETE",
+          headers: { authorization: "Bearer tok-alice" },
+        })
+      ).status,
+    ).toBe(200);
+
+    // 6. Week 1 final auto-lock + solo delete & demo lock-schedule 409 / delete succeed
     const w1AutoRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
@@ -1442,6 +1795,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
       body: JSON.stringify({ inviteCode: w1Inv.inviteCode }),
     });
+    nowIso = "2026-04-13T12:00:00.000Z";
     await fetch(`${baseUrl}/api/leagues/${w1Auto.league.leagueId}/weeks/1/matchups`, {
       headers: { authorization: "Bearer tok-alice" },
     });
@@ -1452,7 +1806,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     ).json()) as { league: { lockedSchedule?: unknown[] } };
     expect(afterFinalDetail.league.lockedSchedule?.length).toBeGreaterThan(0);
 
-    // Solo leave/delete & demo league delete
+    // Solo leave/delete & demo league lock-schedule rejection + delete
     const soloRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
@@ -1481,6 +1835,16 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       body: JSON.stringify({ name: "Disposable Demo", isDemo: true, timezone: "UTC" }),
     });
     const demoDel = (await demoDelRes.json()) as { league: { leagueId: string } };
+    const demoLockAttempt = await fetch(
+      `${baseUrl}/api/leagues/${demoDel.league.leagueId}/lock-schedule`,
+      {
+        method: "POST",
+        headers: { authorization: "Bearer tok-eve" },
+      },
+    );
+    expect(demoLockAttempt.status).toBe(409);
+    await expect(demoLockAttempt.json()).resolves.toMatchObject({ code: "DEMO_SCHEDULE_DYNAMIC" });
+
     const deletedDemo = await fetch(`${baseUrl}/api/leagues/${demoDel.league.leagueId}`, {
       method: "DELETE",
       headers: { authorization: "Bearer tok-eve" },

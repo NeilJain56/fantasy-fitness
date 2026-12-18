@@ -2,10 +2,10 @@ import {
   buildSeasonWeeks,
   type DailyMetricSnapshot,
   DEFAULT_SCORING_RULESET,
+  generateRegularSeasonSchedule,
   getMatchupWindowStatus,
   isLocalDateInWeek,
   isTimestampInWeek,
-  type ScheduledWeek,
   type ScoringRuleset,
   validateScoringRuleset,
   type WorkoutEvent,
@@ -345,11 +345,7 @@ export class FirestoreAppStore implements AppStore {
     });
   }
 
-  async lockLeagueSchedule(
-    leagueId: string,
-    schedule: readonly ScheduledWeek[],
-    lockedAtIso: string,
-  ): Promise<LeagueRecord | null> {
+  async lockLeagueSchedule(leagueId: string, lockedAtIso: string): Promise<LeagueRecord | null> {
     const leagueRef = this.db.collection("leagues").doc(leagueId);
     return this.db.runTransaction<LeagueRecord | null>(async (tx) => {
       const snap = await tx.get(leagueRef);
@@ -360,10 +356,15 @@ export class FirestoreAppStore implements AppStore {
       if (league.lockedSchedule && league.lockedSchedule.length > 0) {
         return league;
       }
-      const lockedSchedule = schedule.map((wk) => ({
-        weekNumber: wk.weekNumber,
-        matchups: wk.matchups.map((m) => ({ ...m })),
-      }));
+      if (league.memberUids.length < 2) {
+        return league;
+      }
+      const lockedSchedule = generateRegularSeasonSchedule({
+        memberIds: league.memberUids,
+        regularSeasonWeeks: league.regularSeasonWeeks,
+        useLeagueMedian: league.useLeagueMedian,
+        seed: league.scheduleSeed,
+      });
       tx.update(leagueRef, {
         lockedSchedule,
         scheduleLockedAt: lockedAtIso,

@@ -2,10 +2,10 @@ import {
   buildSeasonWeeks,
   type DailyMetricSnapshot,
   DEFAULT_SCORING_RULESET,
+  generateRegularSeasonSchedule,
   getMatchupWindowStatus,
   isLocalDateInWeek,
   isTimestampInWeek,
-  type ScheduledWeek,
   type ScoringRuleset,
   validateScoringRuleset,
   type WeekWindow,
@@ -283,11 +283,7 @@ export class InMemoryAppStore implements AppStore {
     return cloneLeague(league);
   }
 
-  async lockLeagueSchedule(
-    leagueId: string,
-    schedule: readonly ScheduledWeek[],
-    lockedAtIso: string,
-  ): Promise<LeagueRecord | null> {
+  async lockLeagueSchedule(leagueId: string, lockedAtIso: string): Promise<LeagueRecord | null> {
     const league = this.leagues.get(leagueId);
     if (!league) {
       return null;
@@ -295,10 +291,15 @@ export class InMemoryAppStore implements AppStore {
     if (league.lockedSchedule && league.lockedSchedule.length > 0) {
       return cloneLeague(league);
     }
-    league.lockedSchedule = schedule.map((wk) => ({
-      weekNumber: wk.weekNumber,
-      matchups: wk.matchups.map((m) => ({ ...m })),
-    }));
+    if (league.memberUids.length < 2) {
+      return cloneLeague(league);
+    }
+    league.lockedSchedule = generateRegularSeasonSchedule({
+      memberIds: league.memberUids,
+      regularSeasonWeeks: league.regularSeasonWeeks,
+      useLeagueMedian: league.useLeagueMedian,
+      seed: league.scheduleSeed,
+    });
     league.scheduleLockedAt = lockedAtIso;
     league.updatedAt = lockedAtIso;
     return cloneLeague(league);

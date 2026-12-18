@@ -194,11 +194,7 @@ export interface AppStore {
     patch: LeagueSettingsPatch,
     updatedAtIso: string,
   ): Promise<LeagueRecord | null>;
-  lockLeagueSchedule(
-    leagueId: string,
-    schedule: readonly ScheduledWeek[],
-    lockedAtIso: string,
-  ): Promise<LeagueRecord | null>;
+  lockLeagueSchedule(leagueId: string, lockedAtIso: string): Promise<LeagueRecord | null>;
   removeMemberFromLeague(
     leagueId: string,
     userId: string,
