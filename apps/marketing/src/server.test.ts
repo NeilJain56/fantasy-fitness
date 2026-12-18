@@ -143,6 +143,10 @@ describe("createMarketingServer", () => {
       JSON.stringify({ applinks: {} }),
     );
     writeFileSync(join(distDir, ".well-known", "secret.json"), JSON.stringify({ hidden: true }));
+    writeFileSync(join(distDir, ".secret.json"), JSON.stringify({ hidden: true }));
+    writeFileSync(join(distDir, "assets", ".hidden.js"), "console.log('hidden');");
+    mkdirSync(join(distDir, ".hidden-dir"), { recursive: true });
+    writeFileSync(join(distDir, ".hidden-dir", "ok.js"), "console.log('hidden-dir');");
     writeFileSync(join(parentDir, "secret.txt"), "TOP_SECRET");
     mkdirSync(join(parentDir, "outside-dir"), { recursive: true });
     writeFileSync(join(parentDir, "outside-dir", "secret.txt"), "OUTSIDE");
@@ -161,6 +165,9 @@ describe("createMarketingServer", () => {
       join(distDir, ".well-known", "secret.json"),
       join(distDir, "well-known-alias.json"),
     );
+    symlinkSync(join(distDir, ".secret.json"), join(distDir, "dot-alias.json"));
+    symlinkSync(join(distDir, ".hidden-dir", "ok.js"), join(distDir, "hidden-dir-link.js"));
+    symlinkSync(join(distDir, ".hidden-dir"), join(distDir, "assets", "hidden-dir-alias"));
     return { parentDir, distDir };
   }
 
@@ -343,8 +350,16 @@ describe("createMarketingServer", () => {
       "/standings",
       "/package.json",
       "/server.mjs",
+      "/.well-known",
       "/.well-known/apple-app-site-association",
       "//.well-known/apple-app-site-association",
+      "/.secret.json",
+      "//.secret.json",
+      "/assets/.hidden.js",
+      "/.hidden-dir/ok.js",
+      "/hidden-dir-link.js",
+      "/assets/hidden-dir-alias/ok.js",
+      "/dot-alias.json",
       "/assets",
       "/assets/",
       "/assets/missing.js",
@@ -358,6 +373,11 @@ describe("createMarketingServer", () => {
       expect(res.status, missingPath).toBe(404);
       assertSecurityHeaders(res, false);
     }
+
+    const dotHead = await fetch(`${baseUrl}/.secret.json`, { method: "HEAD" });
+    expect(dotHead.status).toBe(404);
+    expect(await dotHead.text()).toBe("");
+    assertSecurityHeaders(dotHead, false);
   });
 
   it("returns 400 with security headers for traversal, encoded slash/dot, null byte, malformed URI, escaping symlinks (including inside /assets/), and dangling symlinks", async () => {
@@ -365,6 +385,7 @@ describe("createMarketingServer", () => {
     const baseUrl = await startServer(distDir);
 
     for (const badPath of [
+      "http://evil.example/healthz",
       "/..%2Fsecret.txt",
       "/assets/..%2F..%2Fsecret.txt",
       "/assets%2Fapp.js",
@@ -453,6 +474,7 @@ describe("createMarketingServer", () => {
     try {
       execFileSync(process.execPath, [join(isolatedDir, "server.mjs")], {
         stdio: "pipe",
+        timeout: 5000,
         env: { ...process.env, PORT: "41999" },
       });
     } catch (err) {

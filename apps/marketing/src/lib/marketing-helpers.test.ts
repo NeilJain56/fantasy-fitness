@@ -85,6 +85,9 @@ describe("marketing app URL sanitization & builders", () => {
       "https://user@app.example.com",
       "https://:pass@app.example.com",
       "https://app.example.com:99999",
+      "https://app.example.com\n/evil",
+      "https://app.example.com\t/evil",
+      "https://app.example.com/a b",
       "http://app.example.com",
       "http://127.0.0.1:8080",
     ]) {
@@ -503,5 +506,246 @@ describe("computeInteractiveWeekPreview", () => {
         allyFlexTargetPoints: undefined,
       }).allyFlexPoints,
     ).toBe(0);
+  });
+
+  it("models activeDaysPerWeek accurately for consistency thresholds, rest days, sleep, and workout redistribution", () => {
+    // Balanced preset requires 5+ qualifying days for +5.0 pts streak bonus.
+    const balanced4 = computeInteractiveWeekPreview({
+      presetId: "balanced",
+      avgDailySteps: 10000,
+      avgSleepHours: 7,
+      weeklyZone2Minutes: 100,
+      avgDailyActiveMinutes: 40,
+      workoutsPerWeek: 4,
+      activeDaysPerWeek: 4,
+    });
+    expect(balanced4.stepPoints).toBe(40); // 4 active days * 10 pts
+    expect(balanced4.sleepPoints).toBe(35); // all 7 nights counted even on rest days
+    expect(balanced4.zone2Points).toBe(15); // weekly Zone 2 untouched
+    expect(balanced4.activeMinutesPoints).toBe(40); // 4 * 40 * 0.25
+    expect(balanced4.workoutBonusPoints).toBe(12); // 4 workouts across 4 active days
+    expect(balanced4.consistencyStreakDays).toBe(4);
+    expect(balanced4.consistencyPoints).toBe(0);
+
+    const balanced5 = computeInteractiveWeekPreview({
+      presetId: "balanced",
+      avgDailySteps: 6000,
+      avgSleepHours: 7,
+      weeklyZone2Minutes: 0,
+      avgDailyActiveMinutes: 0,
+      workoutsPerWeek: 0,
+      activeDaysPerWeek: 5,
+    });
+    expect(balanced5.consistencyStreakDays).toBe(5);
+    expect(balanced5.consistencyPoints).toBe(5);
+
+    // Strength preset requires 4+ qualifying days for +8.0 pts streak bonus.
+    const strength3 = computeInteractiveWeekPreview({
+      presetId: "strength",
+      avgDailySteps: 0,
+      avgSleepHours: 7,
+      weeklyZone2Minutes: 0,
+      avgDailyActiveMinutes: 20,
+      workoutsPerWeek: 3,
+      activeDaysPerWeek: 3,
+    });
+    expect(strength3.consistencyStreakDays).toBe(3);
+    expect(strength3.consistencyPoints).toBe(0);
+
+    const strength4 = computeInteractiveWeekPreview({
+      presetId: "strength",
+      avgDailySteps: 0,
+      avgSleepHours: 7,
+      weeklyZone2Minutes: 0,
+      avgDailyActiveMinutes: 20,
+      workoutsPerWeek: 5, // distributed across 4 active days: [2, 1, 1, 1] -> all fit strength 2/day cap!
+      activeDaysPerWeek: 4,
+    });
+    expect(strength4.workoutBonusPoints).toBe(30); // 5 * 6 pts
+    expect(strength4.consistencyStreakDays).toBe(4);
+    expect(strength4.consistencyPoints).toBe(8);
+
+    // Casual preset requires 4+ qualifying days for +10.0 pts streak bonus.
+    const casual3 = computeInteractiveWeekPreview({
+      presetId: "casual",
+      avgDailySteps: 5000,
+      avgSleepHours: 6,
+      weeklyZone2Minutes: 0,
+      avgDailyActiveMinutes: 0,
+      workoutsPerWeek: 0,
+      activeDaysPerWeek: 3,
+    });
+    expect(casual3.consistencyStreakDays).toBe(3);
+    expect(casual3.consistencyPoints).toBe(0);
+
+    const casual4 = computeInteractiveWeekPreview({
+      presetId: "casual",
+      avgDailySteps: 5000,
+      avgSleepHours: 6,
+      weeklyZone2Minutes: 0,
+      avgDailyActiveMinutes: 0,
+      workoutsPerWeek: 0,
+      activeDaysPerWeek: 4,
+    });
+    expect(casual4.consistencyStreakDays).toBe(4);
+    expect(casual4.consistencyPoints).toBe(10);
+
+    // 0 active days keeps sleep only and ignores workouts/steps/active mins.
+    const restWeek = computeInteractiveWeekPreview({
+      presetId: "balanced",
+      avgDailySteps: 10000,
+      avgSleepHours: 7.5,
+      weeklyZone2Minutes: 0,
+      avgDailyActiveMinutes: 60,
+      workoutsPerWeek: 5,
+      activeDaysPerWeek: 0,
+    });
+    expect(restWeek.stepPoints).toBe(0);
+    expect(restWeek.activeMinutesPoints).toBe(0);
+    expect(restWeek.workoutBonusPoints).toBe(0);
+    expect(restWeek.sleepPoints).toBe(35);
+    expect(restWeek.consistencyStreakDays).toBe(0);
+    expect(restWeek.consistencyPoints).toBe(0);
+
+    // Clamping bounds (< 0, > 7, NaN).
+    expect(
+      computeInteractiveWeekPreview({
+        presetId: "balanced",
+        avgDailySteps: 6000,
+        avgSleepHours: 0,
+        weeklyZone2Minutes: 0,
+        avgDailyActiveMinutes: 0,
+        workoutsPerWeek: 0,
+        activeDaysPerWeek: -2,
+      }).consistencyStreakDays,
+    ).toBe(0);
+    expect(
+      computeInteractiveWeekPreview({
+        presetId: "balanced",
+        avgDailySteps: 6000,
+        avgSleepHours: 0,
+        weeklyZone2Minutes: 0,
+        avgDailyActiveMinutes: 0,
+        workoutsPerWeek: 0,
+        activeDaysPerWeek: 12,
+      }).consistencyStreakDays,
+    ).toBe(7);
+    expect(
+      computeInteractiveWeekPreview({
+        presetId: "balanced",
+        avgDailySteps: 6000,
+        avgSleepHours: 0,
+        weeklyZone2Minutes: 0,
+        avgDailyActiveMinutes: 0,
+        workoutsPerWeek: 0,
+        activeDaysPerWeek: Number.NaN,
+      }).consistencyStreakDays,
+    ).toBe(0);
+    expect(
+      computeInteractiveWeekPreview({
+        presetId: "balanced",
+        avgDailySteps: 6000,
+        avgSleepHours: 0,
+        weeklyZone2Minutes: 0,
+        avgDailyActiveMinutes: 0,
+        workoutsPerWeek: 0,
+        activeDaysPerWeek: 4.9,
+      }).consistencyStreakDays,
+    ).toBe(4);
+    expect(
+      computeInteractiveWeekPreview({
+        presetId: "balanced",
+        avgDailySteps: 6000,
+        avgSleepHours: 0,
+        weeklyZone2Minutes: 0,
+        avgDailyActiveMinutes: 0,
+        workoutsPerWeek: 0,
+        activeDaysPerWeek: Number.POSITIVE_INFINITY,
+      }).consistencyStreakDays,
+    ).toBe(0);
+    expect(
+      computeInteractiveWeekPreview({
+        presetId: "balanced",
+        avgDailySteps: 6000,
+        avgSleepHours: 0,
+        weeklyZone2Minutes: 0,
+        avgDailyActiveMinutes: 0,
+        workoutsPerWeek: 0,
+        activeDaysPerWeek: Number.NEGATIVE_INFINITY,
+      }).consistencyStreakDays,
+    ).toBe(0);
+  });
+
+  it("enforces per-day workout caps across fewer activeDaysPerWeek and matches scoreUserWeek with rest days", () => {
+    // Balanced caps at 1 workout/day (3 pts): 5 workouts in 3 active days => [2, 2, 1] capped to 3 * 3 = 9 pts.
+    const balancedCapped = computeInteractiveWeekPreview({
+      presetId: "balanced",
+      avgDailySteps: 0,
+      avgSleepHours: 0,
+      weeklyZone2Minutes: 0,
+      avgDailyActiveMinutes: 0,
+      workoutsPerWeek: 5,
+      activeDaysPerWeek: 3,
+    });
+    expect(balancedCapped.workoutBonusPoints).toBe(9);
+
+    // Strength caps at 2 workouts/day (6 pts): 5 workouts in 2 active days => [3, 2] capped to [2, 2] = 24 pts.
+    const strengthCapped = computeInteractiveWeekPreview({
+      presetId: "strength",
+      avgDailySteps: 0,
+      avgSleepHours: 0,
+      weeklyZone2Minutes: 0,
+      avgDailyActiveMinutes: 0,
+      workoutsPerWeek: 5,
+      activeDaysPerWeek: 2,
+    });
+    expect(strengthCapped.workoutBonusPoints).toBe(24);
+
+    // Direct parity with scoreUserWeek when activeDaysPerWeek < 7.
+    const activeDays = 4;
+    const workoutsPerWeek = 5;
+    const avgDailySteps = 10000;
+    const avgSleepHours = 7.5;
+    const weeklyZone2Minutes = 140;
+    const avgDailyActiveMinutes = 40;
+    const preview = computeInteractiveWeekPreview({
+      presetId: "strength",
+      avgDailySteps,
+      avgSleepHours,
+      weeklyZone2Minutes,
+      avgDailyActiveMinutes,
+      workoutsPerWeek,
+      activeDaysPerWeek: activeDays,
+    });
+
+    const base = Math.floor(workoutsPerWeek / activeDays);
+    const rem = workoutsPerWeek % activeDays;
+    const snapshots: DailyMetricSnapshot[] = TEST_WEEK_WINDOW.localDates.map((localDate, idx) => ({
+      idempotencyKey: `rest-${idx}`,
+      userId: "u1",
+      source: "apple_watch",
+      localDate,
+      steps: idx < activeDays ? avgDailySteps : 0,
+      sleepMinutes: Math.round(avgSleepHours * 60),
+      zone2Minutes: idx === 0 ? weeklyZone2Minutes : 0,
+      activeMinutes: idx < activeDays ? avgDailyActiveMinutes : 0,
+      workoutCount: idx < activeDays ? base + (idx < rem ? 1 : 0) : 0,
+      provenance: "watch",
+    }));
+
+    const real = scoreUserWeek({
+      userId: "u1",
+      window: TEST_WEEK_WINDOW,
+      timeZone: "UTC",
+      snapshots,
+      ruleset: SCORING_PRESETS.strength.ruleset,
+    });
+    expect(preview.stepPoints).toBe(real.categories.steps);
+    expect(preview.sleepPoints).toBe(real.categories.sleep);
+    expect(preview.zone2Points).toBe(real.categories.zone2Minutes);
+    expect(preview.activePoints).toBe(real.categories.activeMinutes);
+    expect(preview.consistencyStreakDays).toBe(real.consistencyStreakDays);
+    expect(preview.consistencyPoints).toBe(real.consistencyBonusPoints);
+    expect(preview.ownTotalPoints).toBe(real.ownTotalPoints);
   });
 });

@@ -223,6 +223,10 @@ export function createMarketingServer(options = {}) {
       }
 
       const rawReqUrl = req.url ?? "/";
+      if (!rawReqUrl.startsWith("/")) {
+        sendJson(res, method, 400, { error: "Invalid request path" }, isCloudRun);
+        return;
+      }
       const queryIdx = rawReqUrl.indexOf("?");
       const rawBeforeQuery = queryIdx === -1 ? rawReqUrl : rawReqUrl.slice(0, queryIdx);
       const hashIdx = rawBeforeQuery.indexOf("#");
@@ -322,7 +326,8 @@ export function createMarketingServer(options = {}) {
         return;
       }
 
-      if (canonicalPath === "/.well-known" || canonicalPath.startsWith("/.well-known/")) {
+      const hasHiddenDotSegment = (p) => p.split("/").some((segment) => segment.startsWith("."));
+      if (hasHiddenDotSegment(canonicalPath)) {
         sendJson(res, method, 404, { error: "Not Found" }, isCloudRun);
         return;
       }
@@ -358,7 +363,7 @@ export function createMarketingServer(options = {}) {
 
       const canonicalRealPath =
         realTarget === realRoot ? "/" : `/${relative(realRoot, realTarget).split(sep).join("/")}`;
-      if (canonicalRealPath === "/.well-known" || canonicalRealPath.startsWith("/.well-known/")) {
+      if (hasHiddenDotSegment(canonicalRealPath)) {
         sendJson(res, method, 404, { error: "Not Found" }, isCloudRun);
         return;
       }

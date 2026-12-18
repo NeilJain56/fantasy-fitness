@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & `club.fantasyfitness.app` Migration (`in progress` — awaiting 1-click Cloudflare domain checkout for DNS/cutover)
-- **Latest Production Release:** Milestone 7 (`PR #26`–`#29`, `9bac53b`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`), migrating to `fantasyfitness.club` / `app.fantasyfitness.club` / `api.fantasyfitness.club`
+- **Active Milestones:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & `club.fantasyfitness.app` Migration (`in progress`) · Milestone 9 — Standalone Broadcast Marketing Front-Site (`in progress` — Slice 02/02)
+- **Latest Production Release:** Milestone 7 (`PR #26`–`#29`, `9bac53b`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`), deploying standalone marketing site `fantasy-fitness-site` in Milestone 9
 
 ---
 
@@ -65,3 +65,8 @@
 - [x] Rename permanent iOS Bundle ID & Android Package Name from `run.cloud.fantasyfitness` to `club.fantasyfitness.app` (+ Health Connect privacy URL -> `https://fantasyfitness.club/privacy`)
 - [x] Add broadcast-styled public frontsite (`apps/web/frontsite.html`), host-based routing & strict exact-origin CORS (`apps/api/src/server.ts`), and updated web/share-card defaults
 - [ ] Complete 1-click Cloudflare Registrar checkout for `fantasyfitness.club` (`$15.20/yr` standard), attach 4 Workers Custom Domains, flip `PUBLIC_BASE_URL=https://app.fantasyfitness.club`, and verify live multi-domain browser QA
+
+## Milestone 9: Standalone Broadcast Marketing Front-Site (`in progress` — PR #30 + Slice 02)
+
+- [x] `stack/marketing-site/01-deep-links-and-marketing-foundation` (PR #30 `9562c54`): `ADR-0004`, `docs/specs/marketing-frontsite.md`, `apps/web` `?tab=` deep-link support, zero-runtime-dependency `apps/marketing/` scaffold, `marketing-helpers.ts` (invite parser + real scoring calculator), hardened `server.mjs`, two-way `.gcloudignore` isolation (`3/3 APPROVE`)
+- [x] `stack/marketing-site/02-broadcast-frontsite-and-user-testing`: `activeDaysPerWeek` calculator hardening, dot-segment `404` defense-in-depth, full Broadcast editorial front-site (`apps/marketing/`), SSR + Anti-AI-Slop contract tests (`197` tests), desktop/tablet/mobile `browser` QA, 4-round 5-Persona User Testing Swarm (`4/4 APPROVE`, pending Cloud Run deploy)

@@ -39,6 +39,16 @@ function isLocalBrowserHost(): boolean {
   return isLocalHostname(window.location.hostname);
 }
 
+function hasAsciiControlOrWhitespace(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function sanitizeAppBaseUrl(
   raw: unknown,
   options?: { allowHttpLocalhost?: boolean | undefined },
@@ -47,7 +57,7 @@ export function sanitizeAppBaseUrl(
     return DEFAULT_APP_BASE_URL;
   }
   const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.includes("*")) {
+  if (trimmed.length === 0 || trimmed.includes("*") || hasAsciiControlOrWhitespace(trimmed)) {
     return DEFAULT_APP_BASE_URL;
   }
   let parsed: URL;
@@ -241,6 +251,7 @@ export interface InteractiveWeekInput {
   weeklyZone2Minutes: number;
   avgDailyActiveMinutes: number;
   workoutsPerWeek: number;
+  activeDaysPerWeek?: number | undefined;
   cardioImproved?: boolean | undefined;
   allyFlexCategory?: MetricCategory | null | undefined;
   allyFlexTargetPoints?: number | undefined;
@@ -270,6 +281,16 @@ function clampNonNegative(value: number): number {
   return value;
 }
 
+function clampActiveDays(value: number | undefined): number {
+  if (value === undefined) {
+    return 7;
+  }
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(7, Math.max(0, Math.trunc(value)));
+}
+
 export function computeInteractiveWeekPreview(input: InteractiveWeekInput): InteractiveWeekPreview {
   const preset = SCORING_PRESETS[input.presetId];
   const ruleset = preset.ruleset;
@@ -279,9 +300,10 @@ export function computeInteractiveWeekPreview(input: InteractiveWeekInput): Inte
   const weeklyZone2 = Math.round(clampNonNegative(input.weeklyZone2Minutes));
   const dailyActiveMinutes = Math.round(clampNonNegative(input.avgDailyActiveMinutes));
   const totalWorkouts = Math.trunc(clampNonNegative(input.workoutsPerWeek));
+  const activeDays = clampActiveDays(input.activeDaysPerWeek);
 
-  const baseWorkoutsPerDay = Math.floor(totalWorkouts / 7);
-  const extraWorkoutDays = totalWorkouts % 7;
+  const baseWorkoutsPerActiveDay = activeDays > 0 ? Math.floor(totalWorkouts / activeDays) : 0;
+  const extraWorkoutDays = activeDays > 0 ? totalWorkouts % activeDays : 0;
 
   let stepsSum = 0;
   let sleepSum = 0;
@@ -291,10 +313,16 @@ export function computeInteractiveWeekPreview(input: InteractiveWeekInput): Inte
 
   const syntheticSnapshots: DailyMetricSnapshot[] = [];
   for (let day = 0; day < 7; day++) {
-    const dayWorkouts = baseWorkoutsPerDay + (day < extraWorkoutDays ? 1 : 0);
-    stepsSum += scoreDailySteps(dailySteps, ruleset);
+    const isActiveDay = day < activeDays;
+    const daySteps = isActiveDay ? dailySteps : 0;
+    const dayActiveMinutes = isActiveDay ? dailyActiveMinutes : 0;
+    const dayWorkouts = isActiveDay
+      ? baseWorkoutsPerActiveDay + (day < extraWorkoutDays ? 1 : 0)
+      : 0;
+
+    stepsSum += scoreDailySteps(daySteps, ruleset);
     sleepSum += scoreDailySleep(dailySleepMinutes, ruleset);
-    const activeRes = scoreDailyActiveAndWorkouts(dailyActiveMinutes, dayWorkouts, ruleset);
+    const activeRes = scoreDailyActiveAndWorkouts(dayActiveMinutes, dayWorkouts, ruleset);
     activeMinutesSum += activeRes.activePoints;
     workoutBonusSum += activeRes.workoutBonusPoints;
     activeTotalSum += activeRes.totalPoints;
@@ -304,10 +332,10 @@ export function computeInteractiveWeekPreview(input: InteractiveWeekInput): Inte
       userId: "preview",
       source: "preview",
       localDate: `2026-12-${String(14 + day).padStart(2, "0")}`,
-      steps: dailySteps,
+      steps: daySteps,
       sleepMinutes: dailySleepMinutes,
       zone2Minutes: day === 0 ? weeklyZone2 : 0,
-      activeMinutes: dailyActiveMinutes,
+      activeMinutes: dayActiveMinutes,
       workoutCount: dayWorkouts,
       provenance: "watch",
     });
