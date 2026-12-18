@@ -11,6 +11,7 @@ import { InMemoryAppStore } from "./memory-store.js";
 import { handleIngestRoutes } from "./routes/ingest.js";
 import { handleLeagueRoutes } from "./routes/leagues.js";
 import { handleOAuthRoutes, resolveOAuthFeatureFlags } from "./routes/oauth.js";
+import { handleSocialRoutes } from "./routes/social.js";
 import type { AppStore } from "./store.js";
 
 const STATIC_MIME_TYPES: Record<string, string> = {
@@ -229,6 +230,15 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         now,
       });
       if (leagueHandled) {
+        return;
+      }
+
+      const socialHandled = await handleSocialRoutes(req, res, parsedUrl, {
+        store,
+        authVerifier: options.authVerifier,
+        now,
+      });
+      if (socialHandled) {
         return;
       }
 

@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 6 — Beta-Ready PMF v2 Upgrade (`in progress` — Slice 02/04 `stack/beta-pmf/02-oauth-connectors-and-csv-parsers`)
+- **Active Milestone:** Milestone 6 — Beta-Ready PMF v2 Upgrade (`in progress` — Slice 03/04 `stack/beta-pmf/03-league-social-roster-and-scoring-api`)
 - **Latest Production Release:** Fantasy Fitness Real-World Usable MVP (`PR #19`–`#21`, `3e213a0`) on `main` + live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`)
 
 ---

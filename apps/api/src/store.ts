@@ -3,6 +3,7 @@ import type {
   MetricCategory,
   Provenance,
   ScheduledWeek,
+  ScoringPresetId,
   ScoringRuleset,
   WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
@@ -10,6 +11,16 @@ import type {
 export type OAuthProvider = "strava" | "fitbit";
 
 export type IngestLockReason = "FINALIZED_WEEK_LOCKED" | "MANUAL_WINDOW_CLOSED";
+
+export interface SnapshotQueryRange {
+  minLocalDate?: string | undefined;
+  maxLocalDate?: string | undefined;
+}
+
+export interface WorkoutQueryRange {
+  minStartedAtIso?: string | undefined;
+  maxStartedAtIso?: string | undefined;
+}
 
 export interface OAuthConnectionRecord {
   connectionId: string;
@@ -63,6 +74,25 @@ export interface LeagueMemberProfile {
   displayName: string;
 }
 
+export interface LeagueMemberPreferences {
+  timeZone?: string | undefined;
+  dayResetHour?: number | undefined;
+}
+
+export interface MemberPreferencesPatch {
+  displayName?: string | undefined;
+  timeZone?: string | null | undefined;
+  dayResetHour?: number | null | undefined;
+}
+
+export interface DepartedMemberRecord {
+  uid: string;
+  displayName: string;
+  departedAt: string;
+  departedFromWeek: number;
+  reason?: string | undefined;
+}
+
 export interface LeagueRecord {
   leagueId: string;
   name: string;
@@ -80,6 +110,12 @@ export interface LeagueRecord {
   irPassesPerSeason: number;
   irUsageByUser: Record<string, number[]>;
   scheduleSeed: number;
+  scoringPreset?: ScoringPresetId | undefined;
+  maxMembers?: number | undefined;
+  consolationBracketName?: string | undefined;
+  autoRolloverAllyFlex?: boolean | undefined;
+  memberPreferences?: Record<string, LeagueMemberPreferences> | undefined;
+  departedMembers?: Record<string, DepartedMemberRecord> | undefined;
   lockedSchedule?: ScheduledWeek[] | undefined;
   scheduleLockedAt?: string | undefined;
   createdAt: string;
@@ -97,6 +133,10 @@ export type LeagueSettingsPatch = Partial<
     | "statCorrectionHours"
     | "irPassesPerSeason"
     | "useLeagueMedian"
+    | "scoringPreset"
+    | "maxMembers"
+    | "consolationBracketName"
+    | "autoRolloverAllyFlex"
   >
 >;
 
@@ -150,6 +190,22 @@ export interface StoredMatchupRecord {
   updatedAt: string;
 }
 
+export const ALLOWED_MESSAGE_REACTIONS = ["🔥", "💪", "😴", "🏆", "👀", "👏"] as const;
+
+export type AllowedMessageReaction = (typeof ALLOWED_MESSAGE_REACTIONS)[number];
+
+export interface LeagueMessageRecord {
+  messageId: string;
+  leagueId: string;
+  memberUids: string[];
+  authorUid: string;
+  authorName: string;
+  weekNumber?: number | undefined;
+  body: string;
+  reactions: Record<string, string[]>;
+  createdAt: string;
+}
+
 export type JoinInviteOutcome =
   | { ok: true; alreadyMember: boolean; league: LeagueRecord }
   | {
@@ -174,6 +230,7 @@ export interface CreateNextRulesetParams {
   effectiveFromWeek: number;
   currentWeekNumber: number;
   rulesetPatch: Partial<ScoringRuleset>;
+  scoringPreset?: ScoringPresetId | undefined;
   createdByUid: string;
   createdAt: string;
 }
@@ -203,8 +260,14 @@ export interface AppStore {
   listWorkoutsByKeys(idempotencyKeys: readonly string[], userId: string): Promise<WorkoutEvent[]>;
   listUserSnapshots(userId: string): Promise<DailyMetricSnapshot[]>;
   listUserWorkouts(userId: string): Promise<WorkoutEvent[]>;
-  listSnapshotsForUsers(userIds: readonly string[]): Promise<DailyMetricSnapshot[]>;
-  listWorkoutsForUsers(userIds: readonly string[]): Promise<WorkoutEvent[]>;
+  listSnapshotsForUsers(
+    userIds: readonly string[],
+    range?: SnapshotQueryRange,
+  ): Promise<DailyMetricSnapshot[]>;
+  listWorkoutsForUsers(
+    userIds: readonly string[],
+    range?: WorkoutQueryRange,
+  ): Promise<WorkoutEvent[]>;
   isIngestTargetLockedForUser(
     userId: string,
     target: IngestTargetDates,
@@ -244,6 +307,12 @@ export interface AppStore {
     displayName: string,
     updatedAtIso: string,
   ): Promise<LeagueRecord | null>;
+  updateMemberPreferences(
+    leagueId: string,
+    userId: string,
+    patch: MemberPreferencesPatch,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null>;
   updateLeagueSettings(
     leagueId: string,
     patch: LeagueSettingsPatch,
@@ -255,6 +324,13 @@ export interface AppStore {
     userId: string,
     updatedAtIso: string,
   ): Promise<LeagueRecord | null>;
+  dropMemberMidSeason(params: {
+    leagueId: string;
+    userId: string;
+    departedFromWeek: number;
+    reason?: string | undefined;
+    updatedAtIso: string;
+  }): Promise<LeagueRecord | null>;
   deleteLeague(leagueId: string): Promise<boolean>;
 
   createLeagueInvite(invite: LeagueInviteRecord): Promise<void>;
@@ -285,4 +361,22 @@ export interface AppStore {
   ): Promise<ApplyIrOutcome>;
 
   upsertWeeklyMatchups(records: readonly StoredMatchupRecord[]): Promise<void>;
+  listWeeklyMatchupsForLeague(leagueId: string): Promise<StoredMatchupRecord[]>;
+
+  createLeagueMessage(message: LeagueMessageRecord): Promise<LeagueMessageRecord | null>;
+  listLeagueMessages(
+    leagueId: string,
+    options?: { weekNumber?: number | undefined; limit?: number | undefined },
+  ): Promise<LeagueMessageRecord[]>;
+  toggleLeagueMessageReaction(params: {
+    leagueId: string;
+    messageId: string;
+    userId: string;
+    emoji: AllowedMessageReaction;
+  }): Promise<LeagueMessageRecord | null>;
+  deleteLeagueMessage(params: {
+    leagueId: string;
+    messageId: string;
+    actorUid: string;
+  }): Promise<"deleted" | "not_found" | "forbidden">;
 }
