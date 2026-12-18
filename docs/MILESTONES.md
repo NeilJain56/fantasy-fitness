@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 3 — Connectors, Private Leagues, Web PWA & Deploy (`done` — `PR #14` merged `23e5bf8`, `stack/mvp/05-web-mvp-deploy` ready)
-- **Next Up:** Live Google Cloud Starter Tier ToS confirmation -> Firebase Web App + Cloud Run (`us-east1`) deploy (queued for user sign-off in final TODOs)
+- **Active Milestone:** Milestone 4 — Broadcast Design Team & Official Fantasy Football UI Revamp (`docs/DESIGN.md` + `feat/design-team-and-spec` -> `feat/fantasy-football-ui-revamp`)
+- **Latest Production Release:** Fantasy Fitness v1 MVP (`PR #15` `62e1635`, `PR #16` `d03e486`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`)
 
 ---
 
@@ -27,8 +27,14 @@
 
 - [x] Implement pure `packages/scoring-engine` (Steps, Sleep bell curve, Zone 2, Active Mins, Streak, Cardio Trend, Weekly Ally Flex, TZ/DST weeks, League Median, Stat Corrections, Playoffs) (`70c09af`)
 
-## Milestone 3: Connectors, Private Leagues, Web PWA & Deploy (`done`)
+## Milestone 3: Connectors, Private Leagues, Web PWA & Live Cloud Deploy (`done` — PR #13..#16)
 
 - [x] `stack/mvp/03-connectors-ingest`: Apple Shortcuts webhook + Simulator/Manual + idempotent API ingestion (`d09f796`, PR #13)
 - [x] `stack/mvp/04-leagues-rules`: Private leagues, invites, versioned rulesets, audited `firestore.rules` (`5/5`, `23e5bf8`, PR #14)
-- [x] `stack/mvp/05-web-mvp-deploy`: ESPN-style dark sports broadcast PWA, static SPA serving, and desktop/mobile `browser` E2E QA (live Cloud Run deploy queued under User TODOs pending Starter Tier ToS confirmation)
+- [x] `stack/mvp/05-web-mvp-deploy`: React/Vite PWA, hardened static SPA serving, and desktop/mobile `browser` E2E QA (`62e1635`, PR #15)
+- [x] `chore/cloud-run-gcloudignore` + Live Google Cloud Run (`us-east1`), Firebase Auth Google Sign-In, `fantasy-fitness-db`, and `https://fantasy-fitness.cloud.run` (`d03e486`, PR #16)
+
+## Milestone 4: Broadcast Design Team & Official Fantasy Football UI (`in_progress`)
+
+- [ ] Add `design-director` / `design-studio`, `reviewer-design` lens, and living [`docs/DESIGN.md`](./DESIGN.md) (`feat/design-team-and-spec`)
+- [ ] Revamp `apps/web/` to authentic ESPN/NFL Fantasy broadcast UI and redeploy live to Cloud Run (`feat/fantasy-football-ui-revamp`)

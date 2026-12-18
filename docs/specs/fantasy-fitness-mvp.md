@@ -4,7 +4,7 @@
 - **Status:** `Implemented`
 - **Milestone:** `Milestone 1 -> Milestone 3`
 - **PR Strategy:** `Stacked PRs` (`01 -> 05`)
-- **Owner / PR(s):** `stack/mvp/01-docs-scaffold` (PR #5) -> `stack/mvp/02-scoring-engine` (PR #12) -> `stack/mvp/03-connectors-ingest` (PR #13) -> `stack/mvp/04-leagues-rules` (PR #14) -> `stack/mvp/05-web-mvp-deploy` (active)
+- **Owner / PR(s):** `stack/mvp/01-docs-scaffold` (PR #5) -> `stack/mvp/02-scoring-engine` (PR #12) -> `stack/mvp/03-connectors-ingest` (PR #13) -> `stack/mvp/04-leagues-rules` (PR #14) -> `stack/mvp/05-web-mvp-deploy` (PR #15, merged `62e1635`)
 
 ## 1. Problem & Goal
 

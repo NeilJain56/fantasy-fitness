@@ -1,0 +1,125 @@
+# Fantasy Fitness — Official Broadcast Design System (`docs/DESIGN.md`)
+
+**Owners:** Design Team (`designer-lead`) & Read-Only Design Critic (`designer-critic` / `reviewer-design`)  
+**Scope:** All frontend surfaces under `apps/web/` (desktop, tablet, and mobile PWA viewports)
+
+---
+
+## 1. Visual Identity & Reference Standard
+
+Fantasy Fitness draws directly from **ESPN Fantasy Football** and **NFL.com Fantasy** broadcast editorial craft: crisp tabular precision, light high-contrast stadium surfaces anchored by obsidian broadcast bars, dense box-score alignment, and zero ornamental fluff.
+
+Every view must feel like an **official league broadcast command center**, never an AI-generated dark-slate SaaS template.
+
+---
+
+## 2. Color System (Broadcast Light Canvas + Obsidian Chrome)
+
+All colors below are canonical target tokens to be implemented and maintained in [`apps/web/src/styles.css`](../apps/web/src/styles.css).
+
+### Topbar & Broadcast Module Chrome (Dark Anchors)
+| Token | Hex | Role |
+| :--- | :--- | :--- |
+| `--bg-obsidian` | `#121316` | Global top broadcast bar background, primary wordmark frame |
+| `--bg-charcoal` | `#1D2025` | Secondary sub-headers, table toolbar headers |
+| `--bg-module-bar` | `#181A1F` | Matchup Center & card section dark header strips |
+| `--broadcast-red` | `#CC0000` | 3px top broadcast stripe, active tab underline, live/matchup emphasis |
+| `--broadcast-red-hover` | `#A30000` | Red button hover state |
+| `--broadcast-red-tint` | `#FDF2F2` | Subtle error banner & opponent trailing accents |
+
+### Stadium Canvas & Surfaces (Light Content Surfaces)
+| Token | Hex | Role |
+| :--- | :--- | :--- |
+| `--bg-canvas` | `#EDEFF2` | Stadium Light Gray page backdrop |
+| `--bg-surface` | `#FFFFFF` | Pure White primary modules, scoreboard cards, and data tables |
+| `--bg-zebra` | `#F7F8FA` | Subtle alternating table rows & secondary inset containers |
+| `--bg-col-header` | `#F1F3F6` | Dense uppercase table column header bar & totals footer |
+| `--border-subtle` | `#D5D9E0` | Primary crisp `1px solid` module and row hairlines |
+| `--border-strong` | `#C5CBD6` | Inputs, control outlines, and structural dividers |
+
+### Semantic Sports Accents
+| Token | Hex | Soft Tint | Role |
+| :--- | :--- | :--- | :--- |
+| `--navy` | `#0052A5` | `#EEF4FB` | Primary user CTA, active links, home team probability bar, focus outlines |
+| `--turf-green` | `#157347` | `#ECFDF3` | Playoff-seed left stripe, verified watch sync stamps, positive point diff |
+| `--flag-gold` | `#B45309` | `#FEF9EC` | Highlighted Ally `FLEX` slot, `MANUAL` provenance badge, stat corrections *(WCAG AA >= 4.5:1 on white/tint)* |
+| `--flag-amber` | `#D97706` | — | Warning/IR indicator strokes or `#121417` dark-ink badges only *(never light text or small text directly on white)* |
+
+### Ink Hierarchy
+| Token | Hex | Role |
+| :--- | :--- | :--- |
+| `--ink-primary` | `#121417` | Headlines, team names, scoreboard totals, primary table cells |
+| `--ink-secondary` | `#4B5563` | Subtitles, secondary stats, column descriptions |
+| `--ink-muted` | `#6B7280` | Schedule metadata, footer notes, locked state hints *(WCAG AA compliant on `#FFFFFF` / `#F7F8FA`)* |
+| `--ink-on-dark` | `#F9FAFB` | White text on `#121316` / `#181A1F` / `#CC0000` / `#0052A5` |
+
+---
+
+## 3. Typography & Numeric Precision
+
+- **Display / Broadcast Numerals & Headers (`--font-display`):** **Barlow Condensed** (`600, 700, 800`) — used strictly for scoreboard point totals, team names, dark section header bars, and fixed-width position slot tags. *(When bundled font files or CSP rules allow, prefer self-hosted webfont files over third-party CDNs.)*
+- **UI Body & Dense Tables (`--font-sans`):** **Inter** (`400, 500, 600, 700`) — used for box-score cells, standings tables, Ally Flex controls, forms, and league rules.
+- **Tabular Figures Rule:** **Every** number, score, date, W-L-T record, seed, percentage, step count, and timer MUST carry `font-variant-numeric: tabular-nums` so numbers align vertically down every column.
+- **Heading Discipline:** Exactly **one `<h1>`** per page (`FANTASY FITNESS` in the broadcast topbar); card titles use semantic `<h2>` and `<h3>`.
+
+---
+
+## 4. Geometry & Elevation
+
+- **Tight Broadcast Radii:**
+  - `6px` (`--radius-md`): Main white broadcast modules and scoreboard panels.
+  - `4px` (`--radius-sm`): Action buttons, form inputs, `<select>`, week selector tiles, and code blocks.
+  - `3px` (`--radius-xs`): Crisp athletic stamps (`LIVE`, `FINAL`, `WATCH`, `MANUAL`, `FLEX`, position slot tags).
+- **Elevation:** Crisp `1px solid var(--border-subtle)` edges backed by ultra-subtle grounded shadow (`0 1px 2px rgba(16, 24, 40, 0.05)`). Never rely on drop-shadow blurs or glowing borders for hierarchy.
+
+---
+
+## 5. Mandatory Fantasy Football Broadcast Patterns
+
+All views in Fantasy Fitness MUST enforce these architectural UI patterns:
+
+1. **Obsidian Top Broadcast Bar & Flat Tabs:**
+   - Top `#121316` header topped with a continuous `3px` Broadcast Red `#CC0000` stripe.
+   - Left athletic league shield + Barlow Condensed `FANTASY FITNESS` title + league subtitle.
+   - Center navigation uses flat bottom-underlined tabs (`3px solid #CC0000` active indicator) — **never pill buttons**.
+2. **League Scoreboard Ticker Strip:**
+   - Slim horizontal broadcast ticker directly under the demo bar / header displaying all matchups for the active week with compact shields, team abbreviations/names, live/final scores, and quick week prev/next arrows.
+3. **Deterministic SVG Team Shields / Monogram Crests (`TeamShield`):**
+   - Each manager receives a consistent, deterministic SVG athletic shield crest derived from `userId` + `displayName` initials across Ticker, Matchup, Standings, Ally Flex, and Playoff Bracket views, using curated athletic colors (Royal Navy, Cardinal, Turf, Burnt Orange, Steel, Maroon; Charcoal `#374151` + `LM` for `LEAGUE_MEDIAN_OPPONENT_ID`).
+4. **ESPN-Style Matchup Center (`MatchupView`):**
+   - Dark `#181A1F` header strip showing `WEEK N · DATE RANGE`, crisp solid status stamp (`LIVE`, `FINAL`, `UPCOMING`, `CORRECTING`), `RULES vN`, and compact action buttons (`Set Ally Flex`, `Apply IR Pass`).
+   - Crisp white head-to-head banner featuring large shields (`TeamShield size="lg"`), Manager/Team Name, `#Seed · W-L` record (or `W-L-T` when ties exist; omit seed or show unseeded status during `schedulePending`/pre-Week-1), giant Barlow Condensed tabular scores, `IR FLOOR` stamp if active, and center Win Probability split bar (League Navy vs Broadcast Red + point differential).
+5. **Symmetrical Lineup Box Score (`YOUR TEAM | PTS | SLOT | PTS | OPPONENT`):**
+   - Seven structured scoring rows anchored by a fixed-width center `SLOT` column:
+     - `STEP` (Daily Steps), `SLP` (Sleep Recovery), `Z2` (Zone 2 Aerobic), `ACT` (Active + Workouts), `STRK` (Consistency Streak), `CRDO` (Cardio Trend), and Flag Gold highlighted `FLEX` (Weekly Ally Flex teammate pick + drafted category).
+   - Bold numeric emphasis on whichever team won that slot; summary sublabels underneath your team computed strictly from `mySide.ownBreakdown.dailyBreakdowns` (steps total, `Xh Ym` average sleep, Zone 2 mins, active mins + qualifying workouts).
+   - **Privacy Invariant:** Teammate/opponent raw OR aggregated biometrics (`steps`, `sleepMinutes`, `zone2Minutes`, `activeMinutes`, or `dailyBreakdowns`) must NEVER be computed or rendered for opponents — display **only** category points, Ally Flex pick label/points, and non-biometric counts/stamps (`consistencyStreakDays`, resolved day counts, `IR FLOOR`).
+   - Concludes with a shaded `TOTAL` comparison footer row.
+6. **Dense Editorial Tables & Playoff Bracket Tree:**
+   - Uppercase `11px` letter-spaced column headers (`#F1F3F6` fill), right-aligned tabular numeric columns, `3px` Turf Green `#157347` left border stripe on playoff-qualifying rows, explicit `PLAYOFF CUTOFF` horizontal divider row, and side-by-side **Championship Bracket** + **Toilet Bowl** tournament tree cards with seed tags and `FIRST-ROUND BYE` stamps.
+7. **Discreet Demo / Sample Strip:**
+   - Whenever viewing Demo Mode (`!isLiveAuthenticated`), display a single compact non-interactive `32px` neutral strip explaining Demo sandbox mode (or ensure `>= 44px` mobile height if an interactive button sits inside) — never a loud gradient sandbox banner.
+
+---
+
+## 6. Anti-AI-Slop Rules (Hard `REQUEST_CHANGES` Violations)
+
+The Design Critic (`designer-critic` / `reviewer-design`) MUST reject (`REQUEST_CHANGES`) any PR touching `apps/web/` that violates ANY rule below:
+
+1. **No Dark-Slate + Neon SaaS Theme:** Zero `#090d16` / `#111827` dark card stacks paired with `#e11d48` neon rose or `#10b981` neon emerald glows.
+2. **No Purple/Violet Accents on Dark Themes:** Purple/indigo/violet gradients or borders are strictly forbidden.
+3. **No Pill-Shaped Tab Navigation:** Top nav tabs and filter controls must not use `border-radius: 9999px` pill shells (`nav-pill`).
+4. **No Glowing Outlines or Neon Borders:** No colored neon box-shadows around cards or buttons.
+5. **No Headline Biscuit Pills or Gradient Keywords:** Never place pulsing pill badges above headlines or apply CSS `background-clip: text` gradients to text.
+6. **No Grid/Mesh Wallpaper Backgrounds:** No decorative SVG/CSS coordinate grids or particle overlays behind content.
+7. **No 3+ Level Nested Rounded Cards:** Flatten hierarchies into crisp headered modules + horizontal rows/tables.
+8. **No Raw Data Provenance Leaks or Tech-Stack Copy:** Visible UI text must never name internal cloud vendors, databases, frameworks, or SDKs.
+9. **No Missing Visual Proof:** UI changes cannot be approved from JSX alone — real `browser` screenshots on desktop (`1280x800`) and mobile (`390x844`) must be inspected.
+
+---
+
+## 7. Accessibility & Responsive Standards
+
+- **Contrast:** Maintain `>= 4.5:1` contrast (WCAG AA) for all body text, secondary labels, timestamps, and badge text.
+- **Mobile (`390x844`) Touch & Overflow:** Zero horizontal page overflow (`document.documentElement.scrollWidth <= window.innerWidth`); all primary tabs, week buttons, form fields, and action buttons keep `>= 44px` interactive height; fixed obsidian bottom tab bar (`matchup`, `ally-sync`, `standings`, `leagues`) stays crisp above iOS safe-area insets.
+- **Keyboard Focus:** Clear `2px solid #0052A5` (`:focus-visible`) outline on interactive controls (and high-contrast `#FFFFFF` outline inside dark `#121316` header bars).

@@ -17,6 +17,7 @@
 - [ ] Added/updated tests verified to fail if changed behavior breaks (`Red -> Green`)
 - [ ] Native GitHub CI (`Checks`) passes on this PR
 - [ ] Interactive UI flows verified via `browser` subagent (if UI changed)
+- [ ] Visual design verified against `docs/DESIGN.md` with desktop & mobile screenshots (if UI changed)
 
 ```text
 Paste QA commands & fail-if-broken verification summary here
@@ -27,4 +28,5 @@ Paste QA commands & fail-if-broken verification summary here
 - `reviewer-spec` (Spec & Logic): `APPROVE`
 - `reviewer-security` (Security & Data Integrity): `APPROVE`
 - `reviewer-qa` (Tests & Maintainability): `APPROVE`
+- `reviewer-design` (Design & Visual Craft): `APPROVE` / `N/A`
 - Rounds: `1` | Notes: ...

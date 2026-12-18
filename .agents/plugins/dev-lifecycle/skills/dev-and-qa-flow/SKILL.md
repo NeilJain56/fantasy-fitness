@@ -36,8 +36,11 @@ turns on `workspace: "inherit"` so workers never race on files.
      tests that pass even when core assertions or edge cases fail).
    - Runs full project lint, typecheck, test, and build commands cleanly.
    - Adds missing edge-case, error-path, timezone, and integration tests.
-   - When web UI flows changed, launches the preview server (`IsDaemon: true`)
-     and runs interactive visual & functional checks via the `browser` subagent.
+   - When web UI flows changed, launches the production/preview server
+     (`IsDaemon: true`), runs interactive visual & functional checks via the
+     `browser` subagent, verifies zero mobile horizontal overflow (`390x844`), and
+     captures desktop (`1280x800`) and mobile (`390x844`) screenshot paths for
+     `designer-critic`.
 
 ## 3. Iterate Until Green (Up to 5 Rounds)
 

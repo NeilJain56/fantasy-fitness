@@ -3,7 +3,7 @@ name: idea-to-pr
 description: >-
   Master end-to-end Antigravity workflow skill turning ideas into shipped and
   merged single or stacked Pull Requests: Stage 1 Think Tank Swarm, GitHub
-  Stacked PR slicing, iterative Dev/QA loops with fail-if-broken tests, 3-lens
+  Stacked PR slicing, iterative Dev/QA loops with fail-if-broken tests, 3/4-lens
   Reviewing Swarm, native GitHub CI checks, automatic squash-merge on green, and
   post-ship Metrics & Retro evaluation (plus zero-impact CVE auto-patching).
 ---
@@ -16,9 +16,10 @@ use [cve-patching](../cve-patching/SKILL.md).)
 
 > **Branch, PR & Merge Authorization (`AUTO_MERGE_ON_GREEN`):** The user has
 > authorized creating feature/stack branches, opening Pull Requests, and
-> **squash-merging verified PRs on their behalf** once QA, unanimous 3-lens
-> Reviewing Swarm `APPROVE`, and native GitHub CI `Checks` are all green. Never
-> push directly to `main` or `master`, and never ask the user to merge PRs.
+> **squash-merging verified PRs on their behalf** once QA, unanimous Reviewing
+> Swarm `APPROVE` (`3` non-UI lenses, `4` UI lenses), and native GitHub CI `Checks`
+> are all green. Never push directly to `main` or `master`, and never ask the
+> user to merge PRs.
 
 ## Stage 1: Triage & Think Tank Swarm (`think-tank` + `spec-and-docs`)
 
@@ -44,15 +45,23 @@ Repeat these sub-steps sequentially for the Single PR or for each slice
    - Stack slice `k` (`k > 1`): `git checkout -b stack/<slug>/0k-<slice> <base-branch>`
      (off `main` if earlier slices already merged, or off `stack/<slug>/0(k-1)-<prev>`
      if keeping earlier slices open concurrently).
-2. **Dev <-> QA Loop ([dev-and-qa-flow](../dev-and-qa-flow/SKILL.md)):**
+2. **Design Blueprint ([design-studio](../design-studio/SKILL.md) Phase A, UI Slices):**
+   When the slice touches `apps/web/` or visual UI, `designer-lead` produces a
+   concrete layout/token blueprint aligned with `docs/DESIGN.md` before Dev codes.
+3. **Dev <-> QA Loop ([dev-and-qa-flow](../dev-and-qa-flow/SKILL.md)):**
    Development implements the slice + **fail-if-broken regression tests**;
    Testing & QA verifies break-sensitivity, edge cases, full checks, and
-   `browser` UI QA (up to 5 rounds until `PASS`).
-3. **Reviewing Swarm Loop ([review-swarm](../review-swarm/SKILL.md)):**
-   3 parallel read-only reviewers (`reviewer-spec`, `reviewer-security`,
-   `reviewer-qa`) audit `git diff <base>...HEAD` and loop fixes through Dev + QA
-   until unanimous `APPROVE` (up to 5 rounds).
-4. **Commit, Push, Open PR, Native CI & Auto-Merge:**
+   `browser` UI QA (capturing desktop `1280x800` & mobile `390x844` screenshots
+   on UI slices, iterating up to 5 rounds until `PASS`).
+4. **Design Critic Audit ([design-studio](../design-studio/SKILL.md) Phase B, UI Slices):**
+   `designer-critic` (`reviewer-design`) audits the real desktop & mobile
+   screenshots against `docs/DESIGN.md` + Anti-AI-Slop rules, looping visual
+   fixes through Dev + QA up to 5 rounds until `APPROVE`.
+5. **Reviewing Swarm Loop ([review-swarm](../review-swarm/SKILL.md)):**
+   Parallel read-only reviewers (`reviewer-spec`, `reviewer-security`,
+   `reviewer-qa`, plus `reviewer-design` on UI slices) audit `git diff <base>...HEAD`
+   and loop fixes through Dev + QA until unanimous `APPROVE` (up to 5 rounds).
+6. **Commit, Push, Open PR, Native CI & Auto-Merge:**
    - Update spec status (`Implemented` on final slice) & `docs/MILESTONES.md`.
    - Commit cleanly and push: `git push -u origin "$(git branch --show-current)"`.
    - Open PR via `github` skill targeting its stack base (`--base main` or
