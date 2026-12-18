@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 7 — Seamless 3-Watch Onboarding & Capacitor Mobile Shell (`in progress` — Slice 04/04 `stack/m7-watches/04-mobile-ci-workflow-and-live-deploy`)
-- **Latest Production Release:** Fantasy Fitness Beta-Ready PMF v2 (`PR #22`–`#25`, `e87bd64`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`), deploying Milestone 7 on completion of Slice 04
+- **Active Milestone:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & `club.fantasyfitness.app` Migration (`in progress` — awaiting 1-click Cloudflare domain checkout for DNS/cutover)
+- **Latest Production Release:** Milestone 7 (`PR #26`–`#29`, `9bac53b`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`), migrating to `fantasyfitness.club` / `app.fantasyfitness.club` / `api.fantasyfitness.club`
 
 ---
 
@@ -52,9 +52,16 @@
 - [x] `stack/beta-pmf/03-league-social-roster-and-scoring-api` (PR #24 `5d6b3a2`): Zero write-on-GET quota hardening, `leagueMessages` chat & reactions API, presets/24-cap/`Redemption Cup`/member TZ/shift API, trailing CRDO baseline, IR Sunday lock + preview + fallback, transactional mid-season drop/replace
 - [x] `stack/beta-pmf/04-web-onboarding-social-and-a11y-polish` (PR #25 `e87bd64`): 3-Door Gear Hub + 1-Tap Studio Check-In, Locker Room Chat, 9:16 Share Card PNG, `.ics` Sunday Lock reminders, presets & shift prefs UI, WebView warning, mobile fold compaction, a11y modals/tables/scroll-reset, Privacy modal (`4/4 APPROVE`, `131` tests), deployed live to Cloud Run
 
-## Milestone 7: Seamless 3-Watch Onboarding & Capacitor Mobile Shell (`in progress` — PR #26..#28 + Slice 04)
+## Milestone 7: Seamless 3-Watch Onboarding & Capacitor Mobile Shell (`done` — PR #26..#29)
 
 - [x] `stack/m7-watches/01-native-health-connectors-cors-and-privacy` (PR #26 `8c6fe09`): `ADR-0003`, spec, `watch` provenance (`oauth > watch > shortcut > manual > simulator`), pure native health normalizer + connectors, rolling finalized-week skip, token cap (`10`) + rotation, strict exact-origin CORS, static `GET/HEAD /privacy`, `features.mobileApps` (`141` tests, `3/3 APPROVE`)
 - [x] `stack/m7-watches/02-web-native-bridge-and-3-watch-onboarding` (PR #27 `50beb45`): Capacitor 8 runtime plugins, UID-scoped prefs, platform-split scopes & iOS `exerciseTime` `readSamples`, `HKWasUserEntered: "1"`/`"yes"` filtering, aligned 7-day window + per-day descending HR queries, hybrid Google/Apple sign-in, race-safe disconnect/sign-out/purge, Watch Nudge Banner, 3-Watch Selector (`Apple Watch`, `Garmin`, `Pixel Watch`), `/privacy` footer, safe-area polish (`153` tests, `4/4 APPROVE`)
 - [x] `stack/m7-watches/03-capacitor-mobile-shell-and-packaging` (PR #28 `c8bd391`): Isolated `apps/mobile/` Capacitor 8 iOS (SPM `swift-tools-version: 6.1`, `Google`-only trait excluding Facebook SDK, read-only HealthKit entitlements + `PrivacyInfo.xcprivacy`) & Android (`minSdkVersion = 26`, `rgcfaIncludeGoogle = true`, `allowBackup="false"`, exact 6 read-only Health Connect permissions via `tools:node="remove"`), `docs/MOBILE_RELEASE_GUIDE.md` (`3/3 APPROVE`)
-- [ ] `stack/m7-watches/04-mobile-ci-workflow-and-live-deploy`: `.github/workflows/mobile-build.yml` (Android APK + merged-manifest audit on `ubuntu-latest`, iOS Simulator build + no-Facebook check on `macos-15`), `/privacy` data-URI favicon fix, docs refresh, live Cloud Run deploy & live `browser` QA
+- [x] `stack/m7-watches/04-mobile-ci-workflow-and-live-deploy` (PR #29 `9bac53b`): `.github/workflows/mobile-build.yml` (Android APK + merged-manifest audit on `ubuntu-latest`, iOS Simulator build + no-Facebook check on `macos-15`), `/privacy` data-URI favicon fix, docs refresh
+
+## Milestone 8: `fantasyfitness.club` Domain, Frontsite & Mobile ID Migration (`in progress`)
+
+- [x] Pre-deploy Cloudflare edge router Worker (`fantasy-fitness-edge-router`) and authorize `fantasyfitness.club`, `www.fantasyfitness.club`, and `app.fantasyfitness.club` in Firebase Auth
+- [x] Rename permanent iOS Bundle ID & Android Package Name from `run.cloud.fantasyfitness` to `club.fantasyfitness.app` (+ Health Connect privacy URL -> `https://fantasyfitness.club/privacy`)
+- [x] Add broadcast-styled public frontsite (`apps/web/frontsite.html`), host-based routing & strict exact-origin CORS (`apps/api/src/server.ts`), and updated web/share-card defaults
+- [ ] Complete 1-click Cloudflare Registrar checkout for `fantasyfitness.club` (`$15.20/yr` standard), attach 4 Workers Custom Domains, flip `PUBLIC_BASE_URL=https://app.fantasyfitness.club`, and verify live multi-domain browser QA

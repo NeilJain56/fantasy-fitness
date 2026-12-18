@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildMatchupSharePayload, buildShareSummaryText } from "./share-card.js";
+import {
+  buildMatchupSharePayload,
+  buildShareSummaryText,
+  SHARE_CARD_FOOTER_TEXT,
+} from "./share-card.js";
 import type { SideScore } from "./types.js";
 
 describe("matchup 9:16 share card payload and summary", () => {
@@ -156,5 +160,6 @@ describe("matchup 9:16 share card payload and summary", () => {
       getName: (uid) => names[uid] ?? uid,
     });
     expect(buildShareSummaryText(tiedPayload)).toContain("All squared up");
+    expect(SHARE_CARD_FOOTER_TEXT).toBe("fantasyfitness.club · Weekly Wearable Fantasy League");
   });
 });

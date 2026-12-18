@@ -75,6 +75,7 @@ describe("native platform helpers, UID-scoped prefs & webview bypass", () => {
   });
 
   it("handles API/public origins, safe external URLs, and Browser.open across web and native", async () => {
+    expect(DEFAULT_PUBLIC_APP_ORIGIN).toBe("https://app.fantasyfitness.club");
     expect(getApiBaseUrl()).toBe("");
     expect(getPublicAppOrigin()).toBe(DEFAULT_PUBLIC_APP_ORIGIN);
     expect(getNativeDeviceSyncLabel("web")).toBe("Web Watch Sync");

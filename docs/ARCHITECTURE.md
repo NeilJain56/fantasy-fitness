@@ -24,9 +24,9 @@
 │   └── connectors/                  # WearableConnector adapters, CSV/JSON & native health normalizers
 └── apps/
     ├── api/                         # Server-authoritative ingestion, league API, /privacy & scoring runner
-    ├── web/                         # ESPN-inspired mobile-first React + Vite PWA & Capacitor bridge
+    ├── web/                         # Broadcast React + Vite PWA (index.html), frontsite.html & Capacitor bridge
     ├── mobile/                      # Isolated Capacitor 8 iOS (SPM) & Android (Gradle) shell
-    └── marketing/                   # Standalone zero-runtime-dep broadcast marketing front-site
+    └── marketing/                   # Standalone zero-runtime-dep broadcast marketing front-site (ADR-0004)
 ```
 
 ## 3. Data Model (Flat Top-Level Firestore Collections)
@@ -54,5 +54,5 @@
 
 ## 5. Deployment
 
-- **Main App (`fantasy-fitness`):** Google Cloud Run (`--no-build`, `node apps/api/dist/server.js` serving API + static built `apps/web/dist` + `/privacy` at `https://fantasy-fitness.cloud.run`, excluding `apps/mobile/` and `apps/marketing/` via root `.gcloudignore`) paired with Firebase Auth + Firestore Enterprise. Native mobile release steps live in [`MOBILE_RELEASE_GUIDE.md`](./MOBILE_RELEASE_GUIDE.md).
-- **Marketing Front-Site (`fantasy-fitness-site`):** Separate Google Cloud Run service (`--source apps/marketing --no-build`, pure Node 22 `node server.mjs` serving `apps/marketing/dist` with zero runtime npm dependencies and runtime `/app-config.js` pointing to `APP_BASE_URL=https://fantasy-fitness.cloud.run`), mapped to `https://join-fantasy-fitness.cloud.run` (fallback `https://get-fantasy-fitness.cloud.run`). All click-throughs are top-level navigations (`/?tab=leagues`, `/?tab=matchup`, `/?join=<code>`); zero cross-origin API calls required.
+- **Main App (`fantasy-fitness`):** Google Cloud Run (`--no-build`, `node apps/api/dist/server.js` serving host-routed public frontsite on `fantasyfitness.club`, SPA on `app.fantasyfitness.club`, API on `api.fantasyfitness.club`, transition URL `fantasy-fitness.cloud.run`, and `/privacy`; `apps/mobile/` and `apps/marketing/` excluded via root `.gcloudignore`) paired with Cloudflare edge routing (`fantasy-fitness-edge-router` Worker + `www` 301 redirect), Firebase Auth, and Firestore Enterprise. Native mobile (`club.fantasyfitness.app`) release steps live in [`MOBILE_RELEASE_GUIDE.md`](./MOBILE_RELEASE_GUIDE.md).
+- **Marketing Front-Site (`fantasy-fitness-site`, ADR-0004 foundation):** Separate Google Cloud Run service (`--source apps/marketing --no-build`, pure Node 22 `node server.mjs` serving `apps/marketing/dist` with zero runtime npm dependencies and runtime `/app-config.js` pointing to `APP_BASE_URL=https://fantasy-fitness.cloud.run`), mapped to `https://join-fantasy-fitness.cloud.run` (fallback `https://get-fantasy-fitness.cloud.run`). All click-throughs are top-level navigations (`/?tab=leagues`, `/?tab=matchup`, `/?join=<code>`); zero cross-origin API calls required.

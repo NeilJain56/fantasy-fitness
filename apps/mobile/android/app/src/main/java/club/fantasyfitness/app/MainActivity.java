@@ -1,4 +1,4 @@
-package run.cloud.fantasyfitness;
+package club.fantasyfitness.app;
 
 import com.getcapacitor.BridgeActivity;
 

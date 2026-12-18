@@ -33,5 +33,11 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: resolve(currentDir, "index.html"),
+        frontsite: resolve(currentDir, "frontsite.html"),
+      },
+    },
   },
 });
