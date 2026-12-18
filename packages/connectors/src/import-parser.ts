@@ -6,8 +6,10 @@ import {
 import { ConnectorValidationError } from "./errors.js";
 
 const MAX_IMPORT_DAYS_TOTAL = 90;
+const MAX_IMPORT_WORKOUTS_TOTAL = 1000;
 const BATCH_DAY_LIMIT = 14;
 const BATCH_WORKOUT_LIMIT = 100;
+const WORKOUT_BONUS_MIN_SECONDS = 1200;
 
 const FORGED_SCORE_KEYS = new Set([
   "points",
@@ -69,6 +71,14 @@ export interface ParsedHealthImportResult {
   workouts: ParsedHealthWorkout[];
   warnings: string[];
   batches: ParsedHealthImportBatch[];
+}
+
+type RecognizedMetricField =
+  "steps" | "sleepMinutes" | "activeMinutes" | "zone2Minutes" | "vo2Max" | "restingHr";
+
+interface LocalizedWorkoutEntry {
+  workout: ParsedHealthWorkout;
+  localDate: string;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -200,6 +210,45 @@ function parseHealthDateAndTimestamp(
   return { localDate, utcIso };
 }
 
+function resolveMetricField(rawName: string): RecognizedMetricField | null {
+  const normalizedName = rawName
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  if (normalizedName === "step_count" || normalizedName === "steps") {
+    return "steps";
+  }
+  if (
+    normalizedName === "sleep_analysis" ||
+    normalizedName === "sleep" ||
+    normalizedName === "sleep_minutes"
+  ) {
+    return "sleepMinutes";
+  }
+  if (
+    normalizedName === "apple_exercise_time" ||
+    normalizedName === "exercise_time" ||
+    normalizedName === "exercise_minutes" ||
+    normalizedName === "active_minutes"
+  ) {
+    return "activeMinutes";
+  }
+  if (
+    normalizedName === "zone_2_minutes" ||
+    normalizedName === "zone2_minutes" ||
+    normalizedName === "zone2"
+  ) {
+    return "zone2Minutes";
+  }
+  if (normalizedName === "vo2_max" || normalizedName === "vo2max") {
+    return "vo2Max";
+  }
+  if (normalizedName === "resting_heart_rate" || normalizedName === "resting_hr") {
+    return "restingHr";
+  }
+  return null;
+}
+
 function extractNumericSampleValue(
   sample: Record<string, unknown>,
   isSleep: boolean,
@@ -272,10 +321,18 @@ export function isHealthAutoExportPayload(rawPayload: unknown): boolean {
   return Array.isArray(rawPayload.metrics);
 }
 
-export function parseHealthAutoExportToDailyPayload(
+function parseHealthAutoExportInternal(
   rawPayload: unknown,
   defaultTimeZone = "UTC",
-): { days: ParsedHealthDay[]; workouts: ParsedHealthWorkout[] } {
+  limits: { maxDays?: number; maxWorkouts?: number } = {},
+): {
+  days: ParsedHealthDay[];
+  workouts: ParsedHealthWorkout[];
+  localizedWorkouts: LocalizedWorkoutEntry[];
+} {
+  const maxDays = limits.maxDays ?? BATCH_DAY_LIMIT;
+  const maxWorkouts = limits.maxWorkouts ?? BATCH_WORKOUT_LIMIT;
+
   if (!isPlainRecord(rawPayload)) {
     throw new ConnectorValidationError(
       "INVALID_PAYLOAD",
@@ -331,8 +388,7 @@ export function parseHealthAutoExportToDailyPayload(
     }
     assertCleanRecordKeys(metric, mPath);
 
-    const rawName = typeof metric.name === "string" ? metric.name.trim().toLowerCase() : "";
-    const normalizedName = rawName.replace(/[\s-]+/g, "_");
+    const targetField = resolveMetricField(typeof metric.name === "string" ? metric.name : "");
     const units = typeof metric.units === "string" ? metric.units : undefined;
     const samples = metric.data ?? [];
     if (!Array.isArray(samples)) {
@@ -343,10 +399,7 @@ export function parseHealthAutoExportToDailyPayload(
       );
     }
 
-    const isSleepMetric =
-      normalizedName === "sleep_analysis" ||
-      normalizedName === "sleep" ||
-      normalizedName === "sleep_minutes";
+    const isSleepMetric = targetField === "sleepMinutes";
 
     for (let sIdx = 0; sIdx < samples.length; sIdx++) {
       const sample = samples[sIdx];
@@ -355,6 +408,10 @@ export function parseHealthAutoExportToDailyPayload(
         throw new ConnectorValidationError("INVALID_PAYLOAD", `${sPath} must be an object.`, sPath);
       }
       assertCleanRecordKeys(sample, sPath);
+
+      if (targetField === null) {
+        continue;
+      }
 
       const dateInput = sample.date ?? sample.startDate ?? sample.sleepEnd ?? sample.localDate;
       if (dateInput === undefined) {
@@ -371,40 +428,31 @@ export function parseHealthAutoExportToDailyPayload(
       }
 
       const day = getOrCreateDay(localDate);
-      if (normalizedName === "step_count" || normalizedName === "steps") {
+      if (targetField === "steps") {
         day.steps += value;
-      } else if (isSleepMetric) {
+      } else if (targetField === "sleepMinutes") {
         day.sleepMinutes += value;
-      } else if (
-        normalizedName === "apple_exercise_time" ||
-        normalizedName === "exercise_time" ||
-        normalizedName === "exercise_minutes" ||
-        normalizedName === "active_minutes"
-      ) {
+      } else if (targetField === "activeMinutes") {
         day.activeMinutes += value;
-      } else if (
-        normalizedName === "zone_2_minutes" ||
-        normalizedName === "zone2_minutes" ||
-        normalizedName === "zone2"
-      ) {
+      } else if (targetField === "zone2Minutes") {
         day.zone2Minutes += value;
-      } else if (normalizedName === "vo2_max" || normalizedName === "vo2max") {
+      } else if (targetField === "vo2Max") {
         day.vo2Max = value;
-      } else if (normalizedName === "resting_heart_rate" || normalizedName === "resting_hr") {
+      } else if (targetField === "restingHr") {
         day.restingHr = value;
       }
     }
   }
 
-  if (workoutsRaw.length > BATCH_WORKOUT_LIMIT) {
+  if (workoutsRaw.length > maxWorkouts) {
     throw new ConnectorValidationError(
       "OUT_OF_RANGE",
-      `workouts cannot exceed ${BATCH_WORKOUT_LIMIT} events per payload.`,
+      `workouts cannot exceed ${maxWorkouts} events per payload.`,
       "workouts",
     );
   }
 
-  const workouts: ParsedHealthWorkout[] = [];
+  const localizedWorkouts: LocalizedWorkoutEntry[] = [];
   const seenWorkoutIds = new Set<string>();
 
   for (let wIdx = 0; wIdx < workoutsRaw.length; wIdx++) {
@@ -474,21 +522,25 @@ export function parseHealthAutoExportToDailyPayload(
         : typeof w.externalId === "string" && w.externalId.trim().length > 0
           ? w.externalId.trim()
           : `hae-${fnv64Hex(`${type}\0${utcIso}\0${validDuration}`)}`;
+    const externalId = rawExternalId.slice(0, 256);
 
-    if (!seenWorkoutIds.has(rawExternalId)) {
-      seenWorkoutIds.add(rawExternalId);
-      workouts.push({
-        externalId: rawExternalId.slice(0, 256),
-        type,
-        startedAt: utcIso,
-        durationSec: Math.round(validDuration),
-        ...(zone2Minutes !== undefined ? { zone2Minutes: Math.round(zone2Minutes) } : {}),
-        ...(activeKcal !== undefined ? { activeKcal: Math.round(activeKcal * 10) / 10 } : {}),
-        ...(avgHr !== undefined ? { avgHr: Math.round(avgHr * 10) / 10 } : {}),
+    if (!seenWorkoutIds.has(externalId)) {
+      seenWorkoutIds.add(externalId);
+      localizedWorkouts.push({
+        localDate,
+        workout: {
+          externalId,
+          type,
+          startedAt: utcIso,
+          durationSec: Math.round(validDuration),
+          ...(zone2Minutes !== undefined ? { zone2Minutes: Math.round(zone2Minutes) } : {}),
+          ...(activeKcal !== undefined ? { activeKcal: Math.round(activeKcal * 10) / 10 } : {}),
+          ...(avgHr !== undefined ? { avgHr: Math.round(avgHr * 10) / 10 } : {}),
+        },
       });
 
       const day = dayMap.get(localDate);
-      if (day) {
+      if (day && validDuration >= WORKOUT_BONUS_MIN_SECONDS) {
         day.workoutCount += 1;
       }
     }
@@ -535,21 +587,37 @@ export function parseHealthAutoExportToDailyPayload(
     })
     .sort((a, b) => a.localDate.localeCompare(b.localDate));
 
-  if (days.length > BATCH_DAY_LIMIT) {
+  if (days.length > maxDays) {
     throw new ConnectorValidationError(
       "OUT_OF_RANGE",
-      `Health Auto Export payload spans ${days.length} days, exceeding limit of ${BATCH_DAY_LIMIT} days per webhook call.`,
+      `Health Auto Export payload spans ${days.length} days, exceeding limit of ${maxDays} days per call.`,
       "days",
     );
   }
-  if (days.length === 0 && workouts.length === 0) {
+  if (days.length === 0 && localizedWorkouts.length === 0) {
     throw new ConnectorValidationError(
       "INVALID_PAYLOAD",
       "Health Auto Export payload contained no recognized metrics or workouts.",
     );
   }
 
-  return { days, workouts };
+  return {
+    days,
+    workouts: localizedWorkouts.map((entry) => entry.workout),
+    localizedWorkouts,
+  };
+}
+
+export function parseHealthAutoExportToDailyPayload(
+  rawPayload: unknown,
+  defaultTimeZone = "UTC",
+  limits: { maxDays?: number; maxWorkouts?: number } = {},
+): { days: ParsedHealthDay[]; workouts: ParsedHealthWorkout[] } {
+  const parsed = parseHealthAutoExportInternal(rawPayload, defaultTimeZone, limits);
+  return {
+    days: parsed.days,
+    workouts: parsed.workouts,
+  };
 }
 
 function parseCsvRows(text: string): string[][] {
@@ -602,6 +670,14 @@ function parseCsvRows(text: string): string[][] {
   return rows;
 }
 
+function normalizeCsvHeader(rawHeader: string): string {
+  return rawHeader
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
 function normalizeCsvDate(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -630,15 +706,25 @@ function parseOptionalNumberCell(raw: string | undefined): number | undefined {
 
 function chunkIntoManualBatches(
   days: ParsedHealthDay[],
-  workouts: ParsedHealthWorkout[],
+  localizedWorkouts: LocalizedWorkoutEntry[],
 ): ParsedHealthImportBatch[] {
   const batches: ParsedHealthImportBatch[] = [];
+  const usedWorkoutIndices = new Set<number>();
+
   for (let i = 0; i < days.length; i += BATCH_DAY_LIMIT) {
     const sliceDays = days.slice(i, i + BATCH_DAY_LIMIT);
     const dateSet = new Set(sliceDays.map((d) => d.localDate));
-    const sliceWorkouts = workouts
-      .filter((w) => dateSet.has(w.startedAt.slice(0, 10)))
-      .slice(0, BATCH_WORKOUT_LIMIT);
+    const sliceWorkouts: ParsedHealthWorkout[] = [];
+
+    for (let wIdx = 0; wIdx < localizedWorkouts.length; wIdx++) {
+      const item = localizedWorkouts[wIdx];
+      if (item && dateSet.has(item.localDate)) {
+        sliceWorkouts.push(item.workout);
+        usedWorkoutIndices.add(wIdx);
+      }
+    }
+
+    const firstWorkoutChunk = sliceWorkouts.slice(0, BATCH_WORKOUT_LIMIT);
     batches.push({
       source: "manual",
       days: sliceDays.map((d) => ({
@@ -651,18 +737,35 @@ function chunkIntoManualBatches(
         ...(d.vo2Max !== undefined ? { vo2Max: d.vo2Max } : {}),
         ...(d.restingHr !== undefined ? { restingHr: d.restingHr } : {}),
       })),
-      ...(sliceWorkouts.length > 0 ? { workouts: sliceWorkouts } : {}),
+      ...(firstWorkoutChunk.length > 0 ? { workouts: firstWorkoutChunk } : {}),
     });
-  }
-  if (batches.length === 0 && workouts.length > 0) {
-    for (let i = 0; i < workouts.length; i += BATCH_WORKOUT_LIMIT) {
+
+    for (let j = BATCH_WORKOUT_LIMIT; j < sliceWorkouts.length; j += BATCH_WORKOUT_LIMIT) {
       batches.push({
         source: "manual",
         days: [],
-        workouts: workouts.slice(i, i + BATCH_WORKOUT_LIMIT),
+        workouts: sliceWorkouts.slice(j, j + BATCH_WORKOUT_LIMIT),
       });
     }
   }
+
+  const remainingWorkouts: ParsedHealthWorkout[] = [];
+  for (let wIdx = 0; wIdx < localizedWorkouts.length; wIdx++) {
+    if (!usedWorkoutIndices.has(wIdx)) {
+      const item = localizedWorkouts[wIdx];
+      if (item) {
+        remainingWorkouts.push(item.workout);
+      }
+    }
+  }
+  for (let i = 0; i < remainingWorkouts.length; i += BATCH_WORKOUT_LIMIT) {
+    batches.push({
+      source: "manual",
+      days: [],
+      workouts: remainingWorkouts.slice(i, i + BATCH_WORKOUT_LIMIT),
+    });
+  }
+
   return batches;
 }
 
@@ -687,19 +790,16 @@ export function parseHealthImportText(
     }
 
     if (isHealthAutoExportPayload(parsed)) {
-      const hae = parseHealthAutoExportToDailyPayload(parsed, defaultTimeZone);
-      if (hae.days.length > MAX_IMPORT_DAYS_TOTAL) {
-        throw new ConnectorValidationError(
-          "OUT_OF_RANGE",
-          `Import exceeds maximum of ${MAX_IMPORT_DAYS_TOTAL} days.`,
-        );
-      }
+      const hae = parseHealthAutoExportInternal(parsed, defaultTimeZone, {
+        maxDays: MAX_IMPORT_DAYS_TOTAL,
+        maxWorkouts: MAX_IMPORT_WORKOUTS_TOTAL,
+      });
       return {
         format: "health_auto_export",
         days: hae.days,
         workouts: hae.workouts,
         warnings: [],
-        batches: chunkIntoManualBatches(hae.days, hae.workouts),
+        batches: chunkIntoManualBatches(hae.days, hae.localizedWorkouts),
       };
     }
 
@@ -814,12 +914,7 @@ export function parseHealthImportText(
   }
 
   const headerRow = rows[0] ?? [];
-  const headers = headerRow.map((h) =>
-    h
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_"),
-  );
+  const headers = headerRow.map(normalizeCsvHeader);
   const colIndex = (aliases: string[]): number => {
     for (const alias of aliases) {
       const idx = headers.indexOf(alias);
@@ -836,25 +931,53 @@ export function parseHealthImportText(
     );
   }
 
-  const stepsCol = colIndex(["steps", "step_count"]);
-  const sleepMinCol = colIndex(["sleep_minutes", "sleep_min", "sleep_mins", "sleep_duration_min"]);
-  const sleepHrCol = colIndex(["sleep_hours", "sleep_hrs", "sleep_hr"]);
-  const sleepAutoCol = colIndex(["sleep"]);
-  const zone2Col = colIndex(["zone2_minutes", "zone_2_minutes", "zone2_min", "zone2"]);
+  const stepsCol = colIndex(["steps", "step_count", "step_count_count", "steps_count"]);
+  const sleepMinCol = colIndex([
+    "sleep_minutes",
+    "sleep_min",
+    "sleep_mins",
+    "sleep_duration_min",
+    "sleep_analysis_min",
+    "sleep_analysis_mins",
+  ]);
+  const sleepHrCol = colIndex(["sleep_hours", "sleep_hrs", "sleep_hr", "sleep_analysis_hr"]);
+  const sleepAutoCol = colIndex(["sleep", "sleep_analysis"]);
+  const zone2Col = colIndex([
+    "zone2_minutes",
+    "zone_2_minutes",
+    "zone2_min",
+    "zone_2_min",
+    "zone2",
+    "zone_2_minutes_min",
+  ]);
   const activeCol = colIndex([
     "active_minutes",
     "active_min",
+    "active_minutes_min",
     "exercise_minutes",
+    "exercise_minutes_min",
     "apple_exercise_time",
+    "apple_exercise_time_min",
   ]);
-  const workoutMinCol = colIndex(["workout_minutes", "workout_min", "duration_min"]);
+  const workoutMinCol = colIndex([
+    "workout_minutes",
+    "workout_min",
+    "workout_minutes_min",
+    "duration_min",
+  ]);
   const workoutCountCol = colIndex(["workout_count", "workouts"]);
-  const vo2Col = colIndex(["vo2_max", "vo2max", "vo2"]);
-  const rhrCol = colIndex(["resting_hr", "resting_heart_rate", "rhr"]);
+  const vo2Col = colIndex(["vo2_max", "vo2max", "vo2", "vo2_max_ml_kg_min"]);
+  const rhrCol = colIndex([
+    "resting_hr",
+    "resting_hr_bpm",
+    "resting_heart_rate",
+    "resting_heart_rate_bpm",
+    "rhr",
+  ]);
 
   const warnings: string[] = [];
   const dayMap = new Map<string, ParsedHealthDay>();
-  const workouts: ParsedHealthWorkout[] = [];
+  const workoutByDate = new Map<string, LocalizedWorkoutEntry>();
 
   for (let rIdx = 1; rIdx < rows.length; rIdx++) {
     const row = rows[rIdx] ?? [];
@@ -923,6 +1046,13 @@ export function parseHealthImportText(
       continue;
     }
 
+    if (!dayMap.has(localDate) && dayMap.size >= MAX_IMPORT_DAYS_TOTAL) {
+      throw new ConnectorValidationError(
+        "OUT_OF_RANGE",
+        `CSV contains more than the ${MAX_IMPORT_DAYS_TOTAL}-day limit per upload.`,
+      );
+    }
+
     if (dayMap.has(localDate)) {
       warnings.push(`Row ${rIdx + 1} (${localDate}): replaced duplicate date row.`);
     }
@@ -931,7 +1061,7 @@ export function parseHealthImportText(
     const derivedWorkoutCount =
       workoutCountRaw !== undefined
         ? Math.min(50, Math.max(0, Math.round(workoutCountRaw)))
-        : workoutMinutesRounded > 0
+        : workoutMinutesRounded >= 20
           ? 1
           : 0;
 
@@ -949,19 +1079,18 @@ export function parseHealthImportText(
 
     if (workoutMinutesRounded > 0) {
       const startedAt = localDateTimeToUtcIso(localDate, 12, 0, 0, defaultTimeZone);
-      const existingIdx = workouts.findIndex((w) => w.externalId === `manual-${localDate}`);
-      const workoutEntry: ParsedHealthWorkout = {
-        externalId: `manual-${localDate}`,
-        type: "Imported Activity",
-        startedAt,
-        durationSec: workoutMinutesRounded * 60,
-        ...(Math.round(zone2Raw) > 0 ? { zone2Minutes: Math.round(zone2Raw) } : {}),
-      };
-      if (existingIdx >= 0) {
-        workouts[existingIdx] = workoutEntry;
-      } else {
-        workouts.push(workoutEntry);
-      }
+      workoutByDate.set(localDate, {
+        localDate,
+        workout: {
+          externalId: `manual-${localDate}`,
+          type: "Imported Activity",
+          startedAt,
+          durationSec: workoutMinutesRounded * 60,
+          ...(Math.round(zone2Raw) > 0 ? { zone2Minutes: Math.round(zone2Raw) } : {}),
+        },
+      });
+    } else {
+      workoutByDate.delete(localDate);
     }
   }
 
@@ -972,18 +1101,15 @@ export function parseHealthImportText(
       warnings[0] ?? "CSV contained zero valid metric rows.",
     );
   }
-  if (days.length > MAX_IMPORT_DAYS_TOTAL) {
-    throw new ConnectorValidationError(
-      "OUT_OF_RANGE",
-      `CSV contains ${days.length} valid days, exceeding the ${MAX_IMPORT_DAYS_TOTAL}-day limit per upload.`,
-    );
-  }
 
+  const localizedWorkouts = [...workoutByDate.values()].sort((a, b) =>
+    a.localDate.localeCompare(b.localDate),
+  );
   return {
     format: "csv",
     days,
-    workouts,
+    workouts: localizedWorkouts.map((entry) => entry.workout),
     warnings,
-    batches: chunkIntoManualBatches(days, workouts),
+    batches: chunkIntoManualBatches(days, localizedWorkouts),
   };
 }

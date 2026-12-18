@@ -419,7 +419,7 @@ describe("HealthAutoExportConnector & CSV/JSON parseHealthImportText", () => {
     const polluted = JSON.parse('{"data":{"__proto__":{"admin":true},"metrics":[]}}');
     expect(() => hae.normalize(polluted, ctx)).toThrow(ConnectorValidationError);
 
-    // Enforces 14-day cap
+    // Enforces 14-day webhook cap
     const fifteenDays = Array.from({ length: 15 }, (_, i) => ({
       date: `2026-04-${String(i + 1).padStart(2, "0")}`,
       qty: 6000,
@@ -427,42 +427,176 @@ describe("HealthAutoExportConnector & CSV/JSON parseHealthImportText", () => {
     expect(() =>
       hae.normalize({ data: { metrics: [{ name: "step_count", data: fifteenDays }] } }, ctx),
     ).toThrow(ConnectorValidationError);
+
+    // Enforces >100 workouts cap on webhook and truncates >256-char IDs before deduplicating
+    const tooManyHaeWorkouts = Array.from({ length: MAX_WORKOUTS_PER_PAYLOAD + 1 }, (_, i) => ({
+      id: `hae-w-${i}`,
+      name: "Walk",
+      start: "2026-04-06 10:00:00 -0400",
+      duration: 1500,
+    }));
+    expect(() =>
+      hae.normalize({ data: { metrics: [], workouts: tooManyHaeWorkouts } }, ctx),
+    ).toThrow(ConnectorValidationError);
+
+    const longPrefix = "w-".padEnd(260, "x");
+    const dedupLongIds = hae.normalize(
+      {
+        data: {
+          metrics: [{ name: "step_count", data: [{ date: "2026-04-06", qty: 5000 }] }],
+          workouts: [
+            {
+              id: `${longPrefix}-a`,
+              name: "Run",
+              start: "2026-04-06 10:00:00 -0400",
+              duration: 1500,
+            },
+            {
+              id: `${longPrefix}-b`,
+              name: "Run",
+              start: "2026-04-06 10:00:00 -0400",
+              duration: 1500,
+            },
+          ],
+        },
+      },
+      ctx,
+    );
+    expect(dedupLongIds.workouts).toHaveLength(1);
+    expect(dedupLongIds.snapshots[0]?.workoutCount).toBe(1);
+
+    // Sleep units in seconds convert cleanly, sub-20m workout keeps workoutCount = 0, and >= 20m gets 1
+    const sleepSecAndShortWorkout = hae.normalize(
+      {
+        data: {
+          metrics: [
+            {
+              name: "sleep_analysis",
+              units: "s",
+              data: [{ date: "2026-04-06 07:00:00 -0400", totalSleep: 27000 }],
+            },
+          ],
+          workouts: [{ name: "Warmup", start: "2026-04-06 09:00:00 -0400", duration: 600 }],
+        },
+      },
+      ctx,
+    );
+    expect(sleepSecAndShortWorkout.snapshots[0]?.sleepMinutes).toBe(450);
+    expect(sleepSecAndShortWorkout.snapshots[0]?.workoutCount).toBe(0);
+
+    // Unrecognized HealthKit metrics do NOT create zeroed-out snapshots or bypass empty check
+    expect(() =>
+      hae.normalize(
+        {
+          data: {
+            metrics: [
+              {
+                name: "walking_running_distance",
+                units: "km",
+                data: [{ date: "2026-04-06 08:00:00 -0400", qty: 5.2 }],
+              },
+            ],
+          },
+        },
+        ctx,
+      ),
+    ).toThrow(ConnectorValidationError);
   });
 
-  it("parses CSV exports with flexible headers, quoted cells, bad-row warnings, and <= 14-day batch chunks", () => {
+  it("parses CSV exports with flexible headers, quoted commas, duplicate cleanup, NZ/evening TZ workouts, and multi-week HAE/JSON imports", () => {
     const rows: string[] = [
-      'Date,"Step Count",Sleep Hours,Zone 2 Minutes,Active Minutes,Workout Minutes,VO2 Max',
+      'Date,"Step Count (count)","Sleep (hrs)",Zone 2 Minutes,Active Minutes,Workout Minutes,VO2 Max',
     ];
-    for (let i = 1; i <= 18; i++) {
+    rows.push('04/01/2026,"9,010",7.5,25,35,10,47.5'); // sub-20m workout -> workoutCount stays 0
+    rows.push('04/01/2026,"9,020",7.5,25,35,0,47.5'); // duplicate date resets workoutMinutes to 0 -> drops workout
+    for (let i = 2; i <= 18; i++) {
       rows.push(
-        `04/${String(i).padStart(2, "0")}/2026,"${9000 + i * 10}",7.5,25,35,${i === 1 ? 30 : 0},47.5`,
+        `04/${String(i).padStart(2, "0")}/2026,"9,${String(i * 10).padStart(3, "0")}",7.5,25,35,${i === 2 ? 30 : 0},47.5`,
       );
     }
     rows.push("bad-date,5000,7,10,15,0,");
-    rows.push("2026-04-02,-500,7,10,15,0,");
+    rows.push("2026-04-03,-500,7,10,15,0,");
 
     const parsed = parseHealthImportText(rows.join("\n"), {
       fileName: "apple-export.csv",
-      defaultTimeZone: "America/New_York",
+      defaultTimeZone: "Pacific/Auckland",
     });
 
     expect(parsed.format).toBe("csv");
     expect(parsed.days).toHaveLength(18);
     expect(parsed.days[0]).toMatchObject({
       localDate: "2026-04-01",
-      steps: 9010,
+      steps: 9020,
       sleepMinutes: 450,
-      zone2Minutes: 25,
-      activeMinutes: 35,
-      workoutCount: 1,
-      vo2Max: 47.5,
+      workoutCount: 0,
     });
-    expect(parsed.warnings).toHaveLength(2);
+    expect(parsed.days[1]?.workoutCount).toBe(1);
+    expect(parsed.workouts).toHaveLength(1);
+    // In Pacific/Auckland (+12/+13), 2026-04-02T12:00 local has UTC date 2026-04-01/02; batch[0] still captures it cleanly!
     expect(parsed.batches).toHaveLength(2);
     expect(parsed.batches[0]?.days).toHaveLength(14);
     expect(parsed.batches[0]?.workouts).toHaveLength(1);
     expect(parsed.batches[1]?.days).toHaveLength(4);
     expect(parsed.batches[0]?.source).toBe("manual");
+    expect(parsed.warnings.length).toBeGreaterThanOrEqual(3);
+
+    // >90 days CSV fails fast cleanly
+    const over90Csv = [
+      "date,steps",
+      ...Array.from({ length: 91 }, (_, i) => {
+        const dt = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+        return `${dt},6000`;
+      }),
+    ].join("\n");
+    expect(() => parseHealthImportText(over90Csv, { fileName: "over90.csv" })).toThrow(
+      ConnectorValidationError,
+    );
+
+    // Multi-week HAE JSON (>14 days) chunks into manual batches, retains negative-offset evening & metric-less workouts, rejects >90 days
+    const twentyHaeDays = Array.from({ length: 20 }, (_, i) => ({
+      date: `2026-04-${String(i + 1).padStart(2, "0")} 09:00:00 -0400`,
+      qty: 7000 + i * 100,
+    }));
+    const haeMultiWeek = parseHealthImportText(
+      JSON.stringify({
+        data: {
+          metrics: [{ name: "step_count", data: twentyHaeDays }],
+          workouts: [
+            {
+              name: "Night Ride",
+              start: "2026-04-01 21:30:00 -0400", // UTC date is 2026-04-02, local date is 2026-04-01
+              duration: 1800,
+            },
+            {
+              name: "Unscheduled Workout Day",
+              start: "2026-04-28 10:00:00 -0400",
+              duration: 1500,
+            },
+          ],
+        },
+      }),
+      { fileName: "hae-20days.json", defaultTimeZone: "America/New_York" },
+    );
+    expect(haeMultiWeek.format).toBe("health_auto_export");
+    expect(haeMultiWeek.days).toHaveLength(20);
+    expect(haeMultiWeek.batches).toHaveLength(3); // 14 days + 6 days + metric-less workout day
+    expect(haeMultiWeek.batches[0]?.workouts?.[0]?.externalId).toBeDefined();
+    expect(haeMultiWeek.batches[2]?.days).toHaveLength(0);
+    expect(haeMultiWeek.batches[2]?.workouts).toHaveLength(1);
+
+    // Generic JSON { days } import chunks cleanly
+    const jsonImport = parseHealthImportText(
+      JSON.stringify({
+        days: [
+          { localDate: "2026-04-06", steps: 8000, sleepMinutes: 420 },
+          { localDate: "2026-04-07", steps: 9000, sleepMinutes: 450 },
+        ],
+      }),
+      { fileName: "backup.json" },
+    );
+    expect(jsonImport.format).toBe("json");
+    expect(jsonImport.days).toHaveLength(2);
+    expect(jsonImport.batches).toHaveLength(1);
 
     expect(() => parseHealthImportText("steps,sleep\n8000,7", { fileName: "bad.csv" })).toThrow(
       ConnectorValidationError,

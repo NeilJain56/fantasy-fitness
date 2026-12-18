@@ -194,6 +194,11 @@ function createFakeFirestore() {
             getCol(ref.__colName).set(ref.id, applyFieldUpdates(existing, data));
           });
         },
+        delete(ref: { __colName: string; id: string }) {
+          stagedWrites.push(() => {
+            getCol(ref.__colName).delete(ref.id);
+          });
+        },
       };
       const result = await fn(tx);
       for (const write of stagedWrites) {

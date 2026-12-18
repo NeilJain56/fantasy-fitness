@@ -76,6 +76,20 @@ export class InMemoryAppStore implements AppStore {
     return true;
   }
 
+  async listWorkoutsByKeys(
+    idempotencyKeys: readonly string[],
+    userId: string,
+  ): Promise<WorkoutEvent[]> {
+    const out: WorkoutEvent[] = [];
+    for (const key of idempotencyKeys) {
+      const existing = this.workouts.get(key);
+      if (existing && existing.userId === userId) {
+        out.push({ ...existing });
+      }
+    }
+    return out;
+  }
+
   async listUserSnapshots(userId: string): Promise<DailyMetricSnapshot[]> {
     return this.listSnapshotsForUsers([userId]);
   }

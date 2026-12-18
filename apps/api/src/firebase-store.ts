@@ -109,16 +109,38 @@ export class FirestoreAppStore implements AppStore {
 
   async deleteWorkout(idempotencyKey: string, userId: string): Promise<boolean> {
     const ref = this.db.collection("workouts").doc(idempotencyKey);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      return false;
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) {
+        return false;
+      }
+      const data = snap.data() as WorkoutEvent;
+      if (data.userId !== userId) {
+        return false;
+      }
+      tx.delete(ref);
+      return true;
+    });
+  }
+
+  async listWorkoutsByKeys(
+    idempotencyKeys: readonly string[],
+    userId: string,
+  ): Promise<WorkoutEvent[]> {
+    const unique = [...new Set(idempotencyKeys)];
+    if (unique.length === 0) return [];
+    const snaps = await Promise.all(
+      unique.map((key) => this.db.collection("workouts").doc(key).get()),
+    );
+    const out: WorkoutEvent[] = [];
+    for (const snap of snaps) {
+      if (!snap.exists) continue;
+      const data = snap.data() as WorkoutEvent;
+      if (data.userId === userId) {
+        out.push(data);
+      }
     }
-    const data = snap.data() as WorkoutEvent;
-    if (data.userId !== userId) {
-      return false;
-    }
-    await ref.delete();
-    return true;
+    return out;
   }
 
   async listUserSnapshots(userId: string): Promise<DailyMetricSnapshot[]> {

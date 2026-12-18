@@ -36,7 +36,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function assertCleanObjectKeys(obj: Record<string, unknown>, path: string): void {
+export function assertCleanObjectKeys(obj: Record<string, unknown>, path: string): void {
   for (const key of Object.keys(obj)) {
     if (PROTOTYPE_POLLUTION_KEYS.has(key)) {
       throw new ConnectorValidationError(

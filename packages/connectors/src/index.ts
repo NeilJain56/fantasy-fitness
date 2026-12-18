@@ -54,6 +54,7 @@ export {
   SimulatorConnector,
 } from "./simulator.js";
 export {
+  assertCleanObjectKeys,
   MAX_DAYS_PER_PAYLOAD,
   MAX_WORKOUTS_PER_PAYLOAD,
   normalizeStandardMetricsPayload,

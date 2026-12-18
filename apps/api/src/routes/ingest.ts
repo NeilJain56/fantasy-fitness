@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   AppleShortcutConnector,
+  assertCleanObjectKeys,
   buildAppleShortcutTemplate,
   buildHealthAutoExportGuide,
   buildWorkoutKey,
@@ -144,22 +145,56 @@ async function applyNormalizedIngest(params: {
       );
     }
   }
+  for (const clearDate of clearManualDates) {
+    if (clearDate > maxFutureLocalDate) {
+      throw new HttpError(
+        400,
+        "FUTURE_DATE_NOT_ALLOWED",
+        `Cannot clear manual workouts for future localDate "${clearDate}".`,
+      );
+    }
+  }
   for (const workout of workouts) {
-    if (Date.parse(workout.startedAt) > maxFutureWorkoutMs) {
+    const startedMs = Date.parse(workout.startedAt);
+    if (startedMs > maxFutureWorkoutMs) {
       throw new HttpError(
         400,
         "FUTURE_DATE_NOT_ALLOWED",
         `Cannot ingest future workout timestamp "${workout.startedAt}".`,
       );
     }
+    if (params.normalized?.source === "manual") {
+      const manualMatch = /^manual-(\d{4}-\d{2}-\d{2})$/.exec(workout.externalId);
+      if (manualMatch?.[1]) {
+        const expectedNoonMs = Date.parse(`${manualMatch[1]}T12:00:00.000Z`);
+        if (Math.abs(startedMs - expectedNoonMs) > 36 * 3_600_000) {
+          throw new HttpError(
+            400,
+            "INVALID_WORKOUT",
+            `Manual workout externalId "${workout.externalId}" must match startedAt date window.`,
+          );
+        }
+      }
+    }
   }
 
+  const clearKeys = clearManualDates.map((localDate) =>
+    buildWorkoutKey(params.auth.uid, "manual", `manual-${localDate}`),
+  );
+  const existingToClear =
+    clearKeys.length > 0 ? await params.store.listWorkoutsByKeys(clearKeys, params.auth.uid) : [];
+
   const allLocalDates = [...new Set([...snapshots.map((s) => s.localDate), ...clearManualDates])];
+  const allWorkoutTimestamps = [
+    ...workouts.map((w) => w.startedAt),
+    ...existingToClear.map((w) => w.startedAt),
+  ];
+
   const locked = await params.store.isIngestTargetLockedForUser(
     params.auth.uid,
     {
       localDates: allLocalDates,
-      workoutTimestamps: workouts.map((w) => w.startedAt),
+      workoutTimestamps: allWorkoutTimestamps,
     },
     nowUtcIso,
   );
@@ -172,8 +207,7 @@ async function applyNormalizedIngest(params: {
   }
 
   let workoutsDeleted = 0;
-  for (const localDate of clearManualDates) {
-    const workoutKey = buildWorkoutKey(params.auth.uid, "manual", `manual-${localDate}`);
+  for (const workoutKey of clearKeys) {
     const deleted = await params.store.deleteWorkout(workoutKey, params.auth.uid);
     if (deleted) {
       workoutsDeleted += 1;
@@ -452,6 +486,15 @@ export async function handleIngestRoutes(
           userId: auth.uid,
           defaultTimeZone: "UTC",
         });
+      } catch (err) {
+        if (err instanceof ConnectorValidationError) {
+          throw new HttpError(400, err.code, err.message);
+        }
+        throw err;
+      }
+    } else {
+      try {
+        assertCleanObjectKeys(body, "payload");
       } catch (err) {
         if (err instanceof ConnectorValidationError) {
           throw new HttpError(400, err.code, err.message);

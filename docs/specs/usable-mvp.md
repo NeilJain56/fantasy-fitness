@@ -49,10 +49,10 @@ While the broadcast UI and scoring math already work in Interactive Demo Mode, r
 
 ## 5. Fail-if-Broken Test Plan
 
-- [ ] `HealthAutoExportConnector` aggregates multi-sample metrics, converts `hr`/`s` sleep units accurately, deduplicates workouts, rejects forged fields/`__proto__`, and enforces 14-day / 100-workout limits (`packages/connectors/src/connectors.test.ts`).
-- [ ] `parseHealthImportText` parses quoted CSV headers, Health Auto Export JSON, skips bad lines into warnings, and chunks rows into `<= 14`-day `manual` batches (`packages/connectors/src/connectors.test.ts`).
-- [ ] `POST /api/ingest/health-auto-export` enforces `ff_sync_` `shortcut` provenance (cannot be overwritten by CSV `manual`), `512 KiB` body cap while `/api/ingest/metrics` keeps `128 KiB` `413`; `clearManualWorkoutDates` deletes `manual-YYYY-MM-DD` unless finalized (`409`); `POST /api/ingest/test` verifies token & updates `lastUsedAt` without writing metrics (`apps/api/src/ingest.test.ts`).
-- [ ] `FirestoreAppStore.deleteWorkout` blocks cross-user workout deletion (`apps/api/src/firebase-store.test.ts`).
+- [x] `HealthAutoExportConnector` aggregates multi-sample metrics, converts `hr`/`s` sleep units accurately, deduplicates workouts, rejects forged fields/`__proto__`, and enforces 14-day / 100-workout limits (`packages/connectors/src/connectors.test.ts`).
+- [x] `parseHealthImportText` parses quoted CSV headers, Health Auto Export JSON, skips bad lines into warnings, and chunks rows into `<= 14`-day `manual` batches (`packages/connectors/src/connectors.test.ts`).
+- [x] `POST /api/ingest/health-auto-export` enforces `ff_sync_` `shortcut` provenance (cannot be overwritten by CSV `manual`), `512 KiB` body cap while `/api/ingest/metrics` keeps `128 KiB` `413`; `clearManualWorkoutDates` deletes `manual-YYYY-MM-DD` unless finalized (`409`); `POST /api/ingest/test` verifies token & updates `lastUsedAt` without writing metrics (`apps/api/src/ingest.test.ts`).
+- [x] `FirestoreAppStore.deleteWorkout` blocks cross-user workout deletion (`apps/api/src/firebase-store.test.ts`).
 - [ ] `POST /api/leagues/invites/preview` hides `leagueId`/`memberUids`/`memberProfiles` and reports `INVITE_REVOKED`, `INVITE_EXPIRED`, and `SCHEDULE_LOCKED` (`apps/api/src/leagues.test.ts`).
 - [ ] `POST /api/leagues/:id/lock-schedule` and Ally Flex auto-locking freeze pairings against late joins (`409 SCHEDULE_LOCKED`), while pre-season edit/leave/delete enforce `409 SEASON_ALREADY_STARTED` once active and clean up `memberUids` ACLs (`apps/api/src/leagues.test.ts`, `firebase-store.test.ts`).
 - [ ] `PATCH /members/me` rejects `"League Median"` spoofing and non-members (`400`/`403`), and `cheeringForMe` stays empty before `allyPickLockUtc` (`apps/api/src/leagues.test.ts`).
