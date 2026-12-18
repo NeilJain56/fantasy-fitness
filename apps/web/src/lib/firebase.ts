@@ -5,7 +5,6 @@ import type { PublicFirebaseConfig } from "./types.js";
 export interface AuthSession {
   uid: string;
   displayName: string;
-  email: string | null;
   getToken: (forceRefresh?: boolean) => Promise<string>;
 }
 
@@ -64,7 +63,6 @@ export async function signInWithGooglePopup(config: PublicFirebaseConfig): Promi
   return {
     uid: user.uid,
     displayName: user.displayName?.trim() || "Manager",
-    email: user.email,
     getToken: (forceRefresh?: boolean) => user.getIdToken(forceRefresh),
   };
 }

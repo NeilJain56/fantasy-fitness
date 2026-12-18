@@ -91,6 +91,9 @@ describe("createAppServer", () => {
     mkdirSync(join(distDir, "assets"), { recursive: true });
     writeFileSync(join(distDir, "index.html"), "<!doctype html><div id='root'>SPA</div>");
     writeFileSync(join(distDir, "assets", "app.js"), "console.log('ok');");
+    writeFileSync(join(distDir, "assets", "app.css"), "body{margin:0}");
+    writeFileSync(join(distDir, "assets", "font.woff2"), "wOF2");
+    writeFileSync(join(distDir, "assets", "font.woff"), "wOFF");
     writeFileSync(join(parentDir, "secret.txt"), "TOP_SECRET");
     symlinkSync(join(parentDir, "secret.txt"), join(distDir, "evil-link.txt"));
 
@@ -118,6 +121,22 @@ describe("createAppServer", () => {
     expect(assetRes.headers.get("content-type")).toBe("application/javascript; charset=utf-8");
     expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect(await assetRes.text()).toBe("console.log('ok');");
+
+    const cssRes = await fetch(`${baseUrl}/assets/app.css`);
+    expect(cssRes.status).toBe(200);
+    expect(cssRes.headers.get("content-type")).toBe("text/css; charset=utf-8");
+    expect(cssRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+
+    const woff2Res = await fetch(`${baseUrl}/assets/font.woff2`);
+    expect(woff2Res.status).toBe(200);
+    expect(woff2Res.headers.get("content-type")).toBe("font/woff2");
+    expect(woff2Res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(woff2Res.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const woffRes = await fetch(`${baseUrl}/assets/font.woff`);
+    expect(woffRes.status).toBe(200);
+    expect(woffRes.headers.get("content-type")).toBe("font/woff");
+    expect(woffRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
 
     const traversalRes = await fetch(`${baseUrl}/..%2Fsecret.txt`);
     expect(traversalRes.status).toBe(400);

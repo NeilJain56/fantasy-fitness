@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 4 — Broadcast Design Team & Official Fantasy Football UI Revamp (`docs/DESIGN.md` + `feat/design-team-and-spec` -> `feat/fantasy-football-ui-revamp`)
-- **Latest Production Release:** Fantasy Fitness v1 MVP (`PR #15` `62e1635`, `PR #16` `d03e486`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`)
+- **Active Milestone:** Milestone 4 — Broadcast Design Team & Official Fantasy Football UI (`done` — `PR #17` merged `e5bd146`, `feat/fantasy-football-ui-revamp` ready for merge & live redeploy)
+- **Latest Production Release:** Fantasy Fitness v1 MVP (`PR #15` `62e1635`, `PR #16` `d03e486`, `PR #17` `e5bd146`) on `main` + live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`)
 
 ---
 
@@ -34,7 +34,7 @@
 - [x] `stack/mvp/05-web-mvp-deploy`: React/Vite PWA, hardened static SPA serving, and desktop/mobile `browser` E2E QA (`62e1635`, PR #15)
 - [x] `chore/cloud-run-gcloudignore` + Live Google Cloud Run (`us-east1`), Firebase Auth Google Sign-In, `fantasy-fitness-db`, and `https://fantasy-fitness.cloud.run` (`d03e486`, PR #16)
 
-## Milestone 4: Broadcast Design Team & Official Fantasy Football UI (`in_progress`)
+## Milestone 4: Broadcast Design Team & Official Fantasy Football UI (`done`)
 
-- [ ] Add `design-director` / `design-studio`, `reviewer-design` lens, and living [`docs/DESIGN.md`](./DESIGN.md) (`feat/design-team-and-spec`)
-- [ ] Revamp `apps/web/` to authentic ESPN/NFL Fantasy broadcast UI and redeploy live to Cloud Run (`feat/fantasy-football-ui-revamp`)
+- [x] Add `design-director` / `design-studio`, `reviewer-design` lens, and living [`docs/DESIGN.md`](./DESIGN.md) (`feat/design-team-and-spec`, PR #17 `e5bd146`)
+- [x] Revamp `apps/web/` to authentic ESPN/NFL Fantasy broadcast UI and verify via `browser` QA + 4-lens Reviewing Swarm (`feat/fantasy-football-ui-revamp`)
