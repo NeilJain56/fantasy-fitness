@@ -27,6 +27,28 @@ __pycache__/
 .pytest_cache/
 .venv/
 
+# Mobile / Capacitor artifacts & credentials
+apps/mobile/node_modules/
+apps/mobile/ios/App/Pods/
+apps/mobile/ios/App/App/public/
+apps/mobile/ios/App/CapApp-SPM/symlinks/
+apps/mobile/ios/App/build/
+apps/mobile/android/build/
+apps/mobile/android/.gradle/
+apps/mobile/android/app/build/
+apps/mobile/android/app/src/main/assets/public/
+apps/mobile/android/local.properties
+*.keystore
+*.jks
+keystore.properties
+*.p12
+*.mobileprovision
+*.ipa
+*.aab
+*.apk
+GoogleService-Info.plist
+google-services.json
+
 # OS & Logs
 .DS_Store
 *.log

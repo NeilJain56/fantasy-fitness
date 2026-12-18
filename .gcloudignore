@@ -10,6 +10,7 @@
 .agents/
 .github/
 docs/
+apps/mobile/
 coverage/
 *.tsbuildinfo
 **/*.test.ts

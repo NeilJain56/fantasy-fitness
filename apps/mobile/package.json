@@ -1,0 +1,25 @@
+{
+  "name": "@fantasy-fitness/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Capacitor 8 iOS and Android shell wrapping apps/web/dist for native Apple Watch, Garmin, and Pixel Watch sync.",
+  "scripts": {
+    "sync": "cap sync",
+    "sync:ios": "cap sync ios",
+    "sync:android": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor-firebase/authentication": "^8.7.0",
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "^8.0.5",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/ios": "^8.7.1",
+    "@capacitor/preferences": "^8.0.1",
+    "@capgo/capacitor-health": "^8.14.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.1",
+    "typescript": "^5.8.0"
+  }
+}
