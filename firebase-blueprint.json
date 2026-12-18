@@ -35,6 +35,11 @@
           "description": "Map of uid to week numbers where IR pass is activated."
         },
         "scheduleSeed": { "type": "number" },
+        "lockedSchedule": {
+          "type": "array",
+          "description": "Immutable regular-season weekly schedule once roster or Week 1 locks."
+        },
+        "scheduleLockedAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "maxLength": 40 },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },

@@ -1,6 +1,7 @@
 import type {
   DailyMetricSnapshot,
   MetricCategory,
+  ScheduledWeek,
   ScoringRuleset,
   WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
@@ -42,9 +43,25 @@ export interface LeagueRecord {
   irPassesPerSeason: number;
   irUsageByUser: Record<string, number[]>;
   scheduleSeed: number;
+  lockedSchedule?: ScheduledWeek[] | undefined;
+  scheduleLockedAt?: string | undefined;
   createdAt: string;
   updatedAt: string;
 }
+
+export type LeagueSettingsPatch = Partial<
+  Pick<
+    LeagueRecord,
+    | "name"
+    | "timezone"
+    | "seasonStartDate"
+    | "totalWeeks"
+    | "regularSeasonWeeks"
+    | "statCorrectionHours"
+    | "irPassesPerSeason"
+    | "useLeagueMedian"
+  >
+>;
 
 export interface LeagueInviteRecord {
   inviteId: string;
@@ -105,6 +122,7 @@ export type JoinInviteOutcome =
         | "INVITE_REVOKED"
         | "INVITE_EXPIRED"
         | "INVITE_EXHAUSTED"
+        | "SCHEDULE_LOCKED"
         | "LEAGUE_FULL"
         | "LEAGUE_NOT_FOUND";
       message: string;
@@ -165,8 +183,29 @@ export interface AppStore {
   createLeagueWithRuleset(league: LeagueRecord, initialRuleset: LeagueRulesetRecord): Promise<void>;
   getLeagueById(leagueId: string): Promise<LeagueRecord | null>;
   listLeaguesForUser(userId: string): Promise<LeagueRecord[]>;
+  updateMemberDisplayName(
+    leagueId: string,
+    userId: string,
+    displayName: string,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null>;
+  updateLeagueSettings(
+    leagueId: string,
+    patch: LeagueSettingsPatch,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null>;
+  lockLeagueSchedule(leagueId: string, lockedAtIso: string): Promise<LeagueRecord | null>;
+  removeMemberFromLeague(
+    leagueId: string,
+    userId: string,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null>;
+  deleteLeague(leagueId: string): Promise<boolean>;
 
   createLeagueInvite(invite: LeagueInviteRecord): Promise<void>;
+  getInvitePreviewByTokenHash(
+    tokenHash: string,
+  ): Promise<{ invite: LeagueInviteRecord; league: LeagueRecord } | null>;
   listLeagueInvites(leagueId: string): Promise<LeagueInviteRecord[]>;
   revokeLeagueInvite(inviteId: string, leagueId: string, revokedAtIso: string): Promise<boolean>;
   joinLeagueWithInvite(params: {

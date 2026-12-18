@@ -2,6 +2,7 @@ import {
   buildSeasonWeeks,
   type DailyMetricSnapshot,
   DEFAULT_SCORING_RULESET,
+  generateRegularSeasonSchedule,
   getMatchupWindowStatus,
   isLocalDateInWeek,
   isTimestampInWeek,
@@ -26,6 +27,7 @@ import {
   type LeagueInviteRecord,
   type LeagueRecord,
   type LeagueRulesetRecord,
+  type LeagueSettingsPatch,
   resolveRulesetForWeek,
   type StoredMatchupRecord,
 } from "./store.js";
@@ -289,11 +291,220 @@ export class FirestoreAppStore implements AppStore {
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
   }
 
+  async updateMemberDisplayName(
+    leagueId: string,
+    userId: string,
+    displayName: string,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null> {
+    const leagueRef = this.db.collection("leagues").doc(leagueId);
+    return this.db.runTransaction<LeagueRecord | null>(async (tx) => {
+      const snap = await tx.get(leagueRef);
+      if (!snap.exists) {
+        return null;
+      }
+      const league = snap.data() as LeagueRecord;
+      if (!league.memberUids.includes(userId)) {
+        return null;
+      }
+      const nextProfiles = {
+        ...league.memberProfiles,
+        [userId]: { uid: userId, displayName },
+      };
+      tx.update(leagueRef, {
+        memberProfiles: nextProfiles,
+        updatedAt: updatedAtIso,
+      });
+      return {
+        ...league,
+        memberProfiles: nextProfiles,
+        updatedAt: updatedAtIso,
+      };
+    });
+  }
+
+  async updateLeagueSettings(
+    leagueId: string,
+    patch: LeagueSettingsPatch,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null> {
+    const leagueRef = this.db.collection("leagues").doc(leagueId);
+    return this.db.runTransaction<LeagueRecord | null>(async (tx) => {
+      const snap = await tx.get(leagueRef);
+      if (!snap.exists) {
+        return null;
+      }
+      const league = snap.data() as LeagueRecord;
+      const cleanPatch = stripUndefined({ ...patch, updatedAt: updatedAtIso });
+      tx.update(leagueRef, cleanPatch);
+      return {
+        ...league,
+        ...cleanPatch,
+        updatedAt: updatedAtIso,
+      } as LeagueRecord;
+    });
+  }
+
+  async lockLeagueSchedule(leagueId: string, lockedAtIso: string): Promise<LeagueRecord | null> {
+    const leagueRef = this.db.collection("leagues").doc(leagueId);
+    return this.db.runTransaction<LeagueRecord | null>(async (tx) => {
+      const snap = await tx.get(leagueRef);
+      if (!snap.exists) {
+        return null;
+      }
+      const league = snap.data() as LeagueRecord;
+      if (league.lockedSchedule && league.lockedSchedule.length > 0) {
+        return league;
+      }
+      if (league.memberUids.length < 2) {
+        return league;
+      }
+      const lockedSchedule = generateRegularSeasonSchedule({
+        memberIds: league.memberUids,
+        regularSeasonWeeks: league.regularSeasonWeeks,
+        useLeagueMedian: league.useLeagueMedian,
+        seed: league.scheduleSeed,
+      });
+      tx.update(leagueRef, {
+        lockedSchedule,
+        scheduleLockedAt: lockedAtIso,
+        updatedAt: lockedAtIso,
+      });
+      return {
+        ...league,
+        lockedSchedule,
+        scheduleLockedAt: lockedAtIso,
+        updatedAt: lockedAtIso,
+      };
+    });
+  }
+
+  private async removeMemberAcrossLeagueCollections(
+    leagueId: string,
+    userId: string,
+  ): Promise<void> {
+    const ops: { ref: FirebaseFirestore.DocumentReference; kind: "arrayRemove" | "delete" }[] = [];
+    for (const colName of ["rulesets", "weeklyMatchups"] as const) {
+      const docs = await this.db.collection(colName).where("leagueId", "==", leagueId).get();
+      for (const doc of docs.docs) {
+        ops.push({ ref: doc.ref, kind: "arrayRemove" });
+      }
+    }
+    const pickDocs = await this.db.collection("allyPicks").where("leagueId", "==", leagueId).get();
+    for (const doc of pickDocs.docs) {
+      const data = doc.data() as AllyPickRecord;
+      ops.push({
+        ref: doc.ref,
+        kind: data.pickerId === userId || data.targetUserId === userId ? "delete" : "arrayRemove",
+      });
+    }
+
+    for (let i = 0; i < ops.length; i += FIRESTORE_BATCH_SAFE_LIMIT) {
+      const chunk = ops.slice(i, i + FIRESTORE_BATCH_SAFE_LIMIT);
+      const batch = this.db.batch();
+      for (const op of chunk) {
+        if (op.kind === "delete") {
+          batch.delete(op.ref);
+        } else {
+          batch.update(op.ref, { memberUids: FieldValue.arrayRemove(userId) });
+        }
+      }
+      await batch.commit();
+    }
+  }
+
+  async removeMemberFromLeague(
+    leagueId: string,
+    userId: string,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null> {
+    const leagueRef = this.db.collection("leagues").doc(leagueId);
+    const updatedLeague = await this.db.runTransaction<LeagueRecord | null>(async (tx) => {
+      const snap = await tx.get(leagueRef);
+      if (!snap.exists) {
+        return null;
+      }
+      const league = snap.data() as LeagueRecord;
+      if (!league.memberUids.includes(userId)) {
+        return null;
+      }
+      const nextMembers = league.memberUids.filter((id) => id !== userId);
+      const nextProfiles = { ...league.memberProfiles };
+      delete nextProfiles[userId];
+      const nextIrUsage = { ...league.irUsageByUser };
+      delete nextIrUsage[userId];
+
+      tx.update(leagueRef, {
+        memberUids: FieldValue.arrayRemove(userId),
+        memberProfiles: nextProfiles,
+        irUsageByUser: nextIrUsage,
+        updatedAt: updatedAtIso,
+      });
+
+      return {
+        ...league,
+        memberUids: nextMembers,
+        memberProfiles: nextProfiles,
+        irUsageByUser: nextIrUsage,
+        updatedAt: updatedAtIso,
+      };
+    });
+
+    if (updatedLeague) {
+      await this.removeMemberAcrossLeagueCollections(leagueId, userId);
+    }
+    return updatedLeague;
+  }
+
+  async deleteLeague(leagueId: string): Promise<boolean> {
+    const leagueRef = this.db.collection("leagues").doc(leagueId);
+    const leagueSnap = await leagueRef.get();
+    if (!leagueSnap.exists) {
+      return false;
+    }
+
+    const refsToDelete: FirebaseFirestore.DocumentReference[] = [leagueRef];
+    for (const colName of ["leagueInvites", "rulesets", "allyPicks", "weeklyMatchups"] as const) {
+      const docs = await this.db.collection(colName).where("leagueId", "==", leagueId).get();
+      for (const doc of docs.docs) {
+        refsToDelete.push(doc.ref);
+      }
+    }
+
+    for (let i = 0; i < refsToDelete.length; i += FIRESTORE_BATCH_SAFE_LIMIT) {
+      const chunk = refsToDelete.slice(i, i + FIRESTORE_BATCH_SAFE_LIMIT);
+      const batch = this.db.batch();
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+    return true;
+  }
+
   async createLeagueInvite(invite: LeagueInviteRecord): Promise<void> {
     await this.db
       .collection("leagueInvites")
       .doc(invite.tokenHash)
       .set(stripUndefined({ ...invite }));
+  }
+
+  async getInvitePreviewByTokenHash(
+    tokenHash: string,
+  ): Promise<{ invite: LeagueInviteRecord; league: LeagueRecord } | null> {
+    const inviteSnap = await this.db.collection("leagueInvites").doc(tokenHash).get();
+    if (!inviteSnap.exists) {
+      return null;
+    }
+    const invite = inviteSnap.data() as LeagueInviteRecord;
+    const leagueSnap = await this.db.collection("leagues").doc(invite.leagueId).get();
+    if (!leagueSnap.exists) {
+      return null;
+    }
+    return {
+      invite,
+      league: leagueSnap.data() as LeagueRecord,
+    };
   }
 
   async listLeagueInvites(leagueId: string): Promise<LeagueInviteRecord[]> {
@@ -377,6 +588,13 @@ export class FirestoreAppStore implements AppStore {
       const league = leagueSnap.data() as LeagueRecord;
       if (league.memberUids.includes(params.userId)) {
         return { ok: true, alreadyMember: true, league };
+      }
+      if (league.lockedSchedule && league.lockedSchedule.length > 0) {
+        return {
+          ok: false,
+          code: "SCHEDULE_LOCKED",
+          message: "League roster and schedule are locked for this season.",
+        };
       }
       if (invite.usedCount >= invite.maxUses) {
         return {
