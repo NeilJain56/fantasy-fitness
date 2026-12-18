@@ -49,6 +49,7 @@ import {
   resolveRulesetForWeek,
   type StoredMatchupRecord,
 } from "../store.js";
+import { computeUserSyncVerification } from "../sync-verification.js";
 
 const DEFAULT_MAX_LEAGUE_MEMBERS = 12;
 const MIN_LEAGUE_MEMBERS = 4;
@@ -1261,6 +1262,15 @@ export async function handleLeagueRoutes(
     const displayName = sanitizeDisplayName(body.displayName, {
       fallback: auth.displayName ?? "Manager",
     });
+
+    const syncStatus = await computeUserSyncVerification(deps.store, auth.uid);
+    if (!syncStatus.verified) {
+      throw new HttpError(
+        403,
+        "SYNC_VERIFICATION_REQUIRED",
+        "Verify your wearable or fitness data sync before joining a league.",
+      );
+    }
 
     const tokenHash = hashSecretToken(body.inviteCode.trim());
     const outcome = await deps.store.joinLeagueWithInvite({

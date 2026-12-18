@@ -221,6 +221,7 @@ describe("createMarketingServer", () => {
     const { distDir } = createFixtureDist();
     const baseUrl = await startServer(distDir, {
       APP_BASE_URL: "https://staging.fantasy-fitness.cloud.run/extra?q=1",
+      DEMO_BASE_URL: "https://demo.staging.example/extra?x=2",
     });
 
     const healthGet = await fetch(`${baseUrl}/healthz`);
@@ -246,8 +247,14 @@ describe("createMarketingServer", () => {
     expect(cfgBody).toContain("https:\\/\\/staging.fantasy-fitness.cloud.run");
     const sandbox: { window: Record<string, unknown> } = { window: {} };
     vm.runInNewContext(cfgBody, sandbox);
-    const cfgObj = sandbox.window.__FF_MARKETING_CONFIG__ as { appBaseUrl: string };
-    expect(cfgObj).toEqual({ appBaseUrl: "https://staging.fantasy-fitness.cloud.run" });
+    const cfgObj = sandbox.window.__FF_MARKETING_CONFIG__ as {
+      appBaseUrl: string;
+      demoBaseUrl: string;
+    };
+    expect(cfgObj).toEqual({
+      appBaseUrl: "https://staging.fantasy-fitness.cloud.run",
+      demoBaseUrl: "https://demo.staging.example",
+    });
     expect(Object.isFrozen(cfgObj)).toBe(true);
 
     const cfgHead = await fetch(`${baseUrl}/app-config.js`, { method: "HEAD" });
@@ -325,6 +332,7 @@ describe("createMarketingServer", () => {
     vm.runInNewContext(await cfgRes.text(), sandbox);
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
       appBaseUrl: "https://fantasy-fitness.cloud.run",
+      demoBaseUrl: "https://demo.fantasyfitness.club",
     });
   });
 
@@ -428,6 +436,7 @@ describe("createMarketingServer", () => {
     vm.runInNewContext(await cfgFallback.text(), sandbox);
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
       appBaseUrl: "https://fantasy-fitness.cloud.run",
+      demoBaseUrl: "https://demo.fantasyfitness.club",
     });
 
     const healthQuery = await fetch(`${baseUrl}/healthz?v=1`);

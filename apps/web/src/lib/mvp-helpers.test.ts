@@ -17,6 +17,7 @@ import {
   getTimeZoneOptions,
   getTodayLocalDate,
   hoursMinutesToSleepMinutes,
+  isDemoHostLocation,
   isInAppWebView,
   resolvePersonalLedgerRows,
   sleepMinutesToHoursMinutes,
@@ -252,7 +253,8 @@ describe("MVP web helpers", () => {
     expect(extractTabFromSearch("?tab=")).toBeNull();
     expect(extractTabFromSearch("?tab=%20%20")).toBeNull();
     expect(extractTabFromSearch("?join=ff_inv_abc")).toBeNull();
-    expect(extractTabFromSearch("?tab=settings")).toBeNull();
+    expect(extractTabFromSearch("?tab=settings")).toBe("settings");
+    expect(extractTabFromSearch("?tab=billing")).toBeNull();
     expect(extractTabFromSearch("?tab=sync")).toBeNull();
     expect(extractTabFromSearch("?tab=__proto__")).toBeNull();
     expect(extractTabFromSearch("?tab=constructor")).toBeNull();
@@ -263,5 +265,17 @@ describe("MVP web helpers", () => {
     expect(extractTabFromSearch("?tab=standings&tab=leagues")).toBe("standings");
     expect(extractTabFromSearch("?tab=invalid&tab=leagues")).toBeNull();
     expect(extractTabFromSearch("?tab=%E0%A4%A")).toBeNull();
+  });
+
+  it("detects dedicated demo host and local ?demo=1 mode safely", () => {
+    expect(isDemoHostLocation("demo.fantasyfitness.club", "")).toBe(true);
+    expect(isDemoHostLocation("demo-fantasy-fitness.cloud.run", "")).toBe(true);
+    expect(isDemoHostLocation("app.fantasyfitness.club", "", "demo")).toBe(true);
+    expect(isDemoHostLocation("app.fantasyfitness.club", "?demo=1", "app")).toBe(false);
+    expect(isDemoHostLocation("fantasy-fitness.cloud.run", "?demo=1", "app")).toBe(false);
+    expect(isDemoHostLocation("localhost", "?demo=1")).toBe(true);
+    expect(isDemoHostLocation("127.0.0.1", "?demo=1")).toBe(true);
+    expect(isDemoHostLocation("127.0.0.1", "")).toBe(false);
+    expect(isDemoHostLocation("localhost", "?demo=true")).toBe(false);
   });
 });

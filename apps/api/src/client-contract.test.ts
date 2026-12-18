@@ -242,6 +242,30 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       status: "INVITE_INVALID",
     });
 
+    // Bob must verify data sync before joining a private league
+    const blockedJoinRes = await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode: mintedInvite.inviteCode, displayName: "Bob" }),
+    });
+    expect(blockedJoinRes.status).toBe(403);
+    await expect(blockedJoinRes.json()).resolves.toMatchObject({
+      code: "SYNC_VERIFICATION_REQUIRED",
+    });
+
+    const bobMintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Bob Watch" }),
+    });
+    expect(bobMintRes.status).toBe(201);
+    const bobTok = (await bobMintRes.json()) as { token: string };
+    const bobVerifyRes = await fetch(`${baseUrl}/api/ingest/test`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobTok.token}` },
+    });
+    expect(bobVerifyRes.status).toBe(200);
+
     // Bob joins, renames his team, and Commissioner locks schedule
     const joinRes = await fetch(`${baseUrl}/api/leagues/join`, {
       method: "POST",

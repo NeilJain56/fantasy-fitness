@@ -36,6 +36,7 @@ import {
 } from "../auth.js";
 import { HttpError, readJsonBody, sendJson } from "../http.js";
 import type { AppStore } from "../store.js";
+import { computeUserSyncVerification } from "../sync-verification.js";
 
 const HEALTH_AUTO_EXPORT_MAX_BYTES = 512 * 1024;
 const MAX_CLEAR_WORKOUT_DATES = 14;
@@ -482,6 +483,19 @@ export async function handleIngestRoutes(
       connectedProviders,
       ...(auth.kind === "ingest_token" ? { tokenId: auth.tokenId } : {}),
     });
+    return true;
+  }
+
+  if (pathname === "/api/me/sync-status" && method === "GET") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const status = await computeUserSyncVerification(deps.store, auth.uid);
+    sendJson(res, 200, status);
     return true;
   }
 

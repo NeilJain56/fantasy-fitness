@@ -244,10 +244,11 @@ export function extractJoinCodeFromSearch(search: string): string | null {
 }
 
 const VALID_APP_TABS: ReadonlySet<AppTab> = new Set<AppTab>([
+  "leagues",
   "matchup",
   "ally-sync",
   "standings",
-  "leagues",
+  "settings",
 ]);
 
 export function extractTabFromSearch(search: string): AppTab | null {
@@ -261,6 +262,31 @@ export function extractTabFromSearch(search: string): AppTab | null {
   } catch {
     return null;
   }
+}
+
+export function isDemoHostLocation(
+  hostname: string,
+  search: string,
+  hostMode?: "app" | "demo",
+): boolean {
+  if (hostMode === "demo") {
+    return true;
+  }
+  const normalizedHost = hostname.trim().toLowerCase();
+  if (
+    normalizedHost === "demo.fantasyfitness.club" ||
+    normalizedHost === "demo-fantasy-fitness.cloud.run"
+  ) {
+    return true;
+  }
+  if (normalizedHost === "localhost" || normalizedHost === "127.0.0.1") {
+    try {
+      return new URLSearchParams(search).get("demo") === "1";
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export function buildJoinShareUrl(origin: string, inviteCode: string): string {

@@ -16,10 +16,12 @@ import {
   computeInteractiveWeekPreview,
   isInAppWebView,
   resolveAppBaseUrl,
+  resolveDemoBaseUrl,
 } from "./lib/marketing-helpers.js";
 
 export interface AppProps {
   appBaseUrl?: string | undefined;
+  demoBaseUrl?: string | undefined;
 }
 
 const NAV_LINKS = [
@@ -279,10 +281,11 @@ function buildDefaultRulesRows() {
   };
 }
 
-export function App({ appBaseUrl }: AppProps) {
+export function App({ appBaseUrl, demoBaseUrl }: AppProps) {
   const resolvedBase = appBaseUrl ?? resolveAppBaseUrl();
+  const resolvedDemoBase = demoBaseUrl ?? resolveDemoBaseUrl();
   const startLeagueUrl = buildStartLeagueUrl(resolvedBase);
-  const liveDemoUrl = buildLiveDemoUrl(resolvedBase);
+  const liveDemoUrl = buildLiveDemoUrl(resolvedDemoBase);
   const privacyUrl = buildPrivacyUrl(resolvedBase);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

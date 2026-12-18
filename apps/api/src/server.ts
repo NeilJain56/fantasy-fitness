@@ -281,11 +281,13 @@ export const CANONICAL_SITE_HOST = "fantasyfitness.club";
 export const CANONICAL_WWW_HOST = "www.fantasyfitness.club";
 export const CANONICAL_APP_HOST = "app.fantasyfitness.club";
 export const CANONICAL_API_HOST = "api.fantasyfitness.club";
+export const CANONICAL_DEMO_HOST = "demo.fantasyfitness.club";
 
 const BASE_NATIVE_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
 const CANONICAL_HTTPS_ORIGINS = [
   `https://${CANONICAL_SITE_HOST}`,
   `https://${CANONICAL_APP_HOST}`,
+  `https://${CANONICAL_DEMO_HOST}`,
   "https://fantasy-fitness.cloud.run",
 ];
 const DEV_VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
@@ -537,6 +539,15 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         sendJson(res, 200, {
           authEnabled: firebaseConfig.enabled && firebaseConfig.publicConfig !== null,
           firebase: firebaseConfig.publicConfig,
+          hostMode: requestHost === CANONICAL_DEMO_HOST ? "demo" : "app",
+          urls: {
+            appUrl:
+              sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_APP_URL) ?? `https://${CANONICAL_APP_HOST}`,
+            demoUrl:
+              sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_DEMO_URL) ??
+              `https://${CANONICAL_DEMO_HOST}`,
+            siteUrl: `https://${CANONICAL_SITE_HOST}`,
+          },
           features: {
             demoMode: true,
             appleWatchShortcuts: true,
@@ -621,6 +632,21 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
+      if (requestHost === CANONICAL_DEMO_HOST) {
+        if (
+          (method === "GET" || method === "HEAD") &&
+          pathname === "/" &&
+          parsedUrl.searchParams.has("join")
+        ) {
+          res.writeHead(302, {
+            location: `https://${CANONICAL_APP_HOST}/${parsedUrl.search}`,
+            "cache-control": "no-store",
+          });
+          res.end();
+          return;
+        }
+      }
+
       if (requestHost === CANONICAL_SITE_HOST) {
         if ((method === "GET" || method === "HEAD") && pathname === "/") {
           if (parsedUrl.searchParams.has("join")) {
@@ -687,7 +713,10 @@ if (isEntrypoint) {
     ? new FirestoreAppStore(firebaseConfig)
     : new InMemoryAppStore();
   const authVerifier: AuthVerifier | undefined = firebaseConfig.enabled
-    ? new FirebaseAuthVerifier(firebaseConfig)
+    ? new FirebaseAuthVerifier({
+        projectId: firebaseConfig.projectId,
+        checkRevoked: process.env.FIREBASE_CHECK_REVOKED === "true",
+      })
     : undefined;
   const staticDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 
