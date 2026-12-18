@@ -51,6 +51,13 @@ export interface LeagueRecord {
   irPassesPerSeason: number;
   irUsageByUser: Record<string, number[]>;
   scheduleSeed: number;
+  lockedSchedule?:
+    | {
+        weekNumber: number;
+        matchups: { weekNumber?: number; homeUserId: string; awayUserId: string }[];
+      }[]
+    | undefined;
+  scheduleLockedAt?: string | undefined;
   createdAt: string;
   updatedAt: string;
 }
@@ -77,6 +84,35 @@ export interface AllyPickRecord {
   updatedAt: string;
 }
 
+export interface CheeringForMeEntry {
+  pickerId: string;
+  metricCategory: MetricCategory;
+}
+
+export type InvitePreviewStatus =
+  | "VALID"
+  | "INVITE_INVALID"
+  | "INVITE_REVOKED"
+  | "INVITE_EXPIRED"
+  | "INVITE_EXHAUSTED"
+  | "SCHEDULE_LOCKED"
+  | "LEAGUE_FULL";
+
+export interface InvitePreviewResponse {
+  valid: boolean;
+  status: InvitePreviewStatus;
+  message?: string | undefined;
+  leagueName?: string | undefined;
+  commissionerName?: string | undefined;
+  memberCount?: number | undefined;
+  maxMembers?: number | undefined;
+  seasonStartDate?: string | undefined;
+  timezone?: string | undefined;
+  totalWeeks?: number | undefined;
+  regularSeasonWeeks?: number | undefined;
+  isDemo?: boolean | undefined;
+}
+
 export interface LeagueDetailResponse {
   league: LeagueRecord;
   rulesets: LeagueRulesetRecord[];
@@ -92,6 +128,17 @@ export interface CreateLeagueResponse {
   schedule: { weekNumber: number; matchups: { homeUserId: string; awayUserId: string }[] }[];
 }
 
+export interface UpdateLeagueSettingsPayload {
+  name?: string | undefined;
+  timezone?: string | undefined;
+  seasonStartDate?: string | undefined;
+  totalWeeks?: number | undefined;
+  regularSeasonWeeks?: number | undefined;
+  statCorrectionHours?: number | undefined;
+  irPassesPerSeason?: number | undefined;
+  useLeagueMedian?: boolean | undefined;
+}
+
 export interface MatchupsResponse {
   leagueId: string;
   weekNumber: number;
@@ -100,6 +147,7 @@ export interface MatchupsResponse {
   rulesetVersion?: number | undefined;
   memberProfiles?: Record<string, MemberProfile> | undefined;
   matchups: WeeklyMatchupResult[];
+  cheeringForMe?: CheeringForMeEntry[] | undefined;
 }
 
 export interface StandingsResponse {
@@ -127,6 +175,39 @@ export interface IngestTokenSummary {
   createdAt: string;
   lastUsedAt?: string | null | undefined;
   revokedAt?: string | null | undefined;
+}
+
+export interface PersonalSnapshotEntry {
+  userId: string;
+  localDate: string;
+  steps?: number | undefined;
+  sleepMinutes?: number | undefined;
+  zone2Minutes?: number | undefined;
+  activeMinutes?: number | undefined;
+  workoutMinutes?: number | undefined;
+  vo2Max?: number | undefined;
+  restingHr?: number | undefined;
+  provenance: string;
+  source?: string | undefined;
+  updatedAt?: string | undefined;
+}
+
+export interface PersonalWorkoutEntry {
+  idempotencyKey: string;
+  localDate?: string | undefined;
+  type: string;
+  startedAt: string;
+  durationSec: number;
+  provenance: string;
+  source?: string | undefined;
+}
+
+export interface PersonalMetricsResponse {
+  from: string;
+  to: string;
+  window?: WeekWindow | undefined;
+  snapshots: PersonalSnapshotEntry[];
+  workouts: PersonalWorkoutEntry[];
 }
 
 export type SideScore = MatchupSideScore;

@@ -37,4 +37,10 @@
 ## Milestone 4: Broadcast Design Team & Official Fantasy Football UI (`done`)
 
 - [x] Add `design-director` / `design-studio`, `reviewer-design` lens, and living [`docs/DESIGN.md`](./DESIGN.md) (`feat/design-team-and-spec`, PR #17 `e5bd146`)
-- [x] Revamp `apps/web/` to authentic ESPN/NFL Fantasy broadcast UI and verify via `browser` QA + 4-lens Reviewing Swarm (`feat/fantasy-football-ui-revamp`)
+- [x] Revamp `apps/web/` to authentic ESPN/NFL Fantasy broadcast UI and verify via `browser` QA + 4-lens Reviewing Swarm (`feat/fantasy-football-ui-revamp`, PR #18)
+
+## Milestone 5: Real-World Usable MVP (`done` — Stacked PRs #19, #20, & Slice 03)
+
+- [x] `stack/usable-mvp/01-connectors-sync` (PR #19 `5559ba8`): Health Auto Export webhook connector (`512 KiB`), CSV/JSON `parseHealthImportText`, `POST /api/ingest/test`, and `clearManualWorkoutDates`
+- [x] `stack/usable-mvp/02-league-lifecycle` (PR #20 `c503d96`): Public unauthenticated invite preview, deterministic `lockedSchedule` protection, pre-season team/league editing, leave/delete ACL cleanup, post-lock `cheeringForMe` metadata, and Starter-Tier Firestore write guard
+- [x] `stack/usable-mvp/03-web-usable-mvp`: Mobile redirect auth fallback, `/?join=<code>` invite ticket, 0-league Launchpad, Pre-Season League Lobby, wired `GET /api/me/metrics` 7-day ledger, 3-path Watch onboarding selector (Apple Watch, iPhone Apple Health bridge, Android/Web backfill), Sleep `hrs/min` + VO2/RHR, Ally countdown + Cheer Squad + Scoring Rules modal, Monday start picker + timezone selector, and live Cloud Run redeploy

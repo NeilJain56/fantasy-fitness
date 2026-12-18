@@ -1,10 +1,11 @@
+import type { ParsedHealthImportBatch } from "@fantasy-fitness/connectors/import-parser";
 import {
   localDateTimeToUtcIso,
   type MetricCategory,
   type ScoringRuleset,
 } from "@fantasy-fitness/scoring-engine";
 import { onAuthStateChanged } from "firebase/auth";
-import { Award, LogIn, LogOut, RotateCcw, Shield, Trophy, Watch } from "lucide-react";
+import { Award, LogIn, LogOut, RotateCcw, Shield, Ticket, Trophy, Watch } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllyAndSyncView } from "./components/AllyAndSyncView.js";
 import { LeaguesView } from "./components/LeaguesView.js";
@@ -13,23 +14,31 @@ import { ScoreboardTicker } from "./components/ScoreboardTicker.js";
 import { StandingsView } from "./components/StandingsView.js";
 import {
   createPrivateLeague,
+  deleteLeague,
   fetchLeagueDetail,
   fetchPublicConfig,
   fetchStandings,
   fetchWeekMatchups,
+  getMyMetrics,
   ingestDailyMetrics,
   joinPrivateLeague,
+  leaveLeague,
   listInvites,
   listMyLeagues,
   listSyncTokens,
+  lockLeagueSchedule,
   mintInvite,
   mintSyncToken,
+  previewLeagueInvite,
   publishNextRuleset,
   revokeInvite,
   revokeSyncToken,
   saveAllyPick,
   simulateDemoLeague,
+  testIngestToken,
   triggerIrPass,
+  updateLeagueSettings,
+  updateMyTeamName,
 } from "./lib/api.js";
 import {
   applyDemoIrPass,
@@ -47,21 +56,49 @@ import {
 } from "./lib/demo-engine.js";
 import {
   type AuthSession,
+  consumeGoogleRedirectResult,
   formatAuthErrorWithFallback,
   getFirebaseAuth,
-  signInWithGooglePopup,
+  signInWithGoogle,
   signOutGoogle,
 } from "./lib/firebase.js";
+import { buildJoinShareUrl, extractJoinCodeFromSearch } from "./lib/mvp-helpers.js";
 import type {
   AppTab,
   IngestTokenSummary,
+  InvitePreviewResponse,
   InviteSummary,
   LeagueDetailResponse,
   LeagueRecord,
   MatchupsResponse,
+  PersonalSnapshotEntry,
+  PersonalWorkoutEntry,
   PublicServerConfig,
   StandingsResponse,
+  UpdateLeagueSettingsPayload,
 } from "./lib/types.js";
+
+const PENDING_JOIN_STORAGE_KEY = "ff_pending_join_code";
+
+function getInitialPendingJoinCode(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const fromUrl = extractJoinCodeFromSearch(window.location.search);
+  if (fromUrl) {
+    try {
+      window.sessionStorage.setItem(PENDING_JOIN_STORAGE_KEY, fromUrl);
+    } catch {
+      // Ignore storage access errors in private browsing.
+    }
+    return fromUrl;
+  }
+  try {
+    return window.sessionStorage.getItem(PENDING_JOIN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
 const TABS: { id: AppTab; label: string; mobileLabel: string }[] = [
   { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
@@ -82,6 +119,8 @@ export function App() {
   const [serverConfig, setServerConfig] = useState<PublicServerConfig | null>(null);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [demoState, setDemoState] = useState<DemoState>(() => loadDemoState());
+  const [demoOptIn, setDemoOptIn] = useState<boolean>(false);
+  const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
 
   const [selectedWeek, setSelectedWeek] = useState<number>(3);
   const [includeProvisional, setIncludeProvisional] = useState<boolean>(false);
@@ -96,6 +135,18 @@ export function App() {
   const [liveAllyPicks, setLiveAllyPicks] = useState<
     Record<string, { targetUserId: string; metricCategory: MetricCategory }>
   >({});
+
+  const [personalMetrics, setPersonalMetrics] = useState<PersonalSnapshotEntry[]>([]);
+  const [personalWorkouts, setPersonalWorkouts] = useState<PersonalWorkoutEntry[]>([]);
+  const [metricsRange, setMetricsRange] = useState<{ from: string; to: string } | null>(null);
+
+  const [pendingJoinCode, setPendingJoinCode] = useState<string | null>(() =>
+    getInitialPendingJoinCode(),
+  );
+  const [invitePreview, setInvitePreview] = useState<InvitePreviewResponse | null>(null);
+  const [invitePreviewLoading, setInvitePreviewLoading] = useState<boolean>(false);
+  const [pendingJoinTeamName, setPendingJoinTeamName] = useState<string>("");
+  const [launchpadJoinCode, setLaunchpadJoinCode] = useState<string>("");
 
   const [freshInviteCode, setFreshInviteCode] = useState<string | null>(null);
   const [freshTokenSecret, setFreshTokenSecret] = useState<string | null>(null);
@@ -118,6 +169,18 @@ export function App() {
         setServerConfig(cfg);
         if (cfg.authEnabled && cfg.firebase) {
           const auth = getFirebaseAuth(cfg.firebase);
+          void consumeGoogleRedirectResult(cfg.firebase)
+            .then((redirectSession) => {
+              if (!active || !redirectSession) return;
+              setSession(redirectSession);
+              setBannerSuccess(`Signed in as ${redirectSession.displayName}.`);
+            })
+            .catch((err: unknown) => {
+              if (!active) return;
+              const formatted = formatAuthErrorWithFallback(err);
+              setBannerError(formatted.message);
+              setAuthFallbackUrl(formatted.standaloneUrl);
+            });
           unsubscribeAuth = onAuthStateChanged(auth, (fbUser) => {
             if (!active) return;
             if (!fbUser) {
@@ -147,6 +210,35 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!pendingJoinCode) {
+      setInvitePreview(null);
+      setInvitePreviewLoading(false);
+      return;
+    }
+    let active = true;
+    setInvitePreviewLoading(true);
+    void previewLeagueInvite(pendingJoinCode)
+      .then((preview) => {
+        if (active) setInvitePreview(preview);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setInvitePreview({
+            valid: false,
+            status: "INVITE_INVALID",
+            message: err instanceof Error ? err.message : "Could not verify invite link.",
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setInvitePreviewLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pendingJoinCode]);
+
   const isLiveAuthenticated = session !== null && activeLeagueId !== "lg_demo";
 
   const recordMatchupPick = useCallback(
@@ -165,6 +257,13 @@ export function App() {
     [],
   );
 
+  const loadPersonalMetricsWindow = useCallback(async (token: string, timeZone: string) => {
+    const res = await getMyMetrics(token, { timeZone });
+    setPersonalMetrics(res.snapshots);
+    setPersonalWorkouts(res.workouts);
+    setMetricsRange(res.from && res.to ? { from: res.from, to: res.to } : null);
+  }, []);
+
   const refreshLiveWorkspace = useCallback(
     async (
       currentSession: AuthSession,
@@ -177,21 +276,34 @@ export function App() {
         listMyLeagues(token),
         listSyncTokens(token),
       ]);
+      if (sessionRef.current?.uid !== currentSession.uid) {
+        return;
+      }
       setLiveLeagues(leaguesRes.leagues);
       setLiveTokens(tokensRes.tokens);
 
       const chosenId = targetLeagueId ?? leaguesRes.leagues[0]?.leagueId;
+      const fallbackTz =
+        leaguesRes.leagues.find((l) => l.leagueId === chosenId)?.timezone ??
+        (typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+          : "America/Los_Angeles");
+
       if (!chosenId) {
         setLiveDetail(null);
         setLiveMatchups(null);
         setLiveStandings(null);
         setLiveInvites([]);
         setActiveLeagueId("lg_demo");
+        await loadPersonalMetricsWindow(token, fallbackTz);
         return;
       }
 
       setActiveLeagueId(chosenId);
       const detail = await fetchLeagueDetail(token, chosenId);
+      if (sessionRef.current?.uid !== currentSession.uid) {
+        return;
+      }
       setLiveDetail(detail);
       const wk =
         targetWeek ??
@@ -208,7 +320,11 @@ export function App() {
         openWk !== undefined && openWk !== wk
           ? fetchWeekMatchups(token, chosenId, openWk)
           : Promise.resolve(null),
+        loadPersonalMetricsWindow(token, detail.league.timezone),
       ]);
+      if (sessionRef.current?.uid !== currentSession.uid) {
+        return;
+      }
       setLiveMatchups(matchups);
       setLiveStandings(standings);
       recordMatchupPick(chosenId, wk, currentSession.uid, matchups);
@@ -218,12 +334,15 @@ export function App() {
 
       if (detail.league.commissionerUid === currentSession.uid) {
         const inv = await listInvites(token, chosenId);
+        if (sessionRef.current?.uid !== currentSession.uid) {
+          return;
+        }
         setLiveInvites(inv.invites);
       } else {
         setLiveInvites([]);
       }
     },
-    [recordMatchupPick],
+    [recordMatchupPick, loadPersonalMetricsWindow],
   );
 
   const sessionUid = session?.uid ?? null;
@@ -231,6 +350,8 @@ export function App() {
     if (!sessionUid || !sessionRef.current) {
       setActiveLeagueId("lg_demo");
       setSelectedWeek(3);
+      setDemoOptIn(false);
+      setWorkspaceLoading(false);
       setLiveLeagues([]);
       setLiveDetail(null);
       setLiveMatchups(null);
@@ -238,15 +359,26 @@ export function App() {
       setLiveInvites([]);
       setLiveTokens([]);
       setLiveAllyPicks({});
+      setPersonalMetrics([]);
+      setPersonalWorkouts([]);
+      setMetricsRange(null);
       setFreshTokenSecret(null);
       setFreshInviteCode(null);
       return;
     }
+    setPendingJoinTeamName((prev) =>
+      prev.trim() ? prev : (sessionRef.current?.displayName ?? ""),
+    );
     setFreshTokenSecret(null);
     setFreshInviteCode(null);
-    void refreshLiveWorkspace(sessionRef.current).catch((err: unknown) => {
-      setBannerError(err instanceof Error ? err.message : "Failed to load leagues.");
-    });
+    setWorkspaceLoading(true);
+    void refreshLiveWorkspace(sessionRef.current)
+      .catch((err: unknown) => {
+        setBannerError(err instanceof Error ? err.message : "Failed to load leagues.");
+      })
+      .finally(() => {
+        setWorkspaceLoading(false);
+      });
   }, [sessionUid, refreshLiveWorkspace]);
 
   const demoDetail = getDemoLeagueDetail(demoState);
@@ -301,9 +433,11 @@ export function App() {
     }
     setBusy(true);
     try {
-      const nextSession = await signInWithGooglePopup(serverConfig.firebase);
-      setSession(nextSession);
-      setBannerSuccess(`Signed in as ${nextSession.displayName}.`);
+      const nextSession = await signInWithGoogle(serverConfig.firebase);
+      if (nextSession) {
+        setSession(nextSession);
+        setBannerSuccess(`Signed in as ${nextSession.displayName}.`);
+      }
     } catch (err) {
       const formatted = formatAuthErrorWithFallback(err);
       setBannerError(formatted.message);
@@ -315,16 +449,25 @@ export function App() {
 
   async function handleSignOut() {
     clearAlerts();
-    if (serverConfig?.firebase) {
-      await signOutGoogle(serverConfig.firebase);
+    try {
+      if (serverConfig?.firebase) {
+        await signOutGoogle(serverConfig.firebase);
+      }
+    } catch {
+      // Clear local session even if remote revoke/sign-out fails cleanly.
+    } finally {
+      setSession(null);
+      setDemoOptIn(false);
+      setActiveLeagueId("lg_demo");
+      setSelectedWeek(3);
+      setLiveAllyPicks({});
+      setFreshTokenSecret(null);
+      setFreshInviteCode(null);
+      setPendingJoinTeamName("");
+      setLaunchpadJoinCode("");
+      dismissPendingInvite();
+      setBannerSuccess("Signed out. Switched back to Interactive Demo Mode.");
     }
-    setSession(null);
-    setActiveLeagueId("lg_demo");
-    setSelectedWeek(3);
-    setLiveAllyPicks({});
-    setFreshTokenSecret(null);
-    setFreshInviteCode(null);
-    setBannerSuccess("Signed out. Switched back to Interactive Demo Mode.");
   }
 
   async function handleSelectWeek(nextWeek: number) {
@@ -416,13 +559,26 @@ export function App() {
     zone2Minutes: number;
     activeMinutes: number;
     workoutMinutes: number;
+    vo2Max?: number | undefined;
+    restingHr?: number | undefined;
+    clearManualWorkoutDates?: string[] | undefined;
   }) {
     clearAlerts();
     setBusy(true);
     try {
-      if (isLiveAuthenticated && session) {
+      const saveLiveAccount = session !== null && (!demoOptIn || activeLeagueId !== "lg_demo");
+      if (saveLiveAccount && session) {
         const token = await session.getToken();
+        const tz = isLiveAuthenticated
+          ? effectiveDetail.league.timezone
+          : typeof Intl !== "undefined"
+            ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+            : "America/Los_Angeles";
         const durationSec = Math.round(payload.workoutMinutes * 60);
+        const clearDates =
+          payload.clearManualWorkoutDates && payload.clearManualWorkoutDates.length > 0
+            ? payload.clearManualWorkoutDates
+            : [payload.localDate];
         await ingestDailyMetrics(token, {
           localDate: payload.localDate,
           source: "manual",
@@ -430,33 +586,33 @@ export function App() {
           sleepMinutes: payload.sleepMinutes,
           zone2Minutes: payload.zone2Minutes,
           activeMinutes: payload.activeMinutes,
+          ...(payload.vo2Max !== undefined ? { vo2Max: payload.vo2Max } : {}),
+          ...(payload.restingHr !== undefined ? { restingHr: payload.restingHr } : {}),
           ...(durationSec > 0
             ? {
                 workouts: [
                   {
                     externalId: `manual-${payload.localDate}`,
                     type: "Manual Activity",
-                    startedAt: localDateTimeToUtcIso(
-                      payload.localDate,
-                      12,
-                      0,
-                      0,
-                      effectiveDetail.league.timezone,
-                    ),
+                    startedAt: localDateTimeToUtcIso(payload.localDate, 12, 0, 0, tz),
                     durationSec,
                   },
                 ],
               }
-            : {}),
+            : { clearManualWorkoutDates: clearDates }),
         });
-        await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+        if (isLiveAuthenticated) {
+          await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+        } else {
+          await loadPersonalMetricsWindow(token, tz);
+        }
       } else {
         const next = applyDemoManualMetrics(demoState, payload);
         setDemoState(next);
       }
-      setBannerSuccess(`Logged manual metrics for ${payload.localDate}. Box score updated.`);
+      setBannerSuccess(`Logged metrics for ${payload.localDate}. Box score & ledger updated.`);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Failed to save metrics.");
+      setBannerError(err instanceof Error ? err.message : "Failed to submit metrics.");
     } finally {
       setBusy(false);
     }
@@ -505,9 +661,11 @@ export function App() {
     setFreshInviteCode(null);
     setActiveLeagueId(leagueId);
     if (leagueId === "lg_demo" || !session) {
+      setDemoOptIn(leagueId === "lg_demo" && session !== null);
       setSelectedWeek(3);
       return;
     }
+    setDemoOptIn(false);
     setBusy(true);
     try {
       await refreshLiveWorkspace(session, leagueId, undefined, includeProvisional);
@@ -521,6 +679,7 @@ export function App() {
   async function handleCreateLeague(payload: {
     name: string;
     timezone: string;
+    seasonStartDate?: string | undefined;
     totalWeeks: number;
     regularSeasonWeeks: number;
     statCorrectionHours: number;
@@ -536,6 +695,7 @@ export function App() {
     try {
       const token = await session.getToken();
       const created = await createPrivateLeague(token, payload);
+      setDemoOptIn(false);
       await refreshLiveWorkspace(session, created.league.leagueId, 1, includeProvisional);
       setActiveTab("matchup");
       setBannerSuccess(`Created private league "${created.league.name}".`);
@@ -548,7 +708,31 @@ export function App() {
     }
   }
 
-  async function handleJoinByCode(inviteCode: string): Promise<boolean> {
+  function dismissPendingInvite() {
+    setPendingJoinCode(null);
+    setInvitePreview(null);
+    try {
+      window.sessionStorage.removeItem(PENDING_JOIN_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors in restricted browsing modes.
+    }
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("join")) {
+          url.searchParams.delete("join");
+          window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+        }
+      } catch {
+        // Ignore history errors.
+      }
+    }
+  }
+
+  async function handleJoinByCode(
+    inviteCode: string,
+    customDisplayName?: string,
+  ): Promise<boolean> {
     if (!session) {
       void handleSignIn();
       return false;
@@ -557,16 +741,162 @@ export function App() {
     setBusy(true);
     try {
       const token = await session.getToken();
-      const joined = await joinPrivateLeague(
-        token,
-        inviteCode,
-        session.displayName !== "Manager" ? session.displayName : undefined,
-      );
+      const fallbackName = session.displayName !== "Manager" ? session.displayName : undefined;
+      const resolvedDisplayName = customDisplayName?.trim() || fallbackName;
+      const joined = await joinPrivateLeague(token, inviteCode, resolvedDisplayName);
+      setDemoOptIn(false);
+      if (pendingJoinCode && pendingJoinCode === inviteCode.trim()) {
+        dismissPendingInvite();
+      }
       await refreshLiveWorkspace(session, joined.league.leagueId, undefined, includeProvisional);
+      setActiveTab("matchup");
       setBannerSuccess(`Joined "${joined.league.name}".`);
       return true;
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Invite code invalid or expired.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleJoinFromPreview() {
+    if (!pendingJoinCode) {
+      return;
+    }
+    await handleJoinByCode(pendingJoinCode, pendingJoinTeamName);
+  }
+
+  async function handleUpdateMyTeamName(displayName: string): Promise<boolean> {
+    if (!session || !isLiveAuthenticated) {
+      return false;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      await updateMyTeamName(token, activeLeagueId, displayName);
+      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+      setBannerSuccess(`Updated team display name to "${displayName}".`);
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to update team name.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateLeagueSettings(
+    payload: UpdateLeagueSettingsPayload,
+  ): Promise<boolean> {
+    if (!session || !isLiveAuthenticated) {
+      return false;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      await updateLeagueSettings(token, activeLeagueId, payload);
+      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+      setBannerSuccess("Saved pre-season league settings.");
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to update league settings.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLockSchedule() {
+    if (!session || !isLiveAuthenticated) {
+      return;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      await lockLeagueSchedule(token, activeLeagueId);
+      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+      setBannerSuccess("Season schedule locked. Matchups are now official.");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not lock schedule.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleMintAndCopyInvite(): Promise<string | null> {
+    if (!session || !isLiveAuthenticated) {
+      return null;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      const minted = await mintInvite(token, activeLeagueId, { maxUses: 12, expiresInHours: 168 });
+      setFreshInviteCode(minted.inviteCode);
+      const shareUrl =
+        typeof window !== "undefined"
+          ? buildJoinShareUrl(window.location.origin, minted.inviteCode)
+          : minted.inviteCode;
+      try {
+        await navigator.clipboard?.writeText(shareUrl);
+      } catch {
+        // Clipboard permission unavailable; user still sees invite code in panel.
+      }
+      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+      setBannerSuccess("Invite link ready and copied for your league.");
+      return shareUrl;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to mint invite link.");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLeaveLeague(): Promise<boolean> {
+    if (!session || !isLiveAuthenticated) {
+      return false;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      await leaveLeague(token, activeLeagueId);
+      setFreshInviteCode(null);
+      setDemoOptIn(false);
+      await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
+      setActiveTab("matchup");
+      setBannerSuccess("Left league.");
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Unable to leave league.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteLeague(): Promise<boolean> {
+    if (!session || !isLiveAuthenticated) {
+      return false;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      await deleteLeague(token, activeLeagueId);
+      setFreshInviteCode(null);
+      setDemoOptIn(false);
+      await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
+      setActiveTab("matchup");
+      setBannerSuccess("Deleted league permanently.");
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Unable to delete league.");
       return false;
     } finally {
       setBusy(false);
@@ -634,7 +964,7 @@ export function App() {
       const minted = await mintSyncToken(token, label);
       setFreshTokenSecret(minted.token);
       setLiveTokens((await listSyncTokens(token)).tokens);
-      setBannerSuccess("Created personal Apple Watch sync token.");
+      setBannerSuccess("Created personal Watch sync token.");
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to create sync token.");
     } finally {
@@ -659,12 +989,134 @@ export function App() {
     }
   }
 
+  async function handleTestSyncToken(syncToken: string): Promise<{
+    ok: boolean;
+    label?: string | undefined;
+    checkedAt?: string | undefined;
+    error?: string | undefined;
+  }> {
+    clearAlerts();
+    setBusy(true);
+    try {
+      const result = await testIngestToken(syncToken.trim());
+      let refreshedTokens = liveTokens;
+      if (session) {
+        const token = await session.getToken();
+        refreshedTokens = (await listSyncTokens(token)).tokens;
+        setLiveTokens(refreshedTokens);
+      }
+      const matchedLabel =
+        refreshedTokens.find((t) => t.tokenId === result.tokenId)?.label ?? "Active Watch Token";
+      setBannerSuccess(`Verified Watch sync token "${matchedLabel}". Automatic sync is connected.`);
+      return { ok: true, label: matchedLabel, checkedAt: result.verifiedAt };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Watch sync token verification failed.";
+      setBannerError(msg);
+      return { ok: false, error: msg };
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImportHealthBatches(batches: ParsedHealthImportBatch[]): Promise<boolean> {
+    clearAlerts();
+    setBusy(true);
+    try {
+      const saveLiveAccount = session !== null && (!demoOptIn || activeLeagueId !== "lg_demo");
+      let totalSnapshots = 0;
+      let totalWorkouts = 0;
+
+      if (saveLiveAccount && session) {
+        const token = await session.getToken();
+        const tz = isLiveAuthenticated
+          ? effectiveDetail.league.timezone
+          : typeof Intl !== "undefined"
+            ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+            : "America/Los_Angeles";
+        for (const batch of batches) {
+          const res = await ingestDailyMetrics(token, {
+            source: batch.source,
+            days: batch.days,
+            ...(batch.workouts && batch.workouts.length > 0 ? { workouts: batch.workouts } : {}),
+          });
+          totalSnapshots += res.snapshotsUpserted;
+          totalWorkouts += res.workoutsUpserted;
+        }
+        if (isLiveAuthenticated) {
+          await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+        } else {
+          await loadPersonalMetricsWindow(token, tz);
+        }
+      } else {
+        let next = demoState;
+        for (const batch of batches) {
+          for (const d of batch.days) {
+            const matchedWorkoutMin =
+              batch.workouts
+                ?.filter((w) => w.startedAt.startsWith(d.localDate))
+                .reduce((acc, w) => acc + Math.round(w.durationSec / 60), 0) ??
+              (d.workoutCount > 0 ? 30 : 0);
+            next = applyDemoManualMetrics(next, {
+              localDate: d.localDate,
+              steps: d.steps,
+              sleepMinutes: d.sleepMinutes,
+              zone2Minutes: d.zone2Minutes,
+              activeMinutes: d.activeMinutes,
+              workoutMinutes: matchedWorkoutMin,
+            });
+            totalSnapshots += 1;
+          }
+          totalWorkouts += batch.workouts?.length ?? 0;
+        }
+        setDemoState(next);
+      }
+      setBannerSuccess(
+        `Imported ${totalSnapshots} day snapshot(s) and ${totalWorkouts} workout(s).`,
+      );
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to import Watch export.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRefreshPersonalMetrics() {
+    if (!session) {
+      return;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      const tz = isLiveAuthenticated
+        ? effectiveDetail.league.timezone
+        : typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+          : "America/Los_Angeles";
+      await loadPersonalMetricsWindow(token, tz);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to refresh personal metrics.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function handleResetDemo() {
     clearAlerts();
     setDemoState(resetDemoState());
     setSelectedWeek(3);
     setBannerSuccess("Reset demo league to initial baseline.");
   }
+
+  const showZeroLeagueLaunchpad =
+    session !== null && !workspaceLoading && liveLeagues.length === 0 && !demoOptIn;
+  const brandSubText = workspaceLoading
+    ? "Loading leagues..."
+    : showZeroLeagueLaunchpad
+      ? "No league joined yet"
+      : effectiveDetail.league.name;
 
   return (
     <div className="app-shell">
@@ -690,7 +1142,7 @@ export function App() {
             </div>
             <div className="brand-text">
               <h1 className="brand-title">Fantasy Fitness</h1>
-              <p className="brand-sub">{effectiveDetail.league.name}</p>
+              <p className="brand-sub">{brandSubText}</p>
             </div>
           </div>
 
@@ -709,7 +1161,7 @@ export function App() {
           </nav>
 
           <div className="header-actions">
-            {!isLiveAuthenticated ? (
+            {!isLiveAuthenticated && !showZeroLeagueLaunchpad ? (
               <button type="button" className="btn btn-dark btn-sm" onClick={handleResetDemo}>
                 <RotateCcw size={14} aria-hidden="true" />
                 Reset Demo
@@ -739,28 +1191,49 @@ export function App() {
           </div>
         </div>
 
-        {!isLiveAuthenticated ? (
+        {!isLiveAuthenticated && !showZeroLeagueLaunchpad ? (
           <div className="demo-strip">
             <div className="demo-strip-inner">
               <span className="stamp-demo">DEMO</span>
               <span>
-                Interactive 16-week sandbox · Sign in with Google above to save private leagues and
-                sync Watch data.
+                Interactive 16-week sandbox ·{" "}
+                {session
+                  ? "Exploring the Demo League."
+                  : "Sign in with Google above to save private leagues and sync Watch data."}
               </span>
+              {session && demoOptIn ? (
+                <button
+                  type="button"
+                  className="btn btn-dark btn-sm"
+                  onClick={() => {
+                    const firstLive = liveLeagues[0];
+                    if (firstLive) {
+                      void handleSelectLeague(firstLive.leagueId);
+                    } else {
+                      setDemoOptIn(false);
+                      setActiveTab("matchup");
+                    }
+                  }}
+                >
+                  {liveLeagues.length > 0 ? "Back to My League" : "Return to Launchpad"}
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}
       </header>
 
-      <ScoreboardTicker
-        selectedWeek={selectedWeek}
-        totalWeeks={effectiveDetail.league.totalWeeks}
-        matchupsData={effectiveMatchups}
-        memberProfiles={effectiveDetail.league.memberProfiles}
-        currentUserId={currentUserId}
-        onSelectWeek={(w) => void handleSelectWeek(w)}
-        onJumpToMatchup={() => setActiveTab("matchup")}
-      />
+      {!showZeroLeagueLaunchpad ? (
+        <ScoreboardTicker
+          selectedWeek={selectedWeek}
+          totalWeeks={effectiveDetail.league.totalWeeks}
+          matchupsData={effectiveMatchups}
+          memberProfiles={effectiveDetail.league.memberProfiles}
+          currentUserId={currentUserId}
+          onSelectWeek={(w) => void handleSelectWeek(w)}
+          onJumpToMatchup={() => setActiveTab("matchup")}
+        />
+      ) : null}
 
       <main className="main-container">
         {bannerError ? (
@@ -785,7 +1258,238 @@ export function App() {
           </div>
         ) : null}
 
-        {activeTab === "matchup" ? (
+        {pendingJoinCode ? (
+          <div className="ticket-wrap">
+            <section className="module" aria-label="League invite ticket">
+              <div className="module-bar">
+                <h2 className="module-bar-title">
+                  <Ticket size={16} aria-hidden="true" />
+                  <span>Private League Invite</span>
+                </h2>
+                <button
+                  type="button"
+                  className="btn btn-dark btn-sm"
+                  onClick={dismissPendingInvite}
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div className="module-body">
+                {invitePreviewLoading ? (
+                  <p className="muted small" style={{ margin: 0 }}>
+                    Verifying invite ticket...
+                  </p>
+                ) : invitePreview?.valid ? (
+                  <>
+                    <div className="ticket-identity">
+                      <div className="ticket-identity-main">
+                        <div>
+                          <h3 className="ticket-league-title">
+                            {invitePreview.leagueName ?? "Private Fantasy Fitness League"}
+                          </h3>
+                          {invitePreview.commissionerName ? (
+                            <p className="muted small" style={{ margin: "2px 0 0" }}>
+                              Commissioner: {invitePreview.commissionerName}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="ticket-count-box tabular">
+                        <span className="ticket-count-num">
+                          {invitePreview.memberCount ?? 1}/{invitePreview.maxMembers ?? 12}
+                        </span>
+                        <span className="ticket-count-label">Managers</span>
+                      </div>
+                    </div>
+
+                    <div className="ticket-specs">
+                      <div className="ticket-spec-tile">
+                        <div className="ticket-spec-k">Roster</div>
+                        <div className="ticket-spec-v tabular">
+                          {invitePreview.memberCount ?? 1} / {invitePreview.maxMembers ?? 12} Joined
+                        </div>
+                      </div>
+                      <div className="ticket-spec-tile">
+                        <div className="ticket-spec-k">Season</div>
+                        <div className="ticket-spec-v tabular">
+                          {invitePreview.totalWeeks ?? 16} Weeks (
+                          {invitePreview.regularSeasonWeeks ?? 13} Reg)
+                        </div>
+                      </div>
+                      <div className="ticket-spec-tile">
+                        <div className="ticket-spec-k">Time Zone</div>
+                        <div className="ticket-spec-v">
+                          {invitePreview.timezone ?? "America/Los_Angeles"}
+                        </div>
+                      </div>
+                      <div className="ticket-spec-tile">
+                        <div className="ticket-spec-k">Kickoff</div>
+                        <div className="ticket-spec-v tabular">
+                          {invitePreview.seasonStartDate ?? "Upcoming Monday"}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="ticket-stub">
+                      {session ? (
+                        <>
+                          <div className="field-group" style={{ flex: "1 1 220px" }}>
+                            <label htmlFor="ticket-team-name" className="field-label">
+                              Team Display Name
+                            </label>
+                            <input
+                              id="ticket-team-name"
+                              type="text"
+                              className="input"
+                              maxLength={40}
+                              value={pendingJoinTeamName}
+                              onChange={(e) => setPendingJoinTeamName(e.target.value)}
+                              placeholder="Your Team Name"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busy}
+                            onClick={() => void handleJoinFromPreview()}
+                          >
+                            Accept Invite & Join League
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span className="muted small">
+                            Sign in with Google to claim your spot in this private league.
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-red"
+                            disabled={busy}
+                            onClick={() => void handleSignIn()}
+                          >
+                            <LogIn size={14} aria-hidden="true" />
+                            Sign In with Google to Join
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    className="ticket-stub"
+                    style={{ borderTop: "none", marginTop: 0, paddingTop: 0 }}
+                  >
+                    <span className="muted small">
+                      {invitePreview?.message ??
+                        "This invite code is invalid, revoked, maxed out, or expired."}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {showZeroLeagueLaunchpad && (activeTab === "matchup" || activeTab === "standings") ? (
+          <section className="launchpad-wrap" aria-label="League onboarding launchpad">
+            <div className="module">
+              <div className="module-bar">
+                <h2 className="module-bar-title">
+                  <Trophy size={16} aria-hidden="true" />
+                  <span>Welcome, {session?.displayName ?? "Manager"} — Season Launchpad</span>
+                </h2>
+              </div>
+              <div className="module-body">
+                <div className="grid-2">
+                  <div className="launchpad-panel">
+                    <h3>Create a Private League</h3>
+                    <p className="muted small" style={{ margin: 0 }}>
+                      Configure your Monday kickoff, 16-week schedule, timezone, and private invite
+                      links for your friends.
+                    </p>
+                    <div>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => setActiveTab("leagues")}
+                      >
+                        Configure New League
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="launchpad-panel join-panel">
+                    <h3>Join with an Invite Code</h3>
+                    <p className="muted small" style={{ margin: 0 }}>
+                      Already got a commissioner link or code? Paste it below to jump straight onto
+                      the roster.
+                    </p>
+                    <form
+                      style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!launchpadJoinCode.trim()) return;
+                        void handleJoinByCode(launchpadJoinCode.trim()).then((ok) => {
+                          if (ok) setLaunchpadJoinCode("");
+                        });
+                      }}
+                    >
+                      <div className="field-group" style={{ flex: "1 1 180px" }}>
+                        <label htmlFor="launchpad-join-code" className="field-label">
+                          Invite code
+                        </label>
+                        <input
+                          id="launchpad-join-code"
+                          type="text"
+                          className="input"
+                          value={launchpadJoinCode}
+                          onChange={(e) => setLaunchpadJoinCode(e.target.value)}
+                          placeholder="ff_inv_..."
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="btn btn-turf"
+                        disabled={busy || !launchpadJoinCode.trim()}
+                      >
+                        Join League
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+              <div className="launchpad-sandbox-bar">
+                <span className="muted small">
+                  Connect your Apple Watch, Garmin, Oura, or Whoop now — or explore the interactive
+                  sandbox first.
+                </span>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setActiveTab("ally-sync")}
+                  >
+                    <Watch size={14} aria-hidden="true" />
+                    Set Up Watch Sync
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-sm"
+                    onClick={() => {
+                      setDemoOptIn(true);
+                      setActiveLeagueId("lg_demo");
+                      setSelectedWeek(3);
+                    }}
+                  >
+                    Try 16-Week Demo Sandbox
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {activeTab === "matchup" && !showZeroLeagueLaunchpad ? (
           <MatchupView
             detail={effectiveDetail}
             matchupsData={effectiveMatchups}
@@ -793,36 +1497,51 @@ export function App() {
             selectedWeek={selectedWeek}
             onSelectWeek={(w) => void handleSelectWeek(w)}
             currentUserId={currentUserId}
+            isDemoSession={!isLiveAuthenticated}
+            freshInviteCode={freshInviteCode}
+            inviteCount={liveInvites.filter((inv) => !inv.revokedAt).length}
             onTriggerIrPass={handleTriggerIrPass}
             onJumpToAllyTab={() => setActiveTab("ally-sync")}
+            onJumpToLeaguesTab={() => setActiveTab("leagues")}
+            onUpdateMyTeamName={handleUpdateMyTeamName}
+            onMintAndCopyInvite={handleMintAndCopyInvite}
+            onLockSchedule={handleLockSchedule}
             busy={busy}
           />
         ) : null}
 
         {activeTab === "ally-sync" ? (
           <AllyAndSyncView
-            key={activeLeagueId}
+            key={`${sessionUid ?? "demo"}:${activeLeagueId}`}
             detail={effectiveDetail}
             matchupsData={effectiveMatchups}
             selectedWeek={selectedWeek}
             currentUserId={currentUserId}
             isDemoSession={!session}
+            inZeroLeagueLaunchpad={showZeroLeagueLaunchpad}
             savedAllyPicksByWeek={savedAllyPicksByWeek}
             playoffMatchups={effectiveStandings.playoffBracket?.matchups}
             onLoadWeekPicks={handleLoadWeekPicks}
             tokens={liveTokens}
             freshTokenSecret={freshTokenSecret}
+            personalMetrics={personalMetrics}
+            personalWorkouts={personalWorkouts}
+            metricsRange={metricsRange}
+            onRefreshPersonalMetrics={handleRefreshPersonalMetrics}
+            onJumpToLeaguesTab={() => setActiveTab("leagues")}
             onSaveAllyPick={handleSaveAllyPick}
             onSubmitManualMetrics={handleSubmitManualMetrics}
             onSimulateWatchSync={handleSimulateWatchSync}
             onMintSyncToken={handleMintSyncToken}
             onRevokeSyncToken={handleRevokeSyncToken}
+            onTestSyncToken={handleTestSyncToken}
+            onImportHealthBatches={handleImportHealthBatches}
             onRequireSignIn={() => void handleSignIn()}
             busy={busy}
           />
         ) : null}
 
-        {activeTab === "standings" ? (
+        {activeTab === "standings" && !showZeroLeagueLaunchpad ? (
           <StandingsView
             standingsData={effectiveStandings}
             includeProvisional={includeProvisional}
@@ -834,7 +1553,7 @@ export function App() {
 
         {activeTab === "leagues" ? (
           <LeaguesView
-            key={activeLeagueId}
+            key={`${sessionUid ?? "demo"}:${activeLeagueId}`}
             leagues={effectiveLeagues}
             activeLeagueId={activeLeagueId}
             detail={effectiveDetail}
@@ -848,6 +1567,11 @@ export function App() {
             onMintInvite={handleMintInvite}
             onRevokeInvite={handleRevokeInvite}
             onPublishRuleset={handlePublishRuleset}
+            onUpdateMyTeamName={handleUpdateMyTeamName}
+            onUpdateLeagueSettings={handleUpdateLeagueSettings}
+            onLockSchedule={handleLockSchedule}
+            onLeaveLeague={handleLeaveLeague}
+            onDeleteLeague={handleDeleteLeague}
             onRequireSignIn={() => void handleSignIn()}
             busy={busy}
           />

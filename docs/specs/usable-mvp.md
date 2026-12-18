@@ -1,7 +1,7 @@
 # Feature Spec: Fantasy Fitness Real-World Usable MVP
 
 - **Slug:** `usable-mvp`
-- **Status:** `In Progress` (`Slice 02/03`)
+- **Status:** `Complete` (`Slice 03/03`)
 - **Milestone:** `Milestone 5 — Real-World Usable MVP`
 - **PR Strategy:** `GitHub Stacked PRs` (`01 -> 03`)
 - **Owner / PR(s):**
@@ -56,4 +56,4 @@ While the broadcast UI and scoring math already work in Interactive Demo Mode, r
 - [x] `POST /api/leagues/invites/preview` hides `leagueId`/`memberUids`/`memberProfiles` and reports `INVITE_REVOKED`, `INVITE_EXPIRED`, and `SCHEDULE_LOCKED` (`apps/api/src/leagues.test.ts`).
 - [x] `POST /api/leagues/:id/lock-schedule` and Ally Flex auto-locking freeze pairings against late joins (`409 SCHEDULE_LOCKED`), while pre-season edit/leave/delete enforce `409 SEASON_ALREADY_STARTED` once active and clean up `memberUids` ACLs (`apps/api/src/leagues.test.ts`, `firebase-store.test.ts`).
 - [x] `PATCH /members/me` rejects `"League Median"` spoofing and non-members (`400`/`403`), and `cheeringForMe` stays empty before `allyPickLockUtc` (`apps/api/src/leagues.test.ts`).
-- [ ] `mvp-helpers.ts` unit tests, `client-contract.test.ts`, Desktop `1280x800` + Mobile `390x844` `browser` QA (`0` console errors, `0` overflow), and live Cloud Run revision readiness pass end-to-end.
+- [x] `mvp-helpers.ts` unit tests, `client-contract.test.ts`, Desktop `1280x800` + Mobile `390x844` `browser` QA (`0` console errors, `0` overflow), and live Cloud Run revision readiness pass end-to-end.

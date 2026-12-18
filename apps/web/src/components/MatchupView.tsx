@@ -1,5 +1,27 @@
-import { LEAGUE_MEDIAN_OPPONENT_ID, type MetricCategory } from "@fantasy-fitness/scoring-engine";
-import { Activity, ShieldAlert, Trophy, Users } from "lucide-react";
+import {
+  DEFAULT_SCORING_RULESET,
+  LEAGUE_MEDIAN_OPPONENT_ID,
+  type MetricCategory,
+} from "@fantasy-fitness/scoring-engine";
+import {
+  Activity,
+  BookOpen,
+  Check,
+  Copy,
+  Lock,
+  ShieldAlert,
+  Sparkles,
+  Trophy,
+  Users,
+  X,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  buildAllyHypeMessage,
+  buildJoinShareUrl,
+  formatLocalDateTime,
+  formatLockCountdown,
+} from "../lib/mvp-helpers.js";
 import type {
   LeagueDetailResponse,
   MatchupsResponse,
@@ -16,8 +38,15 @@ interface MatchupViewProps {
   selectedWeek: number;
   onSelectWeek: (week: number) => void;
   currentUserId: string;
+  isDemoSession: boolean;
+  freshInviteCode: string | null;
+  inviteCount: number;
   onTriggerIrPass: (weekNumber: number) => Promise<void>;
   onJumpToAllyTab: () => void;
+  onJumpToLeaguesTab: () => void;
+  onUpdateMyTeamName: (displayName: string) => Promise<boolean>;
+  onMintAndCopyInvite: () => Promise<string | null>;
+  onLockSchedule: () => Promise<void>;
   busy: boolean;
 }
 
@@ -90,11 +119,47 @@ export function MatchupView({
   selectedWeek,
   onSelectWeek,
   currentUserId,
+  isDemoSession,
+  freshInviteCode,
+  inviteCount,
   onTriggerIrPass,
   onJumpToAllyTab,
+  onJumpToLeaguesTab,
+  onUpdateMyTeamName,
+  onMintAndCopyInvite,
+  onLockSchedule,
   busy,
 }: MatchupViewProps) {
   const profiles = matchupsData.memberProfiles ?? detail.league.memberProfiles;
+  const isCommissioner = detail.league.commissionerUid === currentUserId;
+  const myStoredName = profiles[currentUserId]?.displayName ?? "";
+
+  const [lobbyTeamName, setLobbyTeamName] = useState<string>(myStoredName);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    setLobbyTeamName(myStoredName);
+  }, [myStoredName]);
+
+  useEffect(() => {
+    if (!showRulesModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowRulesModal(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showRulesModal]);
+
+  async function handleCopyText(key: string, text: string) {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      await navigator.clipboard.writeText(text).catch(() => undefined);
+    }
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+  }
   const myMatchup = matchupsData.matchups.find(
     (m) => m.home.userId === currentUserId || m.away.userId === currentUserId,
   );
@@ -367,26 +432,243 @@ export function MatchupView({
         </div>
       </section>
 
-      {matchupsData.schedulePending ? (
-        <section className="module">
+      {matchupsData.schedulePending ||
+      (detail.league.memberUids.length >= 2 &&
+        !detail.league.lockedSchedule?.length &&
+        detail.currentWeekNumber === 0 &&
+        !detail.league.isDemo) ? (
+        <section className="module" aria-label="Pre-season league lobby">
           <div className="module-bar">
-            <h2 className="module-bar-title">Schedule Pending</h2>
+            <h2 className="module-bar-title">
+              <Users size={16} aria-hidden="true" />
+              Pre-Season League Lobby
+            </h2>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <span className="stamp stamp-correcting">PRE-SEASON</span>
+              <span className="module-bar-sub tabular">
+                {detail.league.memberUids.length}/12 ENROLLED
+              </span>
+            </div>
           </div>
+          <div className="module-subbar">
+            <span className="tabular">
+              Week 1 Kickoff: {detail.weeks[0]?.startLocalDate ?? detail.league.seasonStartDate} (
+              {detail.league.timezone})
+            </span>
+            {detail.weeks[0] ? (
+              <span
+                className="stamp stamp-navy tabular"
+                title={formatLocalDateTime(detail.weeks[0].allyPickLockUtc)}
+              >
+                Week 1 Ally {formatLockCountdown(detail.weeks[0].allyPickLockUtc).label}
+              </span>
+            ) : null}
+          </div>
+
           <div className="module-body">
-            <p className="muted" style={{ margin: 0 }}>
-              Invite at least one teammate to generate your head-to-head schedule and activate
-              weekly scoreboard tracking.
-            </p>
+            <div className="lobby-section">
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-end",
+                  justifyContent: "space-between",
+                  gap: "10px",
+                  flexWrap: "wrap",
+                  marginBottom: "10px",
+                }}
+              >
+                <div className="field-group" style={{ flex: "1 1 220px", maxWidth: "360px" }}>
+                  <label className="field-label" htmlFor="lobby-team-name">
+                    Your Team Name
+                  </label>
+                  <input
+                    id="lobby-team-name"
+                    type="text"
+                    className="input"
+                    maxLength={40}
+                    disabled={busy || isDemoSession}
+                    value={lobbyTeamName}
+                    onChange={(e) => setLobbyTeamName(e.target.value)}
+                    placeholder="Coach Display Name"
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={
+                    busy ||
+                    isDemoSession ||
+                    lobbyTeamName.trim().length < 2 ||
+                    lobbyTeamName.trim() === myStoredName
+                  }
+                  onClick={() => void onUpdateMyTeamName(lobbyTeamName.trim())}
+                >
+                  Save Name
+                </button>
+              </div>
+
+              <div className="roster-grid">
+                {detail.league.memberUids.map((uid) => {
+                  const name = getProfileName(profiles, uid);
+                  const isMe = uid === currentUserId;
+                  const isComm = uid === detail.league.commissionerUid;
+                  return (
+                    <div key={uid} className={`roster-tile${isMe ? " is-me" : ""}`}>
+                      <div
+                        style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}
+                      >
+                        <TeamShield userId={uid} displayName={name} size="sm" />
+                        <span
+                          style={{
+                            fontWeight: 700,
+                            fontSize: "0.84rem",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {name}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
+                        {isComm ? <span className="stamp stamp-correcting">COMMISH</span> : null}
+                        {isMe ? <span className="stamp stamp-navy">YOU</span> : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {isCommissioner && !detail.league.isDemo ? (
+              <div className="lobby-section">
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: "1 1 240px" }}>
+                    <div style={{ fontWeight: 700, fontSize: "0.86rem" }}>
+                      Invite Friends with 1-Click Share Link
+                    </div>
+                    <div className="small muted">
+                      {freshInviteCode
+                        ? "Send this link to teammates — shows a live preview before signing in."
+                        : `Active invite links on file: ${inviteCount}. Mint a fresh link to copy or manage in Leagues.`}
+                    </div>
+                    {freshInviteCode && typeof window !== "undefined" ? (
+                      <div className="code-block break-token" style={{ marginTop: "8px" }}>
+                        {buildJoinShareUrl(window.location.origin, freshInviteCode)}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    {freshInviteCode && typeof window !== "undefined" ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() =>
+                          void handleCopyText(
+                            "lobby-invite",
+                            buildJoinShareUrl(window.location.origin, freshInviteCode),
+                          )
+                        }
+                      >
+                        {copiedKey === "lobby-invite" ? (
+                          <Check size={14} aria-hidden="true" />
+                        ) : (
+                          <Copy size={14} aria-hidden="true" />
+                        )}
+                        {copiedKey === "lobby-invite" ? "Copied Link" : "Copy Invite Link"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-turf btn-sm"
+                        disabled={busy}
+                        onClick={() => {
+                          void onMintAndCopyInvite().then((url) => {
+                            if (url) {
+                              void handleCopyText("lobby-invite", url);
+                            }
+                          });
+                        }}
+                      >
+                        <Copy size={14} aria-hidden="true" />
+                        Mint &amp; Copy Invite Link
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={onJumpToLeaguesTab}
+                    >
+                      Manage Invites
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {isCommissioner && !detail.league.isDemo ? (
+              <div className="lobby-section">
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: "0.86rem" }}>
+                      {detail.league.memberUids.length < 2
+                        ? "Need at least 2 enrolled managers to generate Week 1 pairings"
+                        : "Ready to freeze pairings for Week 1 kickoff"}
+                    </div>
+                    <div className="small muted">
+                      Locking the schedule seals head-to-head pairings and prevents late joins.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-red btn-sm"
+                    disabled={busy || detail.league.memberUids.length < 2}
+                    onClick={() => void onLockSchedule()}
+                  >
+                    <Lock size={14} aria-hidden="true" />
+                    Lock Week 1 Schedule
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </section>
-      ) : !myMatchup || !mySide || !oppSide ? (
+      ) : null}
+
+      {matchupsData.schedulePending ? null : !myMatchup || !mySide || !oppSide ? (
         <>
           <section className="module">
             <div className="module-bar">
               <h2 className="module-bar-title">Bye Week / No Active Matchup</h2>
-              <button type="button" className="btn btn-dark btn-sm" onClick={onJumpToAllyTab}>
-                Ally Flex & Watch Sync
-              </button>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-dark btn-sm"
+                  onClick={() => setShowRulesModal(true)}
+                >
+                  <BookOpen size={14} aria-hidden="true" />
+                  Scoring Rules
+                </button>
+                <button type="button" className="btn btn-dark btn-sm" onClick={onJumpToAllyTab}>
+                  Ally Flex & Watch Sync
+                </button>
+              </div>
             </div>
             <div className="module-body">
               <p className="muted" style={{ margin: 0 }}>
@@ -413,8 +695,34 @@ export function MatchupView({
                 <span className="stamp stamp-dark tabular">
                   Rules v{matchupsData.rulesetVersion ?? detail.league.activeRulesetVersion}
                 </span>
+                {matchupsData.window
+                  ? (() => {
+                      const countdown = formatLockCountdown(matchupsData.window.allyPickLockUtc);
+                      return (
+                        <span
+                          className={
+                            countdown.locked
+                              ? "stamp stamp-dark tabular"
+                              : "stamp stamp-correcting tabular"
+                          }
+                          title={`Ally Flex lock: ${formatLocalDateTime(matchupsData.window.allyPickLockUtc)}`}
+                        >
+                          <Lock size={11} aria-hidden="true" style={{ marginRight: "4px" }} />
+                          {countdown.locked ? "Ally Picks Locked" : `Ally ${countdown.label}`}
+                        </span>
+                      );
+                    })()
+                  : null}
               </div>
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-dark btn-sm"
+                  onClick={() => setShowRulesModal(true)}
+                >
+                  <BookOpen size={14} aria-hidden="true" />
+                  Scoring Rules
+                </button>
                 <button type="button" className="btn btn-dark btn-sm" onClick={onJumpToAllyTab}>
                   Set Ally Flex
                 </button>
@@ -431,6 +739,77 @@ export function MatchupView({
                 ) : null}
               </div>
             </div>
+
+            {(() => {
+              const hypeMessage =
+                mySide.allyFlex.valid &&
+                mySide.allyFlex.targetUserId &&
+                mySide.allyFlex.metricCategory
+                  ? buildAllyHypeMessage({
+                      targetName: getProfileName(profiles, mySide.allyFlex.targetUserId),
+                      metricLabel: CATEGORY_SHORT[mySide.allyFlex.metricCategory],
+                      leagueName: detail.league.name,
+                      weekNumber: selectedWeek,
+                    })
+                  : `WEEK ${selectedWeek} MATCHUP (${detail.league.name}): ${myDisplayName} (${formatPoints(mySide.totalPoints)}) vs ${oppDisplayName} (${formatPoints(oppSide.totalPoints)})!`;
+              const cheerList = matchupsData.cheeringForMe ?? [];
+              return (
+                <>
+                  <div className="module-subbar">
+                    <span className="small tabular">
+                      {matchupsData.window
+                        ? `Ally lock (${detail.league.timezone}): ${formatLocalDateTime(matchupsData.window.allyPickLockUtc)}`
+                        : "H2H Weekly Matchup"}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void handleCopyText("hype", hypeMessage)}
+                    >
+                      {copiedKey === "hype" ? (
+                        <Check size={14} aria-hidden="true" />
+                      ) : (
+                        <Copy size={14} aria-hidden="true" />
+                      )}
+                      {copiedKey === "hype" ? "Copied Hype" : "Copy Hype Text"}
+                    </button>
+                  </div>
+
+                  {cheerList.length > 0 ? (
+                    <section
+                      className="cheer-strip"
+                      aria-label="Managers cheering for your metrics"
+                    >
+                      <div className="cheer-chips">
+                        <Sparkles size={15} color="#B45309" aria-hidden="true" />
+                        <span className="stamp stamp-correcting">CHEER SQUAD</span>
+                        <span className="small" style={{ fontWeight: 600 }}>
+                          Rooting for your week:
+                        </span>
+                        {cheerList.map((entry) => {
+                          const pickerName = getProfileName(profiles, entry.pickerId);
+                          return (
+                            <span
+                              key={`${entry.pickerId}_${entry.metricCategory}`}
+                              className="cheer-chip"
+                            >
+                              <TeamShield
+                                userId={entry.pickerId}
+                                displayName={pickerName}
+                                size="sm"
+                              />
+                              <span>
+                                {pickerName} · {CATEGORY_SHORT[entry.metricCategory]}
+                              </span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ) : null}
+                </>
+              );
+            })()}
 
             <div className="matchup-banner">
               <div className="scoreboard-hero">
@@ -672,6 +1051,174 @@ export function MatchupView({
           </div>
         </>
       )}
+
+      {showRulesModal ? (
+        <div className="modal-backdrop">
+          <button
+            type="button"
+            className="modal-scrim-close"
+            aria-label="Close scoring rules modal"
+            onClick={() => setShowRulesModal(false)}
+          />
+          <section
+            className="modal-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="scoring-rules-title"
+          >
+            <div className="module-bar">
+              <h2 id="scoring-rules-title" className="module-bar-title">
+                <BookOpen size={16} aria-hidden="true" />
+                Scoring Rules &amp; Weekly Caps · v
+                {matchupsData.rulesetVersion ?? detail.league.activeRulesetVersion}
+              </h2>
+              <button
+                type="button"
+                className="btn btn-dark btn-sm"
+                aria-label="Close scoring rules"
+                onClick={() => setShowRulesModal(false)}
+              >
+                <X size={14} aria-hidden="true" />
+                Close
+              </button>
+            </div>
+            <div className="modal-body">
+              {(() => {
+                const targetVersion =
+                  matchupsData.rulesetVersion ?? detail.league.activeRulesetVersion;
+                const rules =
+                  detail.rulesets.find((r) => r.version === targetVersion)?.ruleset ??
+                  detail.rulesets[detail.rulesets.length - 1]?.ruleset ??
+                  DEFAULT_SCORING_RULESET;
+                const sleepSweetMinH = (rules.sleepSweetSpotMinMinutes / 60)
+                  .toFixed(1)
+                  .replace(/\.0$/, "");
+                const sleepSweetMaxH = (rules.sleepSweetSpotMaxMinutes / 60)
+                  .toFixed(1)
+                  .replace(/\.0$/, "");
+                return (
+                  <>
+                    <p className="small muted" style={{ marginTop: 0 }}>
+                      Every lineup locks weekly on your league&apos;s {detail.league.timezone}{" "}
+                      Mon–Sun calendar. Real watch sync (<code>Watch</code>) automatically outranks{" "}
+                      <code>Manual</code> and <code>Demo</code> sources.
+                    </p>
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Slot</th>
+                            <th>Category</th>
+                            <th>Formula &amp; Caps</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td>
+                              <span className="slot-tag">STEP</span>
+                            </td>
+                            <td>
+                              <strong>Steps</strong>
+                            </td>
+                            <td className="tabular">
+                              {rules.stepsTier1PerThousand} pt/1k up to{" "}
+                              {rules.stepsTier1Cap.toLocaleString()}, then{" "}
+                              {rules.stepsTier2PerThousand} pt/1k to{" "}
+                              {rules.stepsTier2Cap.toLocaleString()}/day
+                            </td>
+                          </tr>
+                          <tr>
+                            <td>
+                              <span className="slot-tag">SLP</span>
+                            </td>
+                            <td>
+                              <strong>Sleep Recovery</strong>
+                            </td>
+                            <td className="tabular">
+                              {rules.sleepModeratePoints} pts (moderate),{" "}
+                              {rules.sleepSweetSpotPoints} pts ({sleepSweetMinH}–{sleepSweetMaxH}h
+                              sweet spot), {rules.sleepOverMaxPoints} pts (&gt;{sleepSweetMaxH}h)
+                            </td>
+                          </tr>
+                          <tr>
+                            <td>
+                              <span className="slot-tag">Z2</span>
+                            </td>
+                            <td>
+                              <strong>Zone 2 Aerobic</strong>
+                            </td>
+                            <td className="tabular">
+                              {rules.zone2PointsPerMinute} pt/min · weekly cap{" "}
+                              {rules.zone2WeeklyCapMinutes}m
+                            </td>
+                          </tr>
+                          <tr>
+                            <td>
+                              <span className="slot-tag">ACT</span>
+                            </td>
+                            <td>
+                              <strong>Active + Workouts</strong>
+                            </td>
+                            <td className="tabular">
+                              {rules.activePointsPerMinute} pt/min (cap{" "}
+                              {rules.activeDailyCapMinutes}
+                              m/day) + {rules.workoutBonusPoints} pts per &gt;=
+                              {rules.workoutBonusMinMinutes}m workout (max{" "}
+                              {rules.workoutBonusDailyCap}/day)
+                            </td>
+                          </tr>
+                          <tr>
+                            <td>
+                              <span className="slot-tag">STRK</span>
+                            </td>
+                            <td>
+                              <strong>Consistency Streak</strong>
+                            </td>
+                            <td className="tabular">
+                              +{rules.consistencyWeeklyBonus} pts at &gt;=
+                              {rules.consistencyDaysThreshold} days/wk with &gt;=
+                              {rules.consistencyMinActiveMinutes}m active or{" "}
+                              {rules.consistencyMinSteps.toLocaleString()} steps
+                            </td>
+                          </tr>
+                          <tr>
+                            <td>
+                              <span className="slot-tag">CRDO</span>
+                            </td>
+                            <td>
+                              <strong>Cardio Trend</strong>
+                            </td>
+                            <td className="tabular">
+                              +{rules.cardioTrendWeeklyBonus} pts/wk when VO2 Max / RHR improves vs
+                              your 28-day baseline
+                            </td>
+                          </tr>
+                          <tr>
+                            <td>
+                              <span className="slot-tag is-flex">FLEX</span>
+                            </td>
+                            <td>
+                              <strong>Ally Flex Draft</strong>
+                            </td>
+                            <td>
+                              Claim 1 category from any teammate other than this week&apos;s
+                              opponent before the Ally lock deadline.
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="small muted" style={{ marginBottom: 0 }}>
+                      Injury Reserve (IR): {detail.league.irPassesPerSeason} pass(es) per season
+                      grants a 70% trailing 4-week floor when active.
+                    </p>
+                  </>
+                );
+              })()}
+            </div>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }
