@@ -1,0 +1,547 @@
+import {
+  buildSeasonWeeks,
+  type DailyMetricSnapshot,
+  DEFAULT_SCORING_RULESET,
+  getMatchupWindowStatus,
+  isLocalDateInWeek,
+  isTimestampInWeek,
+  type ScoringRuleset,
+  validateScoringRuleset,
+  type WorkoutEvent,
+} from "@fantasy-fitness/scoring-engine";
+import { type App, getApps, initializeApp } from "firebase-admin/app";
+import { type Auth, getAuth } from "firebase-admin/auth";
+import { FieldValue, type Firestore, getFirestore } from "firebase-admin/firestore";
+import type { AuthenticatedUser, AuthVerifier } from "./auth.js";
+import type { FirebaseAppConfig } from "./firebase-config.js";
+import {
+  type AllyPickRecord,
+  type ApplyIrOutcome,
+  type AppStore,
+  type CreateNextRulesetParams,
+  type CreateRulesetOutcome,
+  type IngestTargetDates,
+  type IngestTokenRecord,
+  type JoinInviteOutcome,
+  type LeagueInviteRecord,
+  type LeagueRecord,
+  type LeagueRulesetRecord,
+  resolveRulesetForWeek,
+  type StoredMatchupRecord,
+} from "./store.js";
+
+const FIRESTORE_BATCH_SAFE_LIMIT = 450;
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (val !== undefined) {
+      clean[key] = val;
+    }
+  }
+  return clean;
+}
+
+function getOrInitAdminApp(projectId: string): App {
+  const named = getApps().find((a) => a.name === projectId || a.options.projectId === projectId);
+  if (named) {
+    return named;
+  }
+  return initializeApp({ projectId }, projectId);
+}
+
+export class FirebaseAuthVerifier implements AuthVerifier {
+  private readonly auth: Auth;
+
+  constructor(config: Pick<FirebaseAppConfig, "projectId">) {
+    if (!config.projectId) {
+      throw new Error("Firebase projectId is required for FirebaseAuthVerifier.");
+    }
+    const app = getOrInitAdminApp(config.projectId);
+    this.auth = getAuth(app);
+  }
+
+  async verifyUserToken(idToken: string): Promise<AuthenticatedUser | null> {
+    const decoded = await this.auth.verifyIdToken(idToken, true);
+    if (!decoded.uid) {
+      return null;
+    }
+    return {
+      uid: decoded.uid,
+      ...(typeof decoded.email === "string" ? { email: decoded.email } : {}),
+      ...(typeof decoded.name === "string" ? { displayName: decoded.name } : {}),
+    };
+  }
+}
+
+export class FirestoreAppStore implements AppStore {
+  private readonly db: Firestore;
+
+  constructor(
+    config: Pick<FirebaseAppConfig, "projectId" | "firestoreDatabaseId">,
+    dbOverride?: Firestore,
+  ) {
+    if (dbOverride) {
+      this.db = dbOverride;
+      return;
+    }
+    if (!config.projectId) {
+      throw new Error("Firebase projectId is required for FirestoreAppStore.");
+    }
+    const app = getOrInitAdminApp(config.projectId);
+    const databaseId = config.firestoreDatabaseId ?? "fantasy-fitness-db";
+    this.db = getFirestore(app, databaseId);
+  }
+
+  async upsertDailySnapshot(snapshot: DailyMetricSnapshot): Promise<void> {
+    await this.db
+      .collection("dailySnapshots")
+      .doc(snapshot.idempotencyKey)
+      .set(stripUndefined({ ...snapshot }));
+  }
+
+  async upsertWorkout(workout: WorkoutEvent): Promise<void> {
+    await this.db
+      .collection("workouts")
+      .doc(workout.idempotencyKey)
+      .set(stripUndefined({ ...workout }));
+  }
+
+  async listUserSnapshots(userId: string): Promise<DailyMetricSnapshot[]> {
+    const snap = await this.db.collection("dailySnapshots").where("userId", "==", userId).get();
+    return snap.docs.map((doc) => doc.data() as DailyMetricSnapshot);
+  }
+
+  async listUserWorkouts(userId: string): Promise<WorkoutEvent[]> {
+    const snap = await this.db.collection("workouts").where("userId", "==", userId).get();
+    return snap.docs.map((doc) => doc.data() as WorkoutEvent);
+  }
+
+  async listSnapshotsForUsers(userIds: readonly string[]): Promise<DailyMetricSnapshot[]> {
+    const unique = [...new Set(userIds)];
+    if (unique.length === 0) return [];
+    const results: DailyMetricSnapshot[] = [];
+    for (let i = 0; i < unique.length; i += 30) {
+      const chunk = unique.slice(i, i + 30);
+      const snap = await this.db.collection("dailySnapshots").where("userId", "in", chunk).get();
+      for (const doc of snap.docs) {
+        results.push(doc.data() as DailyMetricSnapshot);
+      }
+    }
+    return results;
+  }
+
+  async listWorkoutsForUsers(userIds: readonly string[]): Promise<WorkoutEvent[]> {
+    const unique = [...new Set(userIds)];
+    if (unique.length === 0) return [];
+    const results: WorkoutEvent[] = [];
+    for (let i = 0; i < unique.length; i += 30) {
+      const chunk = unique.slice(i, i + 30);
+      const snap = await this.db.collection("workouts").where("userId", "in", chunk).get();
+      for (const doc of snap.docs) {
+        results.push(doc.data() as WorkoutEvent);
+      }
+    }
+    return results;
+  }
+
+  async isIngestTargetLockedForUser(
+    userId: string,
+    target: IngestTargetDates,
+    nowUtcIso: string,
+  ): Promise<boolean> {
+    const leagues = await this.listLeaguesForUser(userId);
+    for (const league of leagues) {
+      const windows = buildSeasonWeeks({
+        seasonStartDate: league.seasonStartDate,
+        totalWeeks: league.totalWeeks,
+        timeZone: league.timezone,
+        statCorrectionHours: league.statCorrectionHours,
+      });
+      for (const window of windows) {
+        if (getMatchupWindowStatus(window, nowUtcIso) !== "final") {
+          continue;
+        }
+        for (const localDate of target.localDates) {
+          if (isLocalDateInWeek(localDate, window)) {
+            return true;
+          }
+        }
+        for (const ts of target.workoutTimestamps) {
+          if (isTimestampInWeek(ts, window)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  async createIngestToken(record: IngestTokenRecord): Promise<void> {
+    await this.db
+      .collection("ingestTokens")
+      .doc(record.tokenId)
+      .set(stripUndefined({ ...record }));
+  }
+
+  async listIngestTokens(userId: string): Promise<IngestTokenRecord[]> {
+    const snap = await this.db.collection("ingestTokens").where("userId", "==", userId).get();
+    return snap.docs
+      .map((d) => d.data() as IngestTokenRecord)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+  }
+
+  async findActiveIngestTokenByHash(tokenHash: string): Promise<IngestTokenRecord | null> {
+    const snap = await this.db
+      .collection("ingestTokens")
+      .where("tokenHash", "==", tokenHash)
+      .limit(1)
+      .get();
+    const doc = snap.docs[0];
+    if (!doc) {
+      return null;
+    }
+    const record = doc.data() as IngestTokenRecord;
+    return record.revokedAt === undefined ? record : null;
+  }
+
+  async touchIngestToken(tokenId: string, usedAtIso: string): Promise<void> {
+    await this.db.collection("ingestTokens").doc(tokenId).update({ lastUsedAt: usedAtIso });
+  }
+
+  async revokeIngestToken(tokenId: string, userId: string, revokedAtIso: string): Promise<boolean> {
+    const ref = this.db.collection("ingestTokens").doc(tokenId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return false;
+    }
+    const data = snap.data() as IngestTokenRecord;
+    if (data.userId !== userId) {
+      return false;
+    }
+    if (data.revokedAt === undefined) {
+      await ref.update({ revokedAt: revokedAtIso });
+    }
+    return true;
+  }
+
+  async createLeagueWithRuleset(
+    league: LeagueRecord,
+    initialRuleset: LeagueRulesetRecord,
+  ): Promise<void> {
+    const batch = this.db.batch();
+    batch.set(this.db.collection("leagues").doc(league.leagueId), stripUndefined({ ...league }));
+    batch.set(
+      this.db.collection("rulesets").doc(initialRuleset.rulesetId),
+      stripUndefined({ ...initialRuleset }),
+    );
+    await batch.commit();
+  }
+
+  async getLeagueById(leagueId: string): Promise<LeagueRecord | null> {
+    const snap = await this.db.collection("leagues").doc(leagueId).get();
+    return snap.exists ? (snap.data() as LeagueRecord) : null;
+  }
+
+  async listLeaguesForUser(userId: string): Promise<LeagueRecord[]> {
+    const snap = await this.db
+      .collection("leagues")
+      .where("memberUids", "array-contains", userId)
+      .get();
+    return snap.docs
+      .map((d) => d.data() as LeagueRecord)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+  }
+
+  async createLeagueInvite(invite: LeagueInviteRecord): Promise<void> {
+    await this.db
+      .collection("leagueInvites")
+      .doc(invite.tokenHash)
+      .set(stripUndefined({ ...invite }));
+  }
+
+  async listLeagueInvites(leagueId: string): Promise<LeagueInviteRecord[]> {
+    const snap = await this.db.collection("leagueInvites").where("leagueId", "==", leagueId).get();
+    return snap.docs
+      .map((d) => d.data() as LeagueInviteRecord)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+  }
+
+  async revokeLeagueInvite(
+    inviteId: string,
+    leagueId: string,
+    revokedAtIso: string,
+  ): Promise<boolean> {
+    const snap = await this.db
+      .collection("leagueInvites")
+      .where("inviteId", "==", inviteId)
+      .where("leagueId", "==", leagueId)
+      .limit(1)
+      .get();
+    const doc = snap.docs[0];
+    if (!doc) {
+      return false;
+    }
+    const invite = doc.data() as LeagueInviteRecord;
+    if (invite.revokedAt === undefined) {
+      await doc.ref.update({ revokedAt: revokedAtIso });
+    }
+    return true;
+  }
+
+  private async syncMemberAcrossLeagueCollections(leagueId: string, userId: string): Promise<void> {
+    const refsToUpdate: FirebaseFirestore.DocumentReference[] = [];
+    for (const colName of ["rulesets", "allyPicks", "weeklyMatchups"] as const) {
+      const docs = await this.db.collection(colName).where("leagueId", "==", leagueId).get();
+      for (const doc of docs.docs) {
+        refsToUpdate.push(doc.ref);
+      }
+    }
+
+    // Commutative FieldValue.arrayUnion prevents concurrent joins from overwriting peer members,
+    // and chunking <= 450 guarantees safety under Firestore's 500-op WriteBatch limit.
+    for (let i = 0; i < refsToUpdate.length; i += FIRESTORE_BATCH_SAFE_LIMIT) {
+      const chunk = refsToUpdate.slice(i, i + FIRESTORE_BATCH_SAFE_LIMIT);
+      const batch = this.db.batch();
+      for (const ref of chunk) {
+        batch.update(ref, { memberUids: FieldValue.arrayUnion(userId) });
+      }
+      await batch.commit();
+    }
+  }
+
+  async joinLeagueWithInvite(params: {
+    tokenHash: string;
+    userId: string;
+    displayName: string;
+    nowUtcIso: string;
+    maxMembers?: number;
+  }): Promise<JoinInviteOutcome> {
+    const maxMembers = params.maxMembers ?? 12;
+    const inviteRef = this.db.collection("leagueInvites").doc(params.tokenHash);
+
+    const outcome = await this.db.runTransaction<JoinInviteOutcome>(async (tx) => {
+      const inviteSnap = await tx.get(inviteRef);
+      if (!inviteSnap.exists) {
+        return { ok: false, code: "INVITE_INVALID", message: "Invite code is invalid." };
+      }
+      const invite = inviteSnap.data() as LeagueInviteRecord;
+      if (invite.revokedAt !== undefined) {
+        return { ok: false, code: "INVITE_REVOKED", message: "Invite link has been revoked." };
+      }
+      if (Date.parse(params.nowUtcIso) >= Date.parse(invite.expiresAt)) {
+        return { ok: false, code: "INVITE_EXPIRED", message: "Invite link has expired." };
+      }
+
+      const leagueRef = this.db.collection("leagues").doc(invite.leagueId);
+      const leagueSnap = await tx.get(leagueRef);
+      if (!leagueSnap.exists) {
+        return { ok: false, code: "LEAGUE_NOT_FOUND", message: "League no longer exists." };
+      }
+      const league = leagueSnap.data() as LeagueRecord;
+      if (league.memberUids.includes(params.userId)) {
+        return { ok: true, alreadyMember: true, league };
+      }
+      if (invite.usedCount >= invite.maxUses) {
+        return {
+          ok: false,
+          code: "INVITE_EXHAUSTED",
+          message: "Invite link has reached its maximum uses.",
+        };
+      }
+      if (league.memberUids.length >= maxMembers) {
+        return {
+          ok: false,
+          code: "LEAGUE_FULL",
+          message: `League already has the maximum of ${maxMembers} members.`,
+        };
+      }
+
+      const nextMembers = [...league.memberUids, params.userId];
+      const nextProfiles = {
+        ...league.memberProfiles,
+        [params.userId]: { uid: params.userId, displayName: params.displayName },
+      };
+
+      tx.update(inviteRef, { usedCount: invite.usedCount + 1 });
+      tx.update(leagueRef, {
+        memberUids: FieldValue.arrayUnion(params.userId),
+        memberProfiles: nextProfiles,
+        updatedAt: params.nowUtcIso,
+      });
+
+      return {
+        ok: true,
+        alreadyMember: false,
+        league: {
+          ...league,
+          memberUids: nextMembers,
+          memberProfiles: nextProfiles,
+          updatedAt: params.nowUtcIso,
+        },
+      };
+    });
+
+    if (outcome.ok) {
+      // Idempotently ensure memberUids ACLs stay synced even if a prior join retried.
+      await this.syncMemberAcrossLeagueCollections(outcome.league.leagueId, params.userId);
+    }
+
+    return outcome;
+  }
+
+  async listLeagueRulesets(leagueId: string): Promise<LeagueRulesetRecord[]> {
+    const snap = await this.db.collection("rulesets").where("leagueId", "==", leagueId).get();
+    return snap.docs
+      .map((d) => d.data() as LeagueRulesetRecord)
+      .sort((a, b) => a.version - b.version);
+  }
+
+  async createNextLeagueRuleset(params: CreateNextRulesetParams): Promise<CreateRulesetOutcome> {
+    const leagueRef = this.db.collection("leagues").doc(params.leagueId);
+    const rulesetsQuery = this.db.collection("rulesets").where("leagueId", "==", params.leagueId);
+
+    return this.db.runTransaction<CreateRulesetOutcome>(async (tx) => {
+      const leagueSnap = await tx.get(leagueRef);
+      if (!leagueSnap.exists) {
+        return { ok: false, code: "LEAGUE_NOT_FOUND", message: "League not found." };
+      }
+      const league = leagueSnap.data() as LeagueRecord;
+      if (
+        !Number.isInteger(params.effectiveFromWeek) ||
+        params.effectiveFromWeek < 1 ||
+        params.effectiveFromWeek > league.totalWeeks ||
+        params.effectiveFromWeek <= params.currentWeekNumber
+      ) {
+        return {
+          ok: false,
+          code: "IMMUTABLE_PAST_WEEK_RULESET",
+          message: `Cannot modify scoring ruleset for past or in-progress week ${params.effectiveFromWeek}.`,
+        };
+      }
+
+      const existingSnap = await tx.get(rulesetsQuery);
+      const existing = existingSnap.docs
+        .map((d) => d.data() as LeagueRulesetRecord)
+        .sort((a, b) => a.version - b.version);
+      const maxVersion = existing.reduce(
+        (acc, r) => Math.max(acc, r.version),
+        league.activeRulesetVersion,
+      );
+      const nextVersion = maxVersion + 1;
+      const baseRecord = resolveRulesetForWeek(existing, params.effectiveFromWeek);
+
+      const mergedRuleset: ScoringRuleset = {
+        ...(baseRecord?.ruleset ?? DEFAULT_SCORING_RULESET),
+        ...params.rulesetPatch,
+        version: nextVersion,
+      };
+      try {
+        validateScoringRuleset(mergedRuleset);
+      } catch (err) {
+        return {
+          ok: false,
+          code: "INVALID_RULESET",
+          message: err instanceof Error ? err.message : "Invalid ruleset configuration.",
+        };
+      }
+
+      const record: LeagueRulesetRecord = {
+        rulesetId: `${params.leagueId}_v${nextVersion}`,
+        leagueId: params.leagueId,
+        version: nextVersion,
+        effectiveFromWeek: params.effectiveFromWeek,
+        memberUids: [...league.memberUids],
+        ruleset: mergedRuleset,
+        createdByUid: params.createdByUid,
+        createdAt: params.createdAt,
+      };
+
+      const rulesetRef = this.db.collection("rulesets").doc(record.rulesetId);
+      tx.create(rulesetRef, stripUndefined({ ...record }));
+      if (nextVersion > league.activeRulesetVersion) {
+        tx.update(leagueRef, {
+          activeRulesetVersion: nextVersion,
+          updatedAt: params.createdAt,
+        });
+      }
+
+      return { ok: true, record };
+    });
+  }
+
+  async upsertAllyPick(pick: AllyPickRecord): Promise<void> {
+    const pickRef = this.db.collection("allyPicks").doc(pick.pickId);
+    const leagueRef = this.db.collection("leagues").doc(pick.leagueId);
+    await this.db.runTransaction(async (tx) => {
+      const leagueSnap = await tx.get(leagueRef);
+      const liveMembers = leagueSnap.exists
+        ? (leagueSnap.data() as LeagueRecord).memberUids
+        : pick.memberUids;
+      tx.set(pickRef, stripUndefined({ ...pick, memberUids: [...liveMembers] }));
+    });
+  }
+
+  async listAllyPicksForLeague(leagueId: string): Promise<AllyPickRecord[]> {
+    const snap = await this.db.collection("allyPicks").where("leagueId", "==", leagueId).get();
+    return snap.docs.map((d) => d.data() as AllyPickRecord);
+  }
+
+  async applyIrPass(
+    leagueId: string,
+    userId: string,
+    weekNumber: number,
+    nowUtcIso: string,
+  ): Promise<ApplyIrOutcome> {
+    const leagueRef = this.db.collection("leagues").doc(leagueId);
+    return this.db.runTransaction<ApplyIrOutcome>(async (tx) => {
+      const snap = await tx.get(leagueRef);
+      if (!snap.exists) {
+        return { ok: false, code: "LEAGUE_NOT_FOUND" };
+      }
+      const league = snap.data() as LeagueRecord;
+      if (!league.memberUids.includes(userId)) {
+        return { ok: false, code: "FORBIDDEN" };
+      }
+      const existing = league.irUsageByUser[userId] ?? [];
+      if (existing.includes(weekNumber)) {
+        return { ok: false, code: "IR_ALREADY_USED" };
+      }
+      if (existing.length >= league.irPassesPerSeason) {
+        return { ok: false, code: "IR_LIMIT_REACHED" };
+      }
+      const nextUsage = {
+        ...league.irUsageByUser,
+        [userId]: [...existing, weekNumber],
+      };
+      tx.update(leagueRef, { irUsageByUser: nextUsage, updatedAt: nowUtcIso });
+      return {
+        ok: true,
+        league: {
+          ...league,
+          irUsageByUser: nextUsage,
+          updatedAt: nowUtcIso,
+        },
+      };
+    });
+  }
+
+  async upsertWeeklyMatchups(records: readonly StoredMatchupRecord[]): Promise<void> {
+    if (records.length === 0) return;
+    const first = records[0];
+    if (!first) return;
+    const leagueRef = this.db.collection("leagues").doc(first.leagueId);
+    await this.db.runTransaction(async (tx) => {
+      const leagueSnap = await tx.get(leagueRef);
+      const liveMembers = leagueSnap.exists
+        ? (leagueSnap.data() as LeagueRecord).memberUids
+        : first.memberUids;
+      for (const m of records) {
+        tx.set(
+          this.db.collection("weeklyMatchups").doc(m.matchupId),
+          stripUndefined({ ...m, memberUids: [...liveMembers] }),
+        );
+      }
+    });
+  }
+}

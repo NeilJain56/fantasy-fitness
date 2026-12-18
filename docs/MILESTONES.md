@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 3 — Connectors, Private Leagues, Web PWA & Deploy (`in_progress` — `stack/mvp/03-connectors-ingest`)
-- **Next Up:** `stack/mvp/04-leagues-rules` (Private leagues, Firestore Enterprise, & audited rules)
+- **Active Milestone:** Milestone 3 — Connectors, Private Leagues, Web PWA & Deploy (`in_progress` — `stack/mvp/04-leagues-rules`)
+- **Next Up:** `stack/mvp/05-web-mvp-deploy` (ESPN-style Web PWA, browser E2E QA, & Cloud Run deploy)
 
 ---
 
@@ -27,8 +27,8 @@
 
 - [x] Implement pure `packages/scoring-engine` (Steps, Sleep bell curve, Zone 2, Active Mins, Streak, Cardio Trend, Weekly Ally Flex, TZ/DST weeks, League Median, Stat Corrections, Playoffs) (`70c09af`)
 
-## Milestone 3: Connectors, Private Leagues, Web PWA & Deploy (`in_progress` — Slice 3)
+## Milestone 3: Connectors, Private Leagues, Web PWA & Deploy (`in_progress` — Slice 4)
 
-- [x] `stack/mvp/03-connectors-ingest`: Apple Shortcuts webhook + Simulator/Manual + idempotent API ingestion
-- [ ] `stack/mvp/04-leagues-rules`: Private leagues, invites, versioned rulesets, audited `firestore.rules`
+- [x] `stack/mvp/03-connectors-ingest`: Apple Shortcuts webhook + Simulator/Manual + idempotent API ingestion (`d09f796`)
+- [x] `stack/mvp/04-leagues-rules`: Private leagues, invites, versioned rulesets, audited `firestore.rules`
 - [ ] `stack/mvp/05-web-mvp-deploy`: ESPN-style PWA, `browser` E2E QA, and Cloud Run deploy

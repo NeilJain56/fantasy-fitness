@@ -1,0 +1,85 @@
+rules_version = '2';
+
+// Assumed Data Model (Flat Top-Level Collections matching firebase-blueprint.json):
+// - leagues/{leagueId}: memberUids (list[string] <= 12), commissionerUid, memberProfiles (no email/PII), settings, irUsageByUser
+// - leagueInvites/{tokenHash}: server-only invite metadata + SHA-256 tokenHash
+// - rulesets/{rulesetId}: leagueId, version, effectiveFromWeek, memberUids, ruleset
+// - dailySnapshots/{snapshotId}: userId, localDate, source, provenance, steps, sleepMinutes, zone2Minutes, activeMinutes, workoutCount
+// - workouts/{workoutId}: userId, source, externalId, type, startedAt, durationSec, provenance
+// - allyPicks/{pickId}: leagueId, weekNumber, pickerId, targetUserId, opponentUserId, metricCategory, memberUids, lockedAt
+// - weeklyMatchups/{matchupId}: leagueId, weekNumber, memberUids, derived scores (no raw health fields)
+// - ingestTokens/{tokenId}: server-only SHA-256 webhook token metadata
+//
+// Access Matrix (Strict Server-Authoritative Backend Writes via firebase-admin):
+// - All collections: create/update/delete DENIED to all clients (`allow write: if false`).
+// - ingestTokens, leagueInvites, & pre-lock allyPicks: get/list/write DENIED (`allow read, write: if false`; read via verified apps/api endpoints).
+// - dailySnapshots & workouts: get/list ONLY when authenticated owner (`resource.data.userId == request.auth.uid`).
+// - leagues, rulesets, & weeklyMatchups: get/list ONLY when authenticated member (`request.auth.uid in resource.data.memberUids`).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isLeagueMember(data) {
+      return isAuthenticated()
+        && ('memberUids' in data)
+        && data.memberUids is list
+        && request.auth.uid in data.memberUids;
+    }
+
+    function isRecordOwner(data) {
+      return isAuthenticated()
+        && ('userId' in data)
+        && data.userId is string
+        && data.userId == request.auth.uid;
+    }
+
+    match /leagues/{leagueId} {
+      allow get: if resource != null && isLeagueMember(resource.data);
+      allow list: if isLeagueMember(resource.data);
+      allow write: if false;
+    }
+
+    match /rulesets/{rulesetId} {
+      allow get: if resource != null && isLeagueMember(resource.data);
+      allow list: if isLeagueMember(resource.data);
+      allow write: if false;
+    }
+
+    match /weeklyMatchups/{matchupId} {
+      allow get: if resource != null && isLeagueMember(resource.data);
+      allow list: if isLeagueMember(resource.data);
+      allow write: if false;
+    }
+
+    match /dailySnapshots/{snapshotId} {
+      allow get: if resource != null && isRecordOwner(resource.data);
+      allow list: if isRecordOwner(resource.data);
+      allow write: if false;
+    }
+
+    match /workouts/{workoutId} {
+      allow get: if resource != null && isRecordOwner(resource.data);
+      allow list: if isRecordOwner(resource.data);
+      allow write: if false;
+    }
+
+    match /allyPicks/{pickId} {
+      allow read, write: if false;
+    }
+
+    match /leagueInvites/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    match /ingestTokens/{tokenId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,258 @@
+{
+  "entities": {
+    "League": {
+      "title": "Private Fantasy Fitness League",
+      "description": "Invite-only fantasy fitness league configuration, non-PII member display roster, and IR pass usage.",
+      "type": "object",
+      "properties": {
+        "leagueId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "commissionerUid": { "type": "string", "maxLength": 128 },
+        "memberUids": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "type": "string", "maxLength": 128 }
+        },
+        "memberProfiles": {
+          "type": "object",
+          "description": "Map of uid to non-PII displayName for private league scoreboard."
+        },
+        "isDemo": { "type": "boolean" },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "seasonStartDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "totalWeeks": { "type": "number" },
+        "regularSeasonWeeks": { "type": "number" },
+        "statCorrectionHours": { "type": "number" },
+        "activeRulesetVersion": { "type": "number" },
+        "useLeagueMedian": { "type": "boolean" },
+        "irPassesPerSeason": { "type": "number" },
+        "irUsageByUser": {
+          "type": "object",
+          "description": "Map of uid to week numbers where IR pass is activated."
+        },
+        "scheduleSeed": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "leagueId",
+        "name",
+        "commissionerUid",
+        "memberUids",
+        "memberProfiles",
+        "isDemo",
+        "timezone",
+        "seasonStartDate",
+        "totalWeeks",
+        "regularSeasonWeeks",
+        "activeRulesetVersion"
+      ]
+    },
+    "LeagueInvite": {
+      "title": "Server-Only League Invite",
+      "description": "SHA-256 hashed revocable invite record managed strictly by backend API.",
+      "type": "object",
+      "properties": {
+        "inviteId": { "type": "string", "maxLength": 64 },
+        "tokenHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "leagueId": { "type": "string", "maxLength": 64 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "revokedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "inviteId",
+        "tokenHash",
+        "leagueId",
+        "createdByUid",
+        "expiresAt",
+        "maxUses",
+        "usedCount"
+      ]
+    },
+    "RulesetVersion": {
+      "title": "Immutable League Ruleset Version",
+      "description": "Versioned scoring caps and curves scoped to effectiveFromWeek.",
+      "type": "object",
+      "properties": {
+        "rulesetId": { "type": "string", "maxLength": 96 },
+        "leagueId": { "type": "string", "maxLength": 64 },
+        "version": { "type": "number" },
+        "effectiveFromWeek": { "type": "number" },
+        "memberUids": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "type": "string", "maxLength": 128 }
+        },
+        "ruleset": {
+          "type": "object",
+          "description": "Validated ScoringRuleset weights, caps, and bell curves."
+        },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["rulesetId", "leagueId", "version", "effectiveFromWeek", "memberUids", "ruleset"]
+    },
+    "DailyMetricSnapshot": {
+      "title": "Daily Wearable Metric Snapshot",
+      "description": "Owner-private raw wearable metrics keyed by SHA-256(uid, source, localDate).",
+      "type": "object",
+      "properties": {
+        "idempotencyKey": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "source": { "type": "string", "maxLength": 32 },
+        "localDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "steps": { "type": "number" },
+        "sleepMinutes": { "type": "number" },
+        "zone2Minutes": { "type": "number" },
+        "activeMinutes": { "type": "number" },
+        "workoutCount": { "type": "number" },
+        "provenance": { "type": "string", "maxLength": 16 }
+      },
+      "required": ["idempotencyKey", "userId", "source", "localDate", "provenance"]
+    },
+    "WorkoutEvent": {
+      "title": "Workout Event",
+      "description": "Owner-private deduplicated workout event keyed by SHA-256(uid, source, externalId).",
+      "type": "object",
+      "properties": {
+        "idempotencyKey": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "source": { "type": "string", "maxLength": 32 },
+        "externalId": { "type": "string", "maxLength": 256 },
+        "type": { "type": "string", "maxLength": 64 },
+        "startedAt": { "type": "string", "maxLength": 40 },
+        "durationSec": { "type": "number" },
+        "provenance": { "type": "string", "maxLength": 16 }
+      },
+      "required": [
+        "idempotencyKey",
+        "userId",
+        "source",
+        "externalId",
+        "startedAt",
+        "durationSec",
+        "provenance"
+      ]
+    },
+    "AllyFlexPick": {
+      "title": "Weekly Ally Flex Pick",
+      "description": "Server-validated non-opponent teammate metric pick (never exposed directly via Firestore client reads).",
+      "type": "object",
+      "properties": {
+        "pickId": { "type": "string", "maxLength": 160 },
+        "leagueId": { "type": "string", "maxLength": 64 },
+        "weekNumber": { "type": "number" },
+        "pickerId": { "type": "string", "maxLength": 128 },
+        "targetUserId": { "type": "string", "maxLength": 128 },
+        "opponentUserId": { "type": "string", "maxLength": 128 },
+        "metricCategory": { "type": "string", "maxLength": 32 },
+        "memberUids": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "type": "string", "maxLength": 128 }
+        },
+        "lockedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "pickId",
+        "leagueId",
+        "weekNumber",
+        "pickerId",
+        "targetUserId",
+        "metricCategory",
+        "memberUids"
+      ]
+    },
+    "WeeklyMatchup": {
+      "title": "Server-Scored Weekly Matchup Summary",
+      "description": "Derived league-visible weekly point totals (no raw health/sleep records exposed).",
+      "type": "object",
+      "properties": {
+        "matchupId": { "type": "string", "maxLength": 128 },
+        "leagueId": { "type": "string", "maxLength": 64 },
+        "weekNumber": { "type": "number" },
+        "memberUids": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "type": "string", "maxLength": 128 }
+        },
+        "status": { "type": "string", "maxLength": 16 },
+        "homeUserId": { "type": "string", "maxLength": 128 },
+        "awayUserId": { "type": "string", "maxLength": 128 },
+        "homePoints": { "type": "number" },
+        "awayPoints": { "type": "number" },
+        "finalWinnerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "matchupId",
+        "leagueId",
+        "weekNumber",
+        "memberUids",
+        "status",
+        "homeUserId",
+        "awayUserId"
+      ]
+    },
+    "IngestToken": {
+      "title": "Personal Apple Shortcuts Sync Token",
+      "description": "Server-only SHA-256 hashed bearer token metadata for webhook ingestion.",
+      "type": "object",
+      "properties": {
+        "tokenId": { "type": "string", "maxLength": 64 },
+        "tokenHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["tokenId", "tokenHash", "userId", "label", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/leagues/{leagueId}": {
+      "schema": "League",
+      "description": "Private leagues readable only by members; mutated strictly server-side."
+    },
+    "/leagueInvites/{tokenHash}": {
+      "schema": "LeagueInvite",
+      "description": "Server-only revocable invite records; denied to all clients."
+    },
+    "/rulesets/{rulesetId}": {
+      "schema": "RulesetVersion",
+      "description": "Immutable per-version scoring rulesets readable only by league members."
+    },
+    "/dailySnapshots/{snapshotId}": {
+      "schema": "DailyMetricSnapshot",
+      "description": "Raw health snapshots readable only by the owning user."
+    },
+    "/workouts/{workoutId}": {
+      "schema": "WorkoutEvent",
+      "description": "Raw workout events readable only by the owning user."
+    },
+    "/allyPicks/{pickId}": {
+      "schema": "AllyFlexPick",
+      "description": "Weekly Ally Flex picks managed and served strictly by backend API."
+    },
+    "/weeklyMatchups/{matchupId}": {
+      "schema": "WeeklyMatchup",
+      "description": "Server-authoritative derived weekly matchup scores readable by league members."
+    },
+    "/ingestTokens/{tokenId}": {
+      "schema": "IngestToken",
+      "description": "Server-only personal webhook token hashes; denied to all clients."
+    }
+  }
+}
