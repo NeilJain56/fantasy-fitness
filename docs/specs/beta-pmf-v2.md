@@ -1,7 +1,7 @@
 # Feature Spec: Fantasy Fitness Beta-Ready PMF v2 (`beta-pmf`)
 
 - **Slug:** `beta-pmf`
-- **Status:** `In Progress`
+- **Status:** `Implemented`
 - **Milestone:** `Milestone 6 — Beta-Ready PMF Upgrade`
 - **PR Strategy:** `Stacked PRs` (`01` -> `04`)
 - **Owner / PR(s):** Stage 1 Think Tank + Engineering / Design Teams (`stack/beta-pmf/01..04`)
@@ -44,10 +44,10 @@ This stacked upgrade resolves all three issues cleanly on the canonical Web PWA 
 
 ## 5. Fail-if-Broken Test Plan & Acceptance Criteria
 
-- [ ] Field-level merge combines Strava `oauth` workouts/Z2 with Apple Watch `shortcut` steps/sleep, allows `manual` gap-fill of `0` fields tagged `patchedDays`, and still blocks `manual` from overwriting non-zero `oauth`/`shortcut` values (`packages/scoring-engine/src/scoring.test.ts`).
-- [ ] Workout duration & Z2 roll into daily `activeMinutes` / `zone2Minutes`, `sleepOverMaxPoints` defaults to `5`, `SCORING_PRESETS` materially boost lifters/endurance/casual profiles, `computeTrailingCardioBaseline` averages prior 28d `vo2Max`/`restingHr`, and night-shift `dayResetHour` shifts post-midnight activity properly (`packages/scoring-engine/src/scoring.test.ts`, `calendar.test.ts`).
-- [ ] `resolveEffectiveAllyPickForWeek` rolls over prior picks deterministically and sidesteps current-week opponents; `replaceDepartedMemberInSchedule` preserves past weeks while safely pairing humans as `homeUserId` vs `LEAGUE_MEDIAN` (`ally-flex.test.ts`, `schedule.test.ts`, `matchup.test.ts`).
-- [ ] Strava/Fitbit connectors & expanded CSV parsers handle Whoop, Garmin, Fitbit, and Strava exports; OAuth API enforces `state.uid === auth.uid`, nonce replay rejection, AES-GCM encryption at rest, and `503` unconfigured degradation; `/api/ingest/metrics` blocks browser `apple_shortcut` spoofing & `correcting`-window manual edits; `DELETE /api/me/data` purges user records (`connectors.test.ts`, `ingest.test.ts`).
-- [ ] `firestore.rules` scores `>= 4/5` via `firebase-rules-auditor` and denies client access to `oauthConnections`, `oauthStateNonces`, and cross-league `leagueMessages`.
-- [ ] `GET /matchups` performs zero redundant Firestore writes; `IR Pass` rejects `"correcting"` (`409 IR_WINDOW_CLOSED`), averages own points, and previews Week-1 median fallback; mid-season drop preserves historical scores; social chat & reaction toggles enforce membership ACLs (`leagues.test.ts`, `firebase-store.test.ts`).
-- [ ] Web PWA passes unit/contract checks, Desktop (`1280x800`) + Mobile (`390x844`) `browser` QA (`0` console errors, `0` horizontal overflow, Matchup Hero above mobile fold, semantic box-score table, modal focus trap, tab scroll reset), and 4-lens Reviewing Swarm `APPROVE`.
+- [x] Field-level merge combines Strava `oauth` workouts/Z2 with Apple Watch `shortcut` steps/sleep, allows `manual` gap-fill of `0` fields tagged `patchedDays`, and still blocks `manual` from overwriting non-zero `oauth`/`shortcut` values (`packages/scoring-engine/src/scoring.test.ts`, PR #22).
+- [x] Workout duration & Z2 roll into daily `activeMinutes` / `zone2Minutes`, `sleepOverMaxPoints` defaults to `5`, `SCORING_PRESETS` materially boost lifters/endurance/casual profiles, `computeTrailingCardioBaseline` averages prior 28d `vo2Max`/`restingHr`, and night-shift `dayResetHour` shifts post-midnight activity properly (`packages/scoring-engine/src/scoring.test.ts`, `calendar.test.ts`, PR #22).
+- [x] `resolveEffectiveAllyPickForWeek` rolls over prior picks deterministically and sidesteps current-week opponents; `replaceDepartedMemberInSchedule` preserves past weeks while safely pairing humans as `homeUserId` vs `LEAGUE_MEDIAN` (`ally-flex.test.ts`, `schedule.test.ts`, `matchup.test.ts`, PR #22).
+- [x] Strava/Fitbit connectors & expanded CSV parsers handle Whoop, Garmin, Fitbit, and Strava exports; OAuth API enforces `state.uid === auth.uid`, nonce replay rejection, AES-GCM encryption at rest, and `503` unconfigured degradation; `/api/ingest/metrics` blocks browser `apple_shortcut` spoofing & `correcting`-window manual edits; `DELETE /api/me/data` purges user records (`connectors.test.ts`, `ingest.test.ts`, `oauth.test.ts`, PR #23).
+- [x] `firestore.rules` scores `5/5` via `firebase-rules-auditor` and denies client access to `oauthConnections`, `oauthStateNonces`, and cross-league `leagueMessages` (deployed in Slice 02).
+- [x] `GET /matchups` performs zero redundant Firestore writes; `IR Pass` rejects `"correcting"` (`409 IR_WINDOW_CLOSED`), averages own points, and previews Week-1 median fallback; mid-season drop preserves historical scores; social chat & reaction toggles enforce membership ACLs (`leagues.test.ts`, `firebase-store.test.ts`, PR #24).
+- [x] Web PWA passes unit/contract checks (`18` files, `131` tests), Desktop (`1280x800`) + Mobile (`390x844`) `browser` QA (`0` console errors, `0` horizontal overflow, Matchup Hero above mobile fold, semantic box-score table, modal focus trap, tab scroll reset), and 4-lens Reviewing Swarm `APPROVE` (Slice 04).

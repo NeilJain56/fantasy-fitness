@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 6 — Beta-Ready PMF v2 Upgrade (`in progress` — Slice 03/04 `stack/beta-pmf/03-league-social-roster-and-scoring-api`)
+- **Active Milestone:** Milestone 6 — Beta-Ready PMF v2 Upgrade (`in progress` — Slice 04/04 `stack/beta-pmf/04-web-onboarding-social-and-a11y-polish`)
 - **Latest Production Release:** Fantasy Fitness Real-World Usable MVP (`PR #19`–`#21`, `3e213a0`) on `main` + live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`)
 
 ---
@@ -43,4 +43,11 @@
 
 - [x] `stack/usable-mvp/01-connectors-sync` (PR #19 `5559ba8`): Health Auto Export webhook connector (`512 KiB`), CSV/JSON `parseHealthImportText`, `POST /api/ingest/test`, and `clearManualWorkoutDates`
 - [x] `stack/usable-mvp/02-league-lifecycle` (PR #20 `c503d96`): Public unauthenticated invite preview, deterministic `lockedSchedule` protection, pre-season team/league editing, leave/delete ACL cleanup, post-lock `cheeringForMe` metadata, and Starter-Tier Firestore write guard
-- [x] `stack/usable-mvp/03-web-usable-mvp`: Mobile redirect auth fallback, `/?join=<code>` invite ticket, 0-league Launchpad, Pre-Season League Lobby, wired `GET /api/me/metrics` 7-day ledger, 3-path Watch onboarding selector (Apple Watch, iPhone Apple Health bridge, Android/Web backfill), Sleep `hrs/min` + VO2/RHR, Ally countdown + Cheer Squad + Scoring Rules modal, Monday start picker + timezone selector, and live Cloud Run redeploy
+- [x] `stack/usable-mvp/03-web-usable-mvp` (PR #21 `3e213a0`): Mobile redirect auth fallback, `/?join=<code>` invite ticket, 0-league Launchpad, Pre-Season League Lobby, wired `GET /api/me/metrics` 7-day ledger, 3-path Watch onboarding selector (Apple Watch, iPhone Apple Health bridge, Android/Web backfill), Sleep `hrs/min` + VO2/RHR, Ally countdown + Cheer Squad + Scoring Rules modal, Monday start picker + timezone selector, and live Cloud Run redeploy
+
+## Milestone 6: Beta-Ready PMF v2 Upgrade (`PR #22..#24 + Slice 04` — awaiting Cloud Run redeploy)
+
+- [x] `stack/beta-pmf/01-scoring-v2-merge-and-integrity` (PR #22 `2942175`): `ADR-0002`, `beta-pmf-v2` spec, scoring presets (`balanced`, `strength`, `endurance`, `casual`), humane `>9h` sleep, field-level merge + `SyncTrustSummary`, 28d `CardioBaseline`, shift `dayResetHour`, `autoRolloverAllyFlex`, IR median fallback, mid-season `replaceDepartedMemberInSchedule`
+- [x] `stack/beta-pmf/02-oauth-connectors-and-csv-parsers` (PR #23 `6afa42f` + `firestore.rules` `5/5`): Strava & Fitbit OAuth2/PKCE + AES-256-GCM storage, Whoop/Garmin/Fitbit/Strava CSV parsers, browser `apple_shortcut` spoof lock, Sunday-midnight manual lock, `DELETE /api/me/data`
+- [x] `stack/beta-pmf/03-league-social-roster-and-scoring-api` (PR #24 `5d6b3a2`): Zero write-on-GET quota hardening, `leagueMessages` chat & reactions API, presets/24-cap/`Redemption Cup`/member TZ/shift API, trailing CRDO baseline, IR Sunday lock + preview + fallback, transactional mid-season drop/replace
+- [x] `stack/beta-pmf/04-web-onboarding-social-and-a11y-polish`: 3-Door Gear Hub + 1-Tap Studio Check-In, Locker Room Chat, 9:16 Share Card PNG, `.ics` Sunday Lock reminders, presets & shift prefs UI, WebView warning, mobile fold compaction, a11y modals/tables/scroll-reset, Privacy modal (`4/4 APPROVE`, `131` tests)

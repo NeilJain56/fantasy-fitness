@@ -1,25 +1,39 @@
 import { getLocalDateInTimeZone } from "@fantasy-fitness/scoring-engine";
 import { describe, expect, it } from "vitest";
 import {
+  applyDemoIrPass,
   applyDemoManualMetrics,
   applyDemoWatchSim,
   DEMO_USER_ID,
+  deleteDemoMessage,
+  getDemoIrPreview,
   getDemoLeagueDetail,
   getDemoMatchups,
+  getDemoMessages,
   getDemoStandings,
   loadDemoState,
+  postDemoMessage,
+  publishDemoRuleset,
   saveDemoAllyPick,
+  toggleDemoMessageReaction,
 } from "./demo-engine.js";
 import { getCanonicalLocalhostUrl } from "./firebase.js";
 
 describe("Frontend Demo Engine & Auth Helpers", () => {
-  it("toggles live provisional week scores cleanly in standings", () => {
+  it("toggles live provisional week scores cleanly in standings and uses Redemption Cup brackets", () => {
     const state = loadDemoState();
     const finalizedOnly = getDemoStandings(state, false);
     const withLiveWeek = getDemoStandings(state, true);
 
     expect(finalizedOnly.standings).toHaveLength(6);
     expect(withLiveWeek.standings).toHaveLength(6);
+    expect(finalizedOnly.consolationBracketName).toBe("Redemption Cup");
+    expect(
+      finalizedOnly.playoffBracket?.matchups.some((m) => m.label.includes("Redemption Cup")),
+    ).toBe(true);
+    expect(
+      finalizedOnly.playoffBracket?.matchups.some((m) => m.label.includes("Toilet Bowl")),
+    ).toBe(false);
 
     const myFinal = finalizedOnly.standings.find((s) => s.userId === DEMO_USER_ID);
     const myLive = withLiveWeek.standings.find((s) => s.userId === DEMO_USER_ID);
@@ -140,5 +154,65 @@ describe("Frontend Demo Engine & Auth Helpers", () => {
       .find((s) => s.userId === DEMO_USER_ID);
     const row = mySide?.ownBreakdown?.dailyBreakdowns.find((d) => d.localDate === targetDate);
     expect(row?.provenance).toBe("simulator");
+  });
+
+  it("computes Demo IR preview from trailing own points and handles Locker Room chat & preset rulesets", () => {
+    const state = loadDemoState();
+    const preview = getDemoIrPreview(state, 3);
+    expect(preview.weekNumber).toBe(3);
+    expect(preview.projectedFloorPoints).toBeGreaterThan(0);
+    expect(preview.remainingPasses).toBe(1);
+
+    const posted = postDemoMessage(state, "Demo Locker check-in!", 3);
+    const msgs = getDemoMessages(posted, 3);
+    const created = msgs.find((m) => m.body === "Demo Locker check-in!");
+    expect(created).toBeDefined();
+
+    if (created) {
+      const reacted = toggleDemoMessageReaction(posted, created.messageId, "🔥");
+      const updated = getDemoMessages(reacted, 3).find((m) => m.messageId === created.messageId);
+      expect(updated?.reactions["🔥"]).toContain(DEMO_USER_ID);
+
+      // Toggling the same reaction off removes the user cleanly and drops empty buckets.
+      const unReacted = toggleDemoMessageReaction(reacted, created.messageId, "🔥");
+      const cleared = getDemoMessages(unReacted, 3).find((m) => m.messageId === created.messageId);
+      expect(cleared?.reactions["🔥"]).toBeUndefined();
+
+      expect(() => toggleDemoMessageReaction(reacted, created.messageId, "🤣" as "🔥")).toThrow(
+        /Unsupported reaction emoji/,
+      );
+
+      const deleted = deleteDemoMessage(unReacted, created.messageId);
+      expect(getDemoMessages(deleted, 3).some((m) => m.messageId === created.messageId)).toBe(
+        false,
+      );
+    }
+
+    // Negative chat validation bounds
+    expect(() => postDemoMessage(state, "   ", 3)).toThrow(/between 1 and 280/);
+    expect(() => postDemoMessage(state, "x".repeat(281), 3)).toThrow(/between 1 and 280/);
+
+    const switched = publishDemoRuleset(state, 4, {}, "endurance");
+    expect(switched.scoringPreset).toBe("endurance");
+    expect(switched.rulesets[switched.rulesets.length - 1]?.ruleset.zone2WeeklyCapMinutes).toBe(
+      360,
+    );
+    // Rulesets cannot target current/past weeks or beyond season length
+    expect(() => publishDemoRuleset(state, 3, {})).toThrow(/upcoming weeks/);
+    expect(() => publishDemoRuleset(state, 17, {})).toThrow(/upcoming weeks/);
+
+    // Demo IR pass applies 70% trailing floor cleanly, and rejects finalized or duplicate weeks / >1 per season
+    const afterIr = applyDemoIrPass(state, 3);
+    expect(afterIr.irWeeks).toEqual([3]);
+    const irMatchups = getDemoMatchups(afterIr, 3);
+    const irSide = irMatchups.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === DEMO_USER_ID);
+    expect(irSide?.irPassApplied).toBe(true);
+    expect(irSide?.irPassFloorPoints).toBe(preview.projectedFloorPoints);
+
+    expect(() => applyDemoIrPass(state, 1)).toThrow(/finalized week/);
+    expect(() => applyDemoIrPass(afterIr, 3)).toThrow(/already applied/);
+    expect(() => applyDemoIrPass(afterIr, 4)).toThrow(/IR Pass limit/);
   });
 });

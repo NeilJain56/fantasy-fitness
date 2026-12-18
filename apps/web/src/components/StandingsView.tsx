@@ -13,6 +13,7 @@ interface StandingsViewProps {
   onToggleProvisional: (next: boolean) => void;
   currentUserId: string;
   useLeagueMedian: boolean;
+  consolationBracketName?: string | undefined;
 }
 
 export function isUnresolvedBracketBye(pm: PlayoffSeedMatchup): pm is PlayoffSeedMatchup & {
@@ -113,12 +114,17 @@ export function StandingsView({
   onToggleProvisional,
   currentUserId,
   useLeagueMedian,
+  consolationBracketName,
 }: StandingsViewProps) {
   const playoffCutoff = standingsData.playoffBracket?.playoffTeams ?? 4;
   const championshipMatches =
     standingsData.playoffBracket?.matchups.filter((m) => m.bracket === "championship") ?? [];
-  const toiletBowlMatches =
+  const consolationMatches =
     standingsData.playoffBracket?.matchups.filter((m) => m.bracket === "toilet_bowl") ?? [];
+  const consolationTitle =
+    standingsData.consolationBracketName?.trim() ||
+    consolationBracketName?.trim() ||
+    "Redemption Cup";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -262,19 +268,19 @@ export function StandingsView({
 
           <section className="module">
             <div className="module-bar">
-              <h3 className="module-bar-title">Toilet Bowl Consolation</h3>
+              <h3 className="module-bar-title">{consolationTitle}</h3>
               <span className="stamp stamp-correcting">Consolation</span>
             </div>
             <div
               className="module-body"
               style={{ display: "flex", flexDirection: "column", gap: "10px" }}
             >
-              {toiletBowlMatches.length === 0 ? (
+              {consolationMatches.length === 0 ? (
                 <p className="muted small" style={{ margin: 0 }}>
                   All managers currently qualify for the championship bracket.
                 </p>
               ) : (
-                toiletBowlMatches.map((pm) =>
+                consolationMatches.map((pm) =>
                   renderBracketMatchupCard(pm, standingsData.memberProfiles),
                 )
               )}
