@@ -10,6 +10,7 @@ import { HttpError, sendJson } from "./http.js";
 import { InMemoryAppStore } from "./memory-store.js";
 import { handleIngestRoutes } from "./routes/ingest.js";
 import { handleLeagueRoutes } from "./routes/leagues.js";
+import { handleOAuthRoutes, resolveOAuthFeatureFlags } from "./routes/oauth.js";
 import type { AppStore } from "./store.js";
 
 const STATIC_MIME_TYPES: Record<string, string> = {
@@ -135,6 +136,16 @@ export interface AppServerOptions {
   firebaseConfig?: FirebaseAppConfig | undefined;
   staticDir?: string | null | undefined;
   now?: (() => Date) | undefined;
+  oauthFetch?: typeof fetch | undefined;
+  env?: NodeJS.ProcessEnv | undefined;
+}
+
+const APPLE_SHORTCUT_URL_REGEX = /^https:\/\/www\.icloud\.com\/shortcuts\/[a-zA-Z0-9]+\/?$/;
+
+function sanitizeAppleShortcutUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  return APPLE_SHORTCUT_URL_REGEX.test(trimmed) ? trimmed : null;
 }
 
 export function resolveServerListenConfig(env: NodeJS.ProcessEnv): ServerListenConfig {
@@ -161,6 +172,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
   const now = options.now ?? (() => new Date());
   const firebaseConfig = options.firebaseConfig ?? { enabled: false, publicConfig: null };
   const staticDir = options.staticDir ?? null;
+  const serverEnv = options.env ?? process.env;
 
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
@@ -184,6 +196,8 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           features: {
             demoMode: true,
             appleWatchShortcuts: true,
+            appleShortcutUrl: sanitizeAppleShortcutUrl(serverEnv.PUBLIC_APPLE_SHORTCUT_URL),
+            oauth: resolveOAuthFeatureFlags(serverEnv),
           },
         });
         return;
@@ -195,6 +209,17 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         now,
       });
       if (ingestHandled) {
+        return;
+      }
+
+      const oauthHandled = await handleOAuthRoutes(req, res, parsedUrl, {
+        store,
+        authVerifier: options.authVerifier,
+        now,
+        oauthFetch: options.oauthFetch,
+        env: serverEnv,
+      });
+      if (oauthHandled) {
         return;
       }
 

@@ -678,14 +678,53 @@ function normalizeCsvHeader(rawHeader: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
-function normalizeCsvDate(raw: string): string | null {
+const CSV_MONTH_INDEX: Record<string, string> = {
+  jan: "01",
+  january: "01",
+  feb: "02",
+  february: "02",
+  mar: "03",
+  march: "03",
+  apr: "04",
+  april: "04",
+  may: "05",
+  jun: "06",
+  june: "06",
+  jul: "07",
+  july: "07",
+  aug: "08",
+  august: "08",
+  sep: "09",
+  sept: "09",
+  september: "09",
+  oct: "10",
+  october: "10",
+  nov: "11",
+  november: "11",
+  dec: "12",
+  december: "12",
+};
+
+function normalizeCsvDate(raw: string, defaultTimeZone = "UTC"): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const isoMatch = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+
+  const isoOffsetMatch =
+    /^(\d{4}-\d{2}-\d{2})[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})$/.exec(trimmed);
+  if (isoOffsetMatch?.[1] && isValidLocalDate(isoOffsetMatch[1])) {
+    const offset = normalizeOffsetToken(isoOffsetMatch[2]);
+    const ms = Date.parse(`${isoOffsetMatch[1]}T${trimmed.slice(11, 19)}${offset}`);
+    if (Number.isFinite(ms)) {
+      return getLocalDateInTimeZone(new Date(ms).toISOString(), defaultTimeZone);
+    }
+  }
+
+  const isoMatch = /^(\d{4}-\d{2}-\d{2})(?:$|[T ]\d{2}:\d{2})/.exec(trimmed);
   if (isoMatch?.[1] && isValidLocalDate(isoMatch[1])) {
     return isoMatch[1];
   }
-  const slashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+
+  const slashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:$|[ ,T]+\d{1,2}:\d{2})/.exec(trimmed);
   if (slashMatch) {
     const month = (slashMatch[1] ?? "").padStart(2, "0");
     const day = (slashMatch[2] ?? "").padStart(2, "0");
@@ -693,15 +732,75 @@ function normalizeCsvDate(raw: string): string | null {
     const candidate = `${year}-${month}-${day}`;
     return isValidLocalDate(candidate) ? candidate : null;
   }
+
+  const namedMonthMatch = /^([a-zA-Z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:$|[ ,]+\d{1,2}:\d{2})/.exec(
+    trimmed,
+  );
+  if (namedMonthMatch) {
+    const monthKey = (namedMonthMatch[1] ?? "").toLowerCase();
+    const month = Object.hasOwn(CSV_MONTH_INDEX, monthKey) ? CSV_MONTH_INDEX[monthKey] : undefined;
+    if (month) {
+      const day = (namedMonthMatch[2] ?? "").padStart(2, "0");
+      const year = namedMonthMatch[3] ?? "";
+      const candidate = `${year}-${month}-${day}`;
+      return isValidLocalDate(candidate) ? candidate : null;
+    }
+  }
+
   return null;
 }
+
+const CSV_MISSING_TOKENS = new Set(["-", "--", "---", "—", "n/a", "na", "null"]);
+const MAX_IMPORT_BYTES = 5_000_000;
 
 function parseOptionalNumberCell(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim().replace(/,/g, "");
-  if (!trimmed) return undefined;
+  if (!trimmed || CSV_MISSING_TOKENS.has(trimmed.toLowerCase())) return undefined;
   const num = Number(trimmed);
   return Number.isFinite(num) ? num : Number.NaN;
+}
+
+function parseCsvDurationCell(
+  raw: string | undefined,
+  opts: { inSeconds?: boolean; clockMode?: "hms" | "sleep" } = {},
+): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || CSV_MISSING_TOKENS.has(trimmed.toLowerCase())) return undefined;
+
+  const hmWords = /^(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:ins?|inutes?)?)?$/i.exec(trimmed);
+  if (hmWords && (hmWords[1] !== undefined || hmWords[2] !== undefined)) {
+    const hrs = Number(hmWords[1] ?? 0);
+    const mins = Number(hmWords[2] ?? 0);
+    return hrs * 60 + mins;
+  }
+
+  const threePart = /^(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?$/.exec(trimmed);
+  if (threePart) {
+    const hrs = Number(threePart[1]);
+    const mins = Number(threePart[2]);
+    const secs = Number(threePart[3]);
+    if (mins < 60 && secs < 60) {
+      return hrs * 60 + mins + secs / 60;
+    }
+    return Number.NaN;
+  }
+
+  const twoPart = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
+  if (twoPart) {
+    const first = Number(twoPart[1]);
+    const second = Number(twoPart[2]);
+    if (second >= 60) return Number.NaN;
+    if (opts.clockMode === "sleep") {
+      return first * 60 + second;
+    }
+    return first + second / 60;
+  }
+
+  const num = parseOptionalNumberCell(trimmed);
+  if (num === undefined || Number.isNaN(num)) return num;
+  return opts.inSeconds ? num / 60 : num;
 }
 
 function chunkIntoManualBatches(
@@ -773,6 +872,12 @@ export function parseHealthImportText(
   rawText: string,
   options?: { fileName?: string; defaultTimeZone?: string },
 ): ParsedHealthImportResult {
+  if (rawText.length > MAX_IMPORT_BYTES) {
+    throw new ConnectorValidationError(
+      "OUT_OF_RANGE",
+      `Import text exceeds maximum ${MAX_IMPORT_BYTES}-byte limit.`,
+    );
+  }
   const trimmed = rawText.replace(/^\uFEFF/, "").trim();
   if (!trimmed) {
     throw new ConnectorValidationError("INVALID_PAYLOAD", "Import file is empty.");
@@ -923,15 +1028,33 @@ export function parseHealthImportText(
     return -1;
   };
 
-  const dateCol = colIndex(["local_date", "localdate", "date", "day"]);
+  const dateCol = colIndex([
+    "local_date",
+    "localdate",
+    "date",
+    "day",
+    "activity_date",
+    "workout_start_time",
+    "cycle_start_time",
+    "start_time",
+    "wake_onset",
+    "timestamp",
+  ]);
   if (dateCol === -1) {
     throw new ConnectorValidationError(
       "INVALID_DATE",
-      "CSV header must include a date column (date or localDate).",
+      "CSV header must include a date column (date, localDate, Activity Date, or Start Time).",
     );
   }
 
-  const stepsCol = colIndex(["steps", "step_count", "step_count_count", "steps_count"]);
+  const stepsCol = colIndex([
+    "steps",
+    "step_count",
+    "step_count_count",
+    "steps_count",
+    "total_steps",
+    "actual_steps",
+  ]);
   const sleepMinCol = colIndex([
     "sleep_minutes",
     "sleep_min",
@@ -939,9 +1062,19 @@ export function parseHealthImportText(
     "sleep_duration_min",
     "sleep_analysis_min",
     "sleep_analysis_mins",
+    "asleep_duration_min",
+    "minutes_asleep",
+    "time_asleep_minutes",
   ]);
-  const sleepHrCol = colIndex(["sleep_hours", "sleep_hrs", "sleep_hr", "sleep_analysis_hr"]);
-  const sleepAutoCol = colIndex(["sleep", "sleep_analysis"]);
+  const sleepHrCol = colIndex([
+    "sleep_hours",
+    "sleep_hrs",
+    "sleep_hr",
+    "sleep_analysis_hr",
+    "sleep_duration_hr",
+    "hours_of_sleep",
+  ]);
+  const sleepAutoCol = colIndex(["sleep", "sleep_analysis", "sleep_duration"]);
   const zone2Col = colIndex([
     "zone2_minutes",
     "zone_2_minutes",
@@ -949,6 +1082,9 @@ export function parseHealthImportText(
     "zone_2_min",
     "zone2",
     "zone_2_minutes_min",
+    "minutes_in_fat_burn_zone",
+    "fat_burn_minutes",
+    "aerobic_zone_minutes",
   ]);
   const activeCol = colIndex([
     "active_minutes",
@@ -958,14 +1094,36 @@ export function parseHealthImportText(
     "exercise_minutes_min",
     "apple_exercise_time",
     "apple_exercise_time_min",
+    "active_zone_minutes",
+    "minutes_very_active",
   ]);
+  const fairlyActiveCol = colIndex(["minutes_fairly_active"]);
   const workoutMinCol = colIndex([
     "workout_minutes",
     "workout_min",
     "workout_minutes_min",
     "duration_min",
+    "duration_minutes",
+    "duration",
   ]);
+  const workoutSecCol = colIndex(["moving_time", "duration_sec", "duration_s", "moving_time_s"]);
+  const elapsedTimeCol = colIndex(["elapsed_time", "elapsed_time_s"]);
+  const garminTimeCol = colIndex(["time"]);
   const workoutCountCol = colIndex(["workout_count", "workouts"]);
+  const activityIdCol = colIndex(["activity_id", "workout_id"]);
+  const activityTypeCol = colIndex(["activity_type", "sport", "workout_type", "type"]);
+  const activityNameCol = colIndex(["activity_name", "title", "workout_name"]);
+  const hrZone2PctCol = colIndex(["hr_zone_2", "hr_zone_2_percent", "zone_2"]);
+  const avgHrCol = colIndex([
+    "avg_hr",
+    "avg_hr_bpm",
+    "average_heart_rate",
+    "average_heart_rate_bpm",
+    "average_hr",
+    "average_hr_bpm",
+    "avg_heart_rate",
+  ]);
+  const kcalCol = colIndex(["calories", "energy_burned_cal", "active_calories"]);
   const vo2Col = colIndex(["vo2_max", "vo2max", "vo2", "vo2_max_ml_kg_min"]);
   const rhrCol = colIndex([
     "resting_hr",
@@ -973,15 +1131,26 @@ export function parseHealthImportText(
     "resting_heart_rate",
     "resting_heart_rate_bpm",
     "rhr",
+    "rhr_bpm",
   ]);
+
+  const isActivityLog =
+    activityIdCol !== -1 ||
+    activityTypeCol !== -1 ||
+    activityNameCol !== -1 ||
+    workoutSecCol !== -1 ||
+    elapsedTimeCol !== -1 ||
+    garminTimeCol !== -1;
 
   const warnings: string[] = [];
   const dayMap = new Map<string, ParsedHealthDay>();
   const workoutByDate = new Map<string, LocalizedWorkoutEntry>();
+  const activityWorkouts: LocalizedWorkoutEntry[] = [];
+  const seenActivityKeys = new Set<string>();
 
   for (let rIdx = 1; rIdx < rows.length; rIdx++) {
     const row = rows[rIdx] ?? [];
-    const localDate = normalizeCsvDate(row[dateCol] ?? "");
+    const localDate = normalizeCsvDate(row[dateCol] ?? "", defaultTimeZone);
     if (!localDate) {
       warnings.push(`Row ${rIdx + 1}: skipped invalid or missing date.`);
       continue;
@@ -990,16 +1159,56 @@ export function parseHealthImportText(
     const stepsRaw = parseOptionalNumberCell(stepsCol !== -1 ? row[stepsCol] : undefined) ?? 0;
     const sleepMinRaw = parseOptionalNumberCell(sleepMinCol !== -1 ? row[sleepMinCol] : undefined);
     const sleepHrRaw = parseOptionalNumberCell(sleepHrCol !== -1 ? row[sleepHrCol] : undefined);
-    const sleepAutoRaw = parseOptionalNumberCell(
-      sleepAutoCol !== -1 ? row[sleepAutoCol] : undefined,
+    const sleepAutoCell = sleepAutoCol !== -1 ? row[sleepAutoCol] : undefined;
+    const sleepAutoPlain = parseOptionalNumberCell(sleepAutoCell);
+    const sleepAutoFormatted =
+      sleepAutoPlain === undefined || Number.isNaN(sleepAutoPlain)
+        ? parseCsvDurationCell(sleepAutoCell, { clockMode: "sleep" })
+        : sleepAutoPlain <= 24
+          ? sleepAutoPlain * 60
+          : sleepAutoPlain;
+
+    const workoutMinFromMin = parseCsvDurationCell(
+      workoutMinCol !== -1 ? row[workoutMinCol] : undefined,
+      { clockMode: "hms" },
     );
-    const zone2Raw = parseOptionalNumberCell(zone2Col !== -1 ? row[zone2Col] : undefined) ?? 0;
-    const activeRaw = parseOptionalNumberCell(activeCol !== -1 ? row[activeCol] : undefined) ?? 0;
+    const workoutMinFromSec = parseCsvDurationCell(
+      workoutSecCol !== -1 ? row[workoutSecCol] : undefined,
+      { inSeconds: true, clockMode: "hms" },
+    );
+    const workoutMinFromElapsed = parseCsvDurationCell(
+      elapsedTimeCol !== -1 ? row[elapsedTimeCol] : undefined,
+      { inSeconds: true, clockMode: "hms" },
+    );
+    const workoutMinFromTime = parseCsvDurationCell(
+      garminTimeCol !== -1 ? row[garminTimeCol] : undefined,
+      { clockMode: "hms" },
+    );
     const workoutMinRaw =
-      parseOptionalNumberCell(workoutMinCol !== -1 ? row[workoutMinCol] : undefined) ?? 0;
+      workoutMinFromMin ?? workoutMinFromSec ?? workoutMinFromElapsed ?? workoutMinFromTime ?? 0;
+
+    const zone2RawExplicit = parseOptionalNumberCell(zone2Col !== -1 ? row[zone2Col] : undefined);
+    const hrZone2PctRaw = parseOptionalNumberCell(
+      zone2Col === -1 && hrZone2PctCol !== -1 ? row[hrZone2PctCol] : undefined,
+    );
+
+    const primaryActiveRaw =
+      parseOptionalNumberCell(activeCol !== -1 ? row[activeCol] : undefined) ?? 0;
+    const fairlyActiveRaw =
+      parseOptionalNumberCell(fairlyActiveCol !== -1 ? row[fairlyActiveCol] : undefined) ?? 0;
+    const activeRaw =
+      activeCol === -1 &&
+      fairlyActiveCol === -1 &&
+      !Number.isNaN(workoutMinRaw) &&
+      workoutMinRaw > 0
+        ? Math.min(1440, workoutMinRaw)
+        : primaryActiveRaw + fairlyActiveRaw;
+
     const workoutCountRaw = parseOptionalNumberCell(
       workoutCountCol !== -1 ? row[workoutCountCol] : undefined,
     );
+    const avgHrRaw = parseOptionalNumberCell(avgHrCol !== -1 ? row[avgHrCol] : undefined);
+    const kcalRaw = parseOptionalNumberCell(kcalCol !== -1 ? row[kcalCol] : undefined);
     const vo2Raw = parseOptionalNumberCell(vo2Col !== -1 ? row[vo2Col] : undefined);
     const rhrRaw = parseOptionalNumberCell(rhrCol !== -1 ? row[rhrCol] : undefined);
 
@@ -1008,25 +1217,36 @@ export function parseHealthImportText(
         ? sleepMinRaw
         : sleepHrRaw !== undefined
           ? sleepHrRaw * 60
-          : sleepAutoRaw !== undefined
-            ? sleepAutoRaw <= 24
-              ? sleepAutoRaw * 60
-              : sleepAutoRaw
-            : 0;
+          : (sleepAutoFormatted ?? 0);
 
     if (
       Number.isNaN(stepsRaw) ||
       Number.isNaN(sleepMinutes) ||
-      Number.isNaN(zone2Raw) ||
+      (zone2RawExplicit !== undefined && Number.isNaN(zone2RawExplicit)) ||
+      (hrZone2PctRaw !== undefined && Number.isNaN(hrZone2PctRaw)) ||
       Number.isNaN(activeRaw) ||
       Number.isNaN(workoutMinRaw) ||
       (workoutCountRaw !== undefined && Number.isNaN(workoutCountRaw)) ||
+      (avgHrRaw !== undefined && Number.isNaN(avgHrRaw)) ||
+      (kcalRaw !== undefined && Number.isNaN(kcalRaw)) ||
       (vo2Raw !== undefined && Number.isNaN(vo2Raw)) ||
       (rhrRaw !== undefined && Number.isNaN(rhrRaw))
     ) {
       warnings.push(`Row ${rIdx + 1} (${localDate}): skipped non-numeric value.`);
       continue;
     }
+
+    if (hrZone2PctRaw !== undefined && (hrZone2PctRaw < 0 || hrZone2PctRaw > 100)) {
+      warnings.push(`Row ${rIdx + 1} (${localDate}): skipped out-of-range HR Zone 2 percentage.`);
+      continue;
+    }
+
+    const zone2Raw =
+      zone2RawExplicit !== undefined
+        ? zone2RawExplicit
+        : hrZone2PctRaw !== undefined && workoutMinRaw > 0
+          ? Math.min(1440, (hrZone2PctRaw / 100) * workoutMinRaw)
+          : 0;
 
     if (
       stepsRaw < 0 ||
@@ -1039,6 +1259,8 @@ export function parseHealthImportText(
       activeRaw > 1440 ||
       workoutMinRaw < 0 ||
       workoutMinRaw > 1440 ||
+      (avgHrRaw !== undefined && (avgHrRaw < 25 || avgHrRaw > 240)) ||
+      (kcalRaw !== undefined && (kcalRaw < 0 || kcalRaw > 15_000)) ||
       (vo2Raw !== undefined && (vo2Raw < 10 || vo2Raw > 100)) ||
       (rhrRaw !== undefined && (rhrRaw < 25 || rhrRaw > 220))
     ) {
@@ -1053,10 +1275,6 @@ export function parseHealthImportText(
       );
     }
 
-    if (dayMap.has(localDate)) {
-      warnings.push(`Row ${rIdx + 1} (${localDate}): replaced duplicate date row.`);
-    }
-
     const workoutMinutesRounded = Math.round(workoutMinRaw);
     const derivedWorkoutCount =
       workoutCountRaw !== undefined
@@ -1065,19 +1283,83 @@ export function parseHealthImportText(
           ? 1
           : 0;
 
-    dayMap.set(localDate, {
-      localDate,
-      steps: Math.round(stepsRaw),
-      sleepMinutes: Math.round(sleepMinutes),
-      zone2Minutes: Math.round(zone2Raw),
-      activeMinutes: Math.round(activeRaw),
-      workoutCount: derivedWorkoutCount,
-      ...(vo2Raw !== undefined ? { vo2Max: Math.round(vo2Raw * 10) / 10 } : {}),
-      ...(rhrRaw !== undefined ? { restingHr: Math.round(rhrRaw) } : {}),
-      ...(workoutMinutesRounded > 0 ? { workoutMinutes: workoutMinutesRounded } : {}),
-    });
+    const prevDay = dayMap.get(localDate);
+    if (prevDay && isActivityLog) {
+      const mergedWorkoutMinutes = Math.min(
+        1440,
+        (prevDay.workoutMinutes ?? 0) + workoutMinutesRounded,
+      );
+      dayMap.set(localDate, {
+        localDate,
+        steps: Math.max(prevDay.steps, Math.round(stepsRaw)),
+        sleepMinutes: Math.max(prevDay.sleepMinutes, Math.round(sleepMinutes)),
+        zone2Minutes: Math.min(1440, prevDay.zone2Minutes + Math.round(zone2Raw)),
+        activeMinutes: Math.min(1440, prevDay.activeMinutes + Math.round(activeRaw)),
+        workoutCount: Math.min(50, prevDay.workoutCount + derivedWorkoutCount),
+        ...(vo2Raw !== undefined
+          ? { vo2Max: Math.round(vo2Raw * 10) / 10 }
+          : prevDay.vo2Max !== undefined
+            ? { vo2Max: prevDay.vo2Max }
+            : {}),
+        ...(rhrRaw !== undefined
+          ? { restingHr: Math.round(rhrRaw) }
+          : prevDay.restingHr !== undefined
+            ? { restingHr: prevDay.restingHr }
+            : {}),
+        ...(mergedWorkoutMinutes > 0 ? { workoutMinutes: mergedWorkoutMinutes } : {}),
+      });
+    } else {
+      if (prevDay) {
+        warnings.push(`Row ${rIdx + 1} (${localDate}): replaced duplicate date row.`);
+      }
+      dayMap.set(localDate, {
+        localDate,
+        steps: Math.round(stepsRaw),
+        sleepMinutes: Math.round(sleepMinutes),
+        zone2Minutes: Math.round(zone2Raw),
+        activeMinutes: Math.round(activeRaw),
+        workoutCount: derivedWorkoutCount,
+        ...(vo2Raw !== undefined ? { vo2Max: Math.round(vo2Raw * 10) / 10 } : {}),
+        ...(rhrRaw !== undefined ? { restingHr: Math.round(rhrRaw) } : {}),
+        ...(workoutMinutesRounded > 0 ? { workoutMinutes: workoutMinutesRounded } : {}),
+      });
+    }
 
-    if (workoutMinutesRounded > 0) {
+    if (isActivityLog) {
+      if (workoutMinutesRounded > 0) {
+        const rawExt = activityIdCol !== -1 ? (row[activityIdCol] ?? "").trim() : "";
+        const externalId = (rawExt.length > 0 ? rawExt : `manual-${localDate}-${rIdx}`)
+          .replace(/\0/g, "")
+          .slice(0, 256);
+        if (!seenActivityKeys.has(externalId)) {
+          if (activityWorkouts.length >= MAX_IMPORT_WORKOUTS_TOTAL) {
+            throw new ConnectorValidationError(
+              "OUT_OF_RANGE",
+              `CSV contains more than the ${MAX_IMPORT_WORKOUTS_TOTAL}-workout limit per upload.`,
+            );
+          }
+          seenActivityKeys.add(externalId);
+          const rawLabel =
+            (activityNameCol !== -1 ? row[activityNameCol] : undefined)?.trim() ||
+            (activityTypeCol !== -1 ? row[activityTypeCol] : undefined)?.trim() ||
+            "Imported Activity";
+          const type = rawLabel.replace(/\0/g, "").slice(0, 64) || "Imported Activity";
+          const startedAt = localDateTimeToUtcIso(localDate, 12, 0, 0, defaultTimeZone);
+          activityWorkouts.push({
+            localDate,
+            workout: {
+              externalId,
+              type,
+              startedAt,
+              durationSec: workoutMinutesRounded * 60,
+              ...(Math.round(zone2Raw) > 0 ? { zone2Minutes: Math.round(zone2Raw) } : {}),
+              ...(kcalRaw !== undefined ? { activeKcal: Math.round(kcalRaw) } : {}),
+              ...(avgHrRaw !== undefined ? { avgHr: Math.round(avgHrRaw) } : {}),
+            },
+          });
+        }
+      }
+    } else if (workoutMinutesRounded > 0) {
       const startedAt = localDateTimeToUtcIso(localDate, 12, 0, 0, defaultTimeZone);
       workoutByDate.set(localDate, {
         localDate,
@@ -1102,8 +1384,8 @@ export function parseHealthImportText(
     );
   }
 
-  const localizedWorkouts = [...workoutByDate.values()].sort((a, b) =>
-    a.localDate.localeCompare(b.localDate),
+  const localizedWorkouts = (isActivityLog ? activityWorkouts : [...workoutByDate.values()]).sort(
+    (a, b) => a.localDate.localeCompare(b.localDate),
   );
   return {
     format: "csv",

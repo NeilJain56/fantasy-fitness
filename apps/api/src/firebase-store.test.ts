@@ -729,7 +729,39 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
     expect(fake.committedBatches).toHaveLength(2);
     expect(fake.committedBatches[0]?.ops).toHaveLength(450);
     expect(fake.committedBatches[1]?.ops).toHaveLength(6);
+    expect(fake.committedBatches[1]?.ops.at(-1)).toMatchObject({ col: "leagues", id: "lg-del" });
     expect(await store.deleteLeague("lg-del")).toBe(false);
+
+    // Upserting weeklyMatchups or allyPicks on a deleted/missing league writes zero docs
+    await store.upsertAllyPick({
+      pickId: "ap-deleted",
+      leagueId: "lg-del",
+      weekNumber: 1,
+      pickerId: "u-alice",
+      targetUserId: "u-bob",
+      opponentUserId: "u-carol",
+      metricCategory: "steps",
+      memberUids: ["u-alice", "u-bob"],
+      lockedAt: "2026-04-06T00:00:00.000Z",
+      updatedAt: "2026-04-06T00:00:00.000Z",
+    });
+    await store.upsertWeeklyMatchups([
+      {
+        matchupId: "wm-deleted",
+        leagueId: "lg-del",
+        weekNumber: 1,
+        memberUids: ["u-alice", "u-bob"],
+        status: "final",
+        homeUserId: "u-alice",
+        awayUserId: "u-bob",
+        homePoints: 50,
+        awayPoints: 40,
+        finalWinnerId: "u-alice",
+        updatedAt: "2026-04-14T00:00:00.000Z",
+      },
+    ]);
+    expect(fake.collections.get("allyPicks")?.has("ap-deleted")).toBe(false);
+    expect(fake.collections.get("weeklyMatchups")?.has("wm-deleted")).toBe(false);
   });
 
   it("persists display names, league settings, idempotent transactional schedule locks, and SCHEDULE_LOCKED joins", async () => {
@@ -855,5 +887,300 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
     });
     expect(lateJoin).toMatchObject({ ok: false, code: "SCHEDULE_LOCKED" });
     expect(fake.collections.get("leagueInvites")?.get("hash-lock")?.usedCount).toBe(0);
+  });
+
+  it("enforces manual vs correcting lock separation, atomic OAuth nonce consumption, encrypted OAuth CRUD, and chunked deleteAllUserData", async () => {
+    const fake = createFakeFirestore();
+    const store = new FirestoreAppStore(
+      { projectId: "demo-test", firestoreDatabaseId: "ff-db" },
+      fake.db,
+    );
+
+    await store.createLeagueWithRuleset(
+      {
+        leagueId: "lg-lock-check",
+        name: "Lock League",
+        commissionerUid: "u-alice",
+        memberUids: ["u-alice"],
+        memberProfiles: { "u-alice": { uid: "u-alice", displayName: "Alice" } },
+        isDemo: false,
+        timezone: "UTC",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 2,
+        regularSeasonWeeks: 2,
+        statCorrectionHours: 24,
+        activeRulesetVersion: 1,
+        useLeagueMedian: true,
+        irPassesPerSeason: 1,
+        irUsageByUser: {},
+        scheduleSeed: 1,
+        createdAt: "2026-04-01T00:00:00.000Z",
+        updatedAt: "2026-04-01T00:00:00.000Z",
+      },
+      {
+        rulesetId: "lg-lock-check_v1",
+        leagueId: "lg-lock-check",
+        version: 1,
+        effectiveFromWeek: 1,
+        memberUids: ["u-alice"],
+        ruleset: DEFAULT_SCORING_RULESET,
+        createdByUid: "u-alice",
+        createdAt: "2026-04-01T00:00:00.000Z",
+      },
+    );
+
+    // During correcting window: manual locked (MANUAL_WINDOW_CLOSED), oauth open (null)
+    expect(
+      await store.isIngestTargetLockedForUser(
+        "u-alice",
+        { localDates: ["2026-04-08"], workoutTimestamps: [] },
+        "2026-04-13T12:00:00.000Z",
+        { provenance: "manual" },
+      ),
+    ).toBe("MANUAL_WINDOW_CLOSED");
+    expect(
+      await store.isIngestTargetLockedForUser(
+        "u-alice",
+        { localDates: ["2026-04-08"], workoutTimestamps: [] },
+        "2026-04-13T12:00:00.000Z",
+        { provenance: "oauth" },
+      ),
+    ).toBeNull();
+
+    // During FINAL window: BOTH manual and oauth return FINALIZED_WEEK_LOCKED
+    expect(
+      await store.isIngestTargetLockedForUser(
+        "u-alice",
+        { localDates: ["2026-04-08"], workoutTimestamps: [] },
+        "2026-04-14T00:01:00.000Z",
+        { provenance: "manual" },
+      ),
+    ).toBe("FINALIZED_WEEK_LOCKED");
+    expect(
+      await store.isIngestTargetLockedForUser(
+        "u-alice",
+        { localDates: ["2026-04-08"], workoutTimestamps: [] },
+        "2026-04-14T00:01:00.000Z",
+        { provenance: "oauth" },
+      ),
+    ).toBe("FINALIZED_WEEK_LOCKED");
+
+    // OAuth nonces: not_found, user mismatch, provider mismatch, expired, atomic single-use
+    expect(
+      await store.consumeOAuthStateNonce(
+        "missing-nonce",
+        "u-alice",
+        "strava",
+        "2026-04-08T00:05:00.000Z",
+      ),
+    ).toBe("not_found");
+    await store.createOAuthStateNonce({
+      nonce: "nonce-abc",
+      userId: "u-alice",
+      provider: "strava",
+      redirectUri: "https://fantasy-fitness.cloud.run/oauth/callback",
+      createdAt: "2026-04-08T00:00:00.000Z",
+      expiresAt: "2026-04-08T00:10:00.000Z",
+    });
+    expect(
+      await store.consumeOAuthStateNonce(
+        "nonce-abc",
+        "u-bob",
+        "strava",
+        "2026-04-08T00:05:00.000Z",
+      ),
+    ).toBe("mismatch");
+    expect(
+      await store.consumeOAuthStateNonce(
+        "nonce-abc",
+        "u-alice",
+        "fitbit",
+        "2026-04-08T00:05:00.000Z",
+      ),
+    ).toBe("mismatch");
+    expect(
+      await store.consumeOAuthStateNonce(
+        "nonce-abc",
+        "u-alice",
+        "strava",
+        "2026-04-08T00:10:00.000Z",
+      ),
+    ).toBe("expired");
+    expect(
+      await store.consumeOAuthStateNonce(
+        "nonce-abc",
+        "u-alice",
+        "strava",
+        "2026-04-08T00:05:00.000Z",
+      ),
+    ).toBe("ok");
+    expect(
+      await store.consumeOAuthStateNonce(
+        "nonce-abc",
+        "u-alice",
+        "strava",
+        "2026-04-08T00:06:00.000Z",
+      ),
+    ).toBe("used");
+
+    // Seed OAuth connections, workouts, tokens, and >450 snapshots for u-alice PLUS full u-bob isolation records
+    await store.upsertOAuthConnection({
+      connectionId: "u-alice_strava",
+      userId: "u-alice",
+      provider: "strava",
+      externalAthleteId: "ath-1",
+      accessTokenEnc: "v1:enc",
+      refreshTokenEnc: "v1:ref",
+      expiresAtUtc: "2026-04-10T00:00:00.000Z",
+      scopes: ["activity:read_all"],
+      connectedAt: "2026-04-08T00:00:00.000Z",
+    });
+    expect(await store.getOAuthConnection("u-alice", "strava")).toMatchObject({
+      externalAthleteId: "ath-1",
+    });
+    expect(await store.getOAuthConnection("u-bob", "strava")).toBeNull();
+    expect(await store.deleteOAuthConnection("u-bob", "strava")).toBe(false);
+
+    await store.upsertOAuthConnection({
+      connectionId: "u-bob_strava",
+      userId: "u-bob",
+      provider: "strava",
+      externalAthleteId: "ath-bob",
+      accessTokenEnc: "v1:enc-bob",
+      refreshTokenEnc: "v1:ref-bob",
+      expiresAtUtc: "2026-04-10T00:00:00.000Z",
+      scopes: ["activity:read_all"],
+      connectedAt: "2026-04-08T00:00:00.000Z",
+    });
+    await store.createOAuthStateNonce({
+      nonce: "nonce-bob",
+      userId: "u-bob",
+      provider: "strava",
+      redirectUri: "https://fantasy-fitness.cloud.run/oauth/callback",
+      createdAt: "2026-04-08T00:00:00.000Z",
+      expiresAt: "2026-04-08T00:10:00.000Z",
+    });
+    await store.createIngestToken({
+      tokenId: "tok-1",
+      tokenHash: "a".repeat(64),
+      userId: "u-alice",
+      label: "Watch",
+      createdAt: "2026-04-08T00:00:00.000Z",
+    });
+    await store.createIngestToken({
+      tokenId: "tok-bob-1",
+      tokenHash: "b".repeat(64),
+      userId: "u-bob",
+      label: "Bob Watch",
+      createdAt: "2026-04-08T00:00:00.000Z",
+    });
+    await store.upsertWorkout({
+      idempotencyKey: "alice-w1".padEnd(64, "0"),
+      userId: "u-alice",
+      source: "strava",
+      externalId: "a1",
+      type: "Run",
+      startedAt: "2026-04-07T12:00:00.000Z",
+      durationSec: 1800,
+      provenance: "oauth",
+    });
+    await store.upsertWorkout({
+      idempotencyKey: "bob-w1".padEnd(64, "0"),
+      userId: "u-bob",
+      source: "strava",
+      externalId: "b1",
+      type: "Run",
+      startedAt: "2026-04-07T12:00:00.000Z",
+      durationSec: 1800,
+      provenance: "oauth",
+    });
+    for (let i = 0; i < 460; i++) {
+      await store.upsertDailySnapshot({
+        idempotencyKey: `snap-${String(i).padStart(4, "0")}`.padEnd(64, "0"),
+        userId: "u-alice",
+        source: "manual",
+        localDate: "2026-04-06",
+        steps: 1000 + i,
+        sleepMinutes: 420,
+        zone2Minutes: 20,
+        activeMinutes: 30,
+        workoutCount: 0,
+        provenance: "manual",
+      });
+    }
+    await store.upsertDailySnapshot({
+      idempotencyKey: "bob-snap".padEnd(64, "0"),
+      userId: "u-bob",
+      source: "manual",
+      localDate: "2026-04-06",
+      steps: 8000,
+      sleepMinutes: 450,
+      zone2Minutes: 25,
+      activeMinutes: 35,
+      workoutCount: 0,
+      provenance: "manual",
+    });
+
+    const purge = await store.deleteAllUserData("u-alice");
+    expect(purge).toEqual({
+      snapshotsDeleted: 460,
+      workoutsDeleted: 1,
+      tokensDeleted: 1,
+      oauthConnectionsDeleted: 1,
+      oauthNoncesDeleted: 1,
+    });
+    expect(await store.listUserSnapshots("u-alice")).toHaveLength(0);
+    expect(await store.listUserWorkouts("u-alice")).toHaveLength(0);
+    expect(await store.listIngestTokens("u-alice")).toHaveLength(0);
+    expect(await store.listOAuthConnections("u-alice")).toHaveLength(0);
+    expect(await store.listUserSnapshots("u-bob")).toHaveLength(1);
+    expect(await store.listUserWorkouts("u-bob")).toHaveLength(1);
+    expect(await store.listIngestTokens("u-bob")).toHaveLength(1);
+    expect(await store.listOAuthConnections("u-bob")).toHaveLength(1);
+    expect(fake.committedBatches.length).toBeGreaterThanOrEqual(2);
+
+    // leagueMessages ACL cleanup on join, removeMemberFromLeague, and deleteLeague
+    fake.collections.set(
+      "leagueMessages",
+      new Map([
+        [
+          "msg-1",
+          {
+            messageId: "msg-1",
+            leagueId: "lg-lock-check",
+            memberUids: ["u-alice"],
+            authorUid: "u-alice",
+            body: "Lock in Week 1",
+          },
+        ],
+      ]),
+    );
+    await store.createLeagueInvite({
+      inviteId: "inv-msg",
+      tokenHash: "hash-msg",
+      leagueId: "lg-lock-check",
+      createdByUid: "u-alice",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      expiresAt: "2026-04-20T00:00:00.000Z",
+      maxUses: 5,
+      usedCount: 0,
+    });
+    const joinMsgOutcome = await store.joinLeagueWithInvite({
+      tokenHash: "hash-msg",
+      userId: "u-bob",
+      displayName: "Bob",
+      nowUtcIso: "2026-04-02T00:00:00.000Z",
+    });
+    expect(joinMsgOutcome.ok).toBe(true);
+    expect(fake.collections.get("leagueMessages")?.get("msg-1")?.memberUids).toEqual([
+      "u-alice",
+      "u-bob",
+    ]);
+
+    await store.removeMemberFromLeague("lg-lock-check", "u-bob", "2026-04-03T00:00:00.000Z");
+    expect(fake.collections.get("leagueMessages")?.get("msg-1")?.memberUids).toEqual(["u-alice"]);
+
+    await store.deleteLeague("lg-lock-check");
+    expect(fake.collections.get("leagueMessages")?.has("msg-1")).toBe(false);
   });
 });

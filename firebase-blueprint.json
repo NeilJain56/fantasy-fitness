@@ -10,7 +10,7 @@
         "commissionerUid": { "type": "string", "maxLength": 128 },
         "memberUids": {
           "type": "array",
-          "maxItems": 12,
+          "maxItems": 24,
           "items": { "type": "string", "maxLength": 128 }
         },
         "memberProfiles": {
@@ -93,7 +93,7 @@
         "effectiveFromWeek": { "type": "number" },
         "memberUids": {
           "type": "array",
-          "maxItems": 12,
+          "maxItems": 24,
           "items": { "type": "string", "maxLength": 128 }
         },
         "ruleset": {
@@ -165,7 +165,7 @@
         "metricCategory": { "type": "string", "maxLength": 32 },
         "memberUids": {
           "type": "array",
-          "maxItems": 12,
+          "maxItems": 24,
           "items": { "type": "string", "maxLength": 128 }
         },
         "lockedAt": { "type": "string", "maxLength": 40 },
@@ -191,7 +191,7 @@
         "weekNumber": { "type": "number" },
         "memberUids": {
           "type": "array",
-          "maxItems": 12,
+          "maxItems": 24,
           "items": { "type": "string", "maxLength": 128 }
         },
         "status": { "type": "string", "maxLength": 16 },
@@ -224,6 +224,85 @@
         "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["tokenId", "tokenHash", "userId", "label", "createdAt"]
+    },
+    "OAuthConnection": {
+      "title": "Server-Only Encrypted Wearable OAuth Connection",
+      "description": "AES-256-GCM encrypted Strava/Fitbit OAuth access and refresh tokens managed strictly by backend API.",
+      "type": "object",
+      "properties": {
+        "connectionId": { "type": "string", "maxLength": 160 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "provider": { "type": "string", "maxLength": 16 },
+        "externalAthleteId": { "type": "string", "maxLength": 128 },
+        "accessTokenEnc": { "type": "string", "maxLength": 4096 },
+        "refreshTokenEnc": { "type": "string", "maxLength": 4096 },
+        "expiresAtUtc": { "type": "string", "maxLength": 40 },
+        "scopes": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "maxLength": 64 }
+        },
+        "connectedAt": { "type": "string", "maxLength": 40 },
+        "lastSyncedAt": { "type": "string", "maxLength": 40 },
+        "lastSyncStatus": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "connectionId",
+        "userId",
+        "provider",
+        "externalAthleteId",
+        "accessTokenEnc",
+        "refreshTokenEnc",
+        "expiresAtUtc",
+        "connectedAt"
+      ]
+    },
+    "OAuthStateNonce": {
+      "title": "Server-Only Single-Use OAuth State Nonce",
+      "description": "Short-lived CSRF/PKCE state nonce bound to userId and provider; consumed atomically on exchange.",
+      "type": "object",
+      "properties": {
+        "nonce": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "provider": { "type": "string", "maxLength": 16 },
+        "redirectUri": { "type": "string", "maxLength": 512 },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "usedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["nonce", "userId", "provider", "redirectUri", "expiresAt", "createdAt"]
+    },
+    "LeagueMessage": {
+      "title": "In-League Locker Room Message",
+      "description": "League-scoped short chat message and emoji reactions readable only by league members.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "maxLength": 128 },
+        "leagueId": { "type": "string", "maxLength": 64 },
+        "memberUids": {
+          "type": "array",
+          "maxItems": 24,
+          "items": { "type": "string", "maxLength": 128 }
+        },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 64 },
+        "weekNumber": { "type": "number" },
+        "body": { "type": "string", "maxLength": 280 },
+        "reactions": {
+          "type": "object",
+          "description": "Map of allowlisted emoji to array of reacting member UIDs."
+        },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "messageId",
+        "leagueId",
+        "memberUids",
+        "authorUid",
+        "authorName",
+        "body",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -237,7 +316,7 @@
     },
     "/rulesets/{rulesetId}": {
       "schema": "RulesetVersion",
-      "description": "Immutable per-version scoring rulesets readable only by league members."
+      "description": "Immutable per-version scoring rulesets served strictly by backend API."
     },
     "/dailySnapshots/{snapshotId}": {
       "schema": "DailyMetricSnapshot",
@@ -253,11 +332,23 @@
     },
     "/weeklyMatchups/{matchupId}": {
       "schema": "WeeklyMatchup",
-      "description": "Server-authoritative derived weekly matchup scores readable by league members."
+      "description": "Server-authoritative derived weekly matchup scores served strictly by backend API."
     },
     "/ingestTokens/{tokenId}": {
       "schema": "IngestToken",
       "description": "Server-only personal webhook token hashes; denied to all clients."
+    },
+    "/oauthConnections/{connectionId}": {
+      "schema": "OAuthConnection",
+      "description": "Server-only AES-256-GCM encrypted OAuth wearable credentials; denied to all clients."
+    },
+    "/oauthStateNonces/{nonceId}": {
+      "schema": "OAuthStateNonce",
+      "description": "Server-only single-use OAuth CSRF/PKCE state nonces; denied to all clients."
+    },
+    "/leagueMessages/{messageId}": {
+      "schema": "LeagueMessage",
+      "description": "Private locker room chat messages served and mutated strictly by backend API."
     }
   }
 }

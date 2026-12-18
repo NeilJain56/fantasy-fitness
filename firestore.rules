@@ -1,20 +1,23 @@
 rules_version = '2';
 
 // Assumed Data Model (Flat Top-Level Collections matching firebase-blueprint.json):
-// - leagues/{leagueId}: memberUids (list[string] <= 12), commissionerUid, memberProfiles (no email/PII), settings, irUsageByUser
+// - leagues/{leagueId}: memberUids (list[string] <= 24), commissionerUid, memberProfiles (no email/PII), settings, irUsageByUser
 // - leagueInvites/{tokenHash}: server-only invite metadata + SHA-256 tokenHash
-// - rulesets/{rulesetId}: leagueId, version, effectiveFromWeek, memberUids, ruleset
+// - rulesets/{rulesetId}: server-served leagueId, version, effectiveFromWeek, memberUids, ruleset
 // - dailySnapshots/{snapshotId}: userId, localDate, source, provenance, steps, sleepMinutes, zone2Minutes, activeMinutes, workoutCount
 // - workouts/{workoutId}: userId, source, externalId, type, startedAt, durationSec, provenance
-// - allyPicks/{pickId}: leagueId, weekNumber, pickerId, targetUserId, opponentUserId, metricCategory, memberUids, lockedAt
-// - weeklyMatchups/{matchupId}: leagueId, weekNumber, memberUids, derived scores (no raw health fields)
+// - allyPicks/{pickId}: server-only leagueId, weekNumber, pickerId, targetUserId, opponentUserId, metricCategory, memberUids, lockedAt
+// - weeklyMatchups/{matchupId}: server-served leagueId, weekNumber, memberUids, derived scores (no raw health fields)
 // - ingestTokens/{tokenId}: server-only SHA-256 webhook token metadata
+// - oauthConnections/{connectionId}: server-only AES-256-GCM encrypted Strava/Fitbit OAuth tokens + athlete metadata
+// - oauthStateNonces/{nonceId}: server-only single-use OAuth PKCE/CSRF state nonces
+// - leagueMessages/{messageId}: server-served messageId, leagueId, memberUids (list[string] <= 24), authorUid, body, reactions, createdAt
 //
-// Access Matrix (Strict Server-Authoritative Backend Writes via firebase-admin):
+// Access Matrix (Strict Server-Authoritative Backend Reads/Writes via firebase-admin):
 // - All collections: create/update/delete DENIED to all clients (`allow write: if false`).
-// - ingestTokens, leagueInvites, & pre-lock allyPicks: get/list/write DENIED (`allow read, write: if false`; read via verified apps/api endpoints).
-// - dailySnapshots & workouts: get/list ONLY when authenticated owner (`resource.data.userId == request.auth.uid`).
-// - leagues, rulesets, & weeklyMatchups: get/list ONLY when authenticated member (`request.auth.uid in resource.data.memberUids`).
+// - rulesets, weeklyMatchups, leagueMessages, allyPicks, leagueInvites, ingestTokens, oauthConnections, & oauthStateNonces: get/list/write DENIED (`allow read, write: if false`; accessed exclusively through verified apps/api endpoints that enforce live /leagues/{leagueId} membership).
+// - dailySnapshots & workouts: `get` verifies `isRecordOwner(resource.data)`; `list` verifies `isRecordOwnerQuery(resource.data)` matching `where('userId', '==', auth.uid)`.
+// - leagues: `get` verifies `isLeagueMember(resource.data)`; `list` verifies `isLeagueMemberQuery(resource.data)` matching `where('memberUids', 'array-contains', auth.uid)`.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -29,6 +32,11 @@ service cloud.firestore {
         && request.auth.uid in data.memberUids;
     }
 
+    function isLeagueMemberQuery(data) {
+      return isAuthenticated()
+        && request.auth.uid in data.memberUids;
+    }
+
     function isRecordOwner(data) {
       return isAuthenticated()
         && ('userId' in data)
@@ -36,33 +44,38 @@ service cloud.firestore {
         && data.userId == request.auth.uid;
     }
 
+    function isRecordOwnerQuery(data) {
+      return isAuthenticated()
+        && data.userId == request.auth.uid;
+    }
+
     match /leagues/{leagueId} {
       allow get: if resource != null && isLeagueMember(resource.data);
-      allow list: if isLeagueMember(resource.data);
+      allow list: if isLeagueMemberQuery(resource.data);
       allow write: if false;
     }
 
     match /rulesets/{rulesetId} {
-      allow get: if resource != null && isLeagueMember(resource.data);
-      allow list: if isLeagueMember(resource.data);
-      allow write: if false;
+      allow read, write: if false;
     }
 
     match /weeklyMatchups/{matchupId} {
-      allow get: if resource != null && isLeagueMember(resource.data);
-      allow list: if isLeagueMember(resource.data);
-      allow write: if false;
+      allow read, write: if false;
+    }
+
+    match /leagueMessages/{messageId} {
+      allow read, write: if false;
     }
 
     match /dailySnapshots/{snapshotId} {
       allow get: if resource != null && isRecordOwner(resource.data);
-      allow list: if isRecordOwner(resource.data);
+      allow list: if isRecordOwnerQuery(resource.data);
       allow write: if false;
     }
 
     match /workouts/{workoutId} {
       allow get: if resource != null && isRecordOwner(resource.data);
-      allow list: if isRecordOwner(resource.data);
+      allow list: if isRecordOwnerQuery(resource.data);
       allow write: if false;
     }
 
@@ -75,6 +88,14 @@ service cloud.firestore {
     }
 
     match /ingestTokens/{tokenId} {
+      allow read, write: if false;
+    }
+
+    match /oauthConnections/{connectionId} {
+      allow read, write: if false;
+    }
+
+    match /oauthStateNonces/{nonceId} {
       allow read, write: if false;
     }
 

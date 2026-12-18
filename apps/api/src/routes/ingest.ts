@@ -45,10 +45,16 @@ const simulatorConnector = new SimulatorConnector();
 
 const USER_ALLOWED_CONNECTORS: Record<string, WearableConnector> = {
   manual: manualConnector,
-  apple_shortcut: appleShortcutConnector,
-  health_auto_export: healthAutoExportConnector,
   simulator: simulatorConnector,
 };
+
+const WEARABLE_ONLY_SOURCES = new Set([
+  "apple_shortcut",
+  "health_auto_export",
+  "oauth",
+  "strava",
+  "fitbit",
+]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -181,24 +187,36 @@ async function applyNormalizedIngest(params: {
   const clearKeys = clearManualDates.map((localDate) =>
     buildWorkoutKey(params.auth.uid, "manual", `manual-${localDate}`),
   );
-  const existingToClear =
-    clearKeys.length > 0 ? await params.store.listWorkoutsByKeys(clearKeys, params.auth.uid) : [];
+  const incomingWorkoutKeys = workouts.map((w) => w.idempotencyKey);
+  const allLookupKeys = [...new Set([...clearKeys, ...incomingWorkoutKeys])];
+  const existingWorkouts =
+    allLookupKeys.length > 0
+      ? await params.store.listWorkoutsByKeys(allLookupKeys, params.auth.uid)
+      : [];
 
   const allLocalDates = [...new Set([...snapshots.map((s) => s.localDate), ...clearManualDates])];
   const allWorkoutTimestamps = [
     ...workouts.map((w) => w.startedAt),
-    ...existingToClear.map((w) => w.startedAt),
+    ...existingWorkouts.map((w) => w.startedAt),
   ];
 
-  const locked = await params.store.isIngestTargetLockedForUser(
+  const lockReason = await params.store.isIngestTargetLockedForUser(
     params.auth.uid,
     {
       localDates: allLocalDates,
       workoutTimestamps: allWorkoutTimestamps,
     },
     nowUtcIso,
+    { provenance: params.normalized?.provenance ?? "manual" },
   );
-  if (locked) {
+  if (lockReason === "MANUAL_WINDOW_CLOSED") {
+    throw new HttpError(
+      409,
+      "MANUAL_WINDOW_CLOSED",
+      "Manual weekly logs locked at Sunday night; automated wearable sync remains open during the correction period.",
+    );
+  }
+  if (lockReason === "FINALIZED_WEEK_LOCKED") {
     throw new HttpError(
       409,
       "FINALIZED_WEEK_LOCKED",
@@ -350,12 +368,56 @@ export async function handleIngestRoutes(
     if (auth.kind === "ingest_token") {
       await deps.store.touchIngestToken(auth.tokenId, verifiedAt);
     }
+    const [snapshots, tokens, oauthConns] = await Promise.all([
+      deps.store.listUserSnapshots(auth.uid),
+      deps.store.listIngestTokens(auth.uid),
+      deps.store.listOAuthConnections(auth.uid),
+    ]);
+    const realSnapshots = snapshots.filter((s) => s.provenance !== "simulator");
+    let latestSnapshotDate: string | null = null;
+    for (const s of realSnapshots) {
+      if (latestSnapshotDate === null || s.localDate > latestSnapshotDate) {
+        latestSnapshotDate = s.localDate;
+      }
+    }
+    const activeSyncTokens = tokens.filter((t) => t.revokedAt === undefined).length;
+    const connectedProviders = oauthConns.map((c) => c.provider);
+
     sendJson(res, 200, {
       ok: true,
       authKind: auth.kind,
       userId: auth.uid,
       verifiedAt,
+      latestSnapshotDate,
+      recentSnapshotsCount: realSnapshots.length,
+      activeSyncTokens,
+      connectedProviders,
       ...(auth.kind === "ingest_token" ? { tokenId: auth.tokenId } : {}),
+    });
+    return true;
+  }
+
+  if (pathname === "/api/me/data" && method === "DELETE") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const body = await readJsonBody(req);
+    if (!isPlainRecord(body) || body.confirm !== "DELETE_MY_DATA") {
+      throw new HttpError(
+        400,
+        "CONFIRMATION_REQUIRED",
+        'Confirm permanent health data deletion by passing { "confirm": "DELETE_MY_DATA" }.',
+      );
+    }
+    const deleted = await deps.store.deleteAllUserData(auth.uid);
+    sendJson(res, 200, {
+      ok: true,
+      deletedAt: deps.now().toISOString(),
+      deleted,
     });
     return true;
   }
@@ -382,6 +444,13 @@ export async function handleIngestRoutes(
         400,
         "UNSUPPORTED_SOURCE",
         `Unsupported ingest source "${String(body.source)}".`,
+      );
+    }
+    if (auth.kind !== "ingest_token") {
+      throw new HttpError(
+        403,
+        "FORBIDDEN_TOKEN_SCOPE",
+        "Health Auto Export webhooks require a Personal Sync Token (ff_sync_...).",
       );
     }
 
@@ -458,12 +527,15 @@ export async function handleIngestRoutes(
       }
       const requestedSource = body.source ?? "manual";
       if (!Object.hasOwn(USER_ALLOWED_CONNECTORS, requestedSource)) {
+        const isWearableOnly = WEARABLE_ONLY_SOURCES.has(requestedSource);
         throw new HttpError(
-          requestedSource === "oauth" ? 403 : 400,
-          requestedSource === "oauth" ? "FORBIDDEN_SOURCE" : "UNSUPPORTED_SOURCE",
+          isWearableOnly ? 403 : 400,
+          isWearableOnly ? "FORBIDDEN_SOURCE" : "UNSUPPORTED_SOURCE",
           requestedSource === "oauth"
             ? "OAuth provenance cannot be submitted directly by client requests."
-            : `Unsupported ingest source "${requestedSource}".`,
+            : isWearableOnly
+              ? `Source "${requestedSource}" requires a Personal Sync Token or connected OAuth gear.`
+              : `Unsupported ingest source "${requestedSource}".`,
         );
       }
       if (clearManualDates.length > 0 && requestedSource !== "manual") {

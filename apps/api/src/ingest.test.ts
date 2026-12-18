@@ -244,7 +244,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(metrics.breakdown.ownTotalPoints).toBe(32.5);
   });
 
-  it("enforces finalized week locks only after statCorrectionEndsAtUtc (live & correcting still allowed; snapshot & workout-only blocked in final)", async () => {
+  it("locks manual edits at Sunday night (MANUAL_WINDOW_CLOSED) while keeping automated wearable sync open until statCorrectionEndsAtUtc (FINALIZED_WEEK_LOCKED)", async () => {
     const { store, baseUrl, setNow } = await startTestServer("2026-04-08T14:00:00.000Z");
     const weeks = buildSeasonWeeks({
       seasonStartDate: "2026-04-06",
@@ -254,7 +254,13 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     });
     store.setUserWeekWindows("u-alice", weeks);
 
-    // During LIVE window -> allowed
+    const tokRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    const { token: syncToken } = (await tokRes.json()) as { token: string };
+
+    // During LIVE window -> manual allowed
     const liveRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
@@ -262,11 +268,32 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     });
     expect(liveRes.status).toBe(200);
 
-    // During CORRECTING window (2026-04-13T12:00Z < 2026-04-14T00:00Z) -> workout-only & snapshot allowed!
+    // During CORRECTING window (2026-04-13T12:00Z < 2026-04-14T00:00Z):
+    // manual edits/workouts are blocked with 409 MANUAL_WINDOW_CLOSED, while ff_sync_ shortcut succeeds!
     setNow("2026-04-13T12:00:00.000Z");
-    const correctingWorkout = await fetch(`${baseUrl}/api/ingest/metrics`, {
+    const correctingManualWorkout = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "manual",
+        workouts: [
+          {
+            externalId: "manual-late-sun",
+            type: "run",
+            startedAt: "2026-04-12T20:00:00.000Z",
+            durationSec: 1500,
+          },
+        ],
+      }),
+    });
+    expect(correctingManualWorkout.status).toBe(409);
+    await expect(correctingManualWorkout.json()).resolves.toMatchObject({
+      code: "MANUAL_WINDOW_CLOSED",
+    });
+
+    const correctingAutomatedWorkout = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
       body: JSON.stringify({
         workouts: [
           {
@@ -278,10 +305,17 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
         ],
       }),
     });
-    expect(correctingWorkout.status).toBe(200);
+    expect(correctingAutomatedWorkout.status).toBe(200);
 
-    // After statCorrectionEndsAtUtc (FINAL window) -> BOTH snapshot and workout-only rejected with 409!
+    // After statCorrectionEndsAtUtc (FINAL window) -> BOTH manual and automated rejected with 409 FINALIZED_WEEK_LOCKED!
     setNow("2026-04-14T00:01:00.000Z");
+    const lockedAutomated = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ localDate: "2026-04-06", steps: 12000 }),
+    });
+    expect(lockedAutomated.status).toBe(409);
+    await expect(lockedAutomated.json()).resolves.toMatchObject({ code: "FINALIZED_WEEK_LOCKED" });
     const lockedSnapshot = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
@@ -330,7 +364,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       await expect(badJsonRes.json()).resolves.toMatchObject({ code: expectedCode });
     }
 
-    // Non-string source & unsupported source -> 400; oauth -> 403; forged field -> 400
+    // Non-string source & unsupported source -> 400; browser wearable spoof / oauth -> 403; forged field -> 400
     const numSource = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
@@ -341,16 +375,32 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     const unsupportedSource = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ source: "fitbit", localDate: "2026-04-06", steps: 9000 }),
+      body: JSON.stringify({ source: "unknown_wearable", localDate: "2026-04-06", steps: 9000 }),
     });
     expect(unsupportedSource.status).toBe(400);
 
-    const oauthAttempt = await fetch(`${baseUrl}/api/ingest/metrics`, {
+    for (const spoofedSource of [
+      "apple_shortcut",
+      "health_auto_export",
+      "fitbit",
+      "strava",
+      "oauth",
+    ]) {
+      const spoofAttempt = await fetch(`${baseUrl}/api/ingest/metrics`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ source: spoofedSource, localDate: "2026-04-06", steps: 9000 }),
+      });
+      expect(spoofAttempt.status).toBe(403);
+      await expect(spoofAttempt.json()).resolves.toMatchObject({ code: "FORBIDDEN_SOURCE" });
+    }
+
+    const browserHaeAttempt = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ source: "oauth", localDate: "2026-04-06", steps: 9000 }),
+      body: JSON.stringify({ data: { metrics: [] } }),
     });
-    expect(oauthAttempt.status).toBe(403);
+    expect(browserHaeAttempt.status).toBe(403);
 
     const forgedRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
@@ -629,7 +679,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     });
     expect(tokenClear.status).toBe(403);
 
-    const shortcutClear = await fetch(`${baseUrl}/api/ingest/metrics`, {
+    const shortcutClearAttempt = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
       body: JSON.stringify({
@@ -639,7 +689,19 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
         clearManualWorkoutDates: ["2026-04-06"],
       }),
     });
-    expect(shortcutClear.status).toBe(400);
+    expect(shortcutClearAttempt.status).toBe(403);
+
+    const simulatorClear = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "simulator",
+        localDate: "2026-04-06",
+        steps: 8000,
+        clearManualWorkoutDates: ["2026-04-06"],
+      }),
+    });
+    expect(simulatorClear.status).toBe(400);
 
     const clearForged = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
@@ -762,5 +824,285 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       headers: { authorization: `Bearer ${tokenData.token}` },
     });
     expect(revokedPing.status).toBe(401);
+  });
+
+  it("blocks cross-week workout externalId overwrites across closed/finalized windows, returns connected diagnostics on /api/ingest/test, and purges all user collections safely on DELETE /api/me/data", async () => {
+    const { store, baseUrl, setNow } = await startTestServer("2026-04-12T14:00:00.000Z");
+
+    const weeks = buildSeasonWeeks({
+      seasonStartDate: "2026-04-06",
+      totalWeeks: 2,
+      timeZone: "UTC",
+      statCorrectionHours: 24,
+    });
+    store.setUserWeekWindows("u-alice", weeks);
+
+    // Mint 2 sync tokens and revoke the second one -> activeSyncTokens must count ONLY 1!
+    const tok1Res = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Watch Active" }),
+    });
+    const { token: activeToken } = (await tok1Res.json()) as { token: string };
+
+    const tok2Res = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Watch Revoked" }),
+    });
+    const { tokenId: revokedTokenId } = (await tok2Res.json()) as { tokenId: string };
+    await fetch(`${baseUrl}/api/tokens/ingest/${revokedTokenId}`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+
+    // Store two real shortcut snapshots, manual snapshot/workout on 2026-04-12, and OAuth connections
+    const autoIngestRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${activeToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        days: [
+          { localDate: "2026-04-07", steps: 9800, sleepMinutes: 440 },
+          { localDate: "2026-04-09", steps: 10200, sleepMinutes: 455 },
+        ],
+        workouts: [
+          {
+            externalId: "hk-w1-run",
+            type: "run",
+            startedAt: "2026-04-08T12:00:00.000Z",
+            durationSec: 1800,
+          },
+        ],
+      }),
+    });
+    expect(autoIngestRes.status).toBe(200);
+
+    const manualIngestRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "manual",
+        localDate: "2026-04-12",
+        steps: 8000,
+        workouts: [
+          {
+            externalId: "manual-2026-04-12",
+            type: "lift",
+            startedAt: "2026-04-12T12:00:00.000Z",
+            durationSec: 2100,
+          },
+        ],
+      }),
+    });
+    expect(manualIngestRes.status).toBe(200);
+
+    // Simulator snapshot on a newer date (2026-04-13) is ignored by real diagnostics counters
+    const simIngestRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "simulator",
+        localDate: "2026-04-13",
+        steps: 15000,
+      }),
+    });
+    expect(simIngestRes.status).toBe(200);
+
+    await store.upsertOAuthConnection({
+      connectionId: "u-alice_strava",
+      userId: "u-alice",
+      provider: "strava",
+      externalAthleteId: "ath-a",
+      accessTokenEnc: "v1:enc",
+      refreshTokenEnc: "v1:ref",
+      expiresAtUtc: "2026-04-15T00:00:00.000Z",
+      scopes: ["activity:read_all"],
+      connectedAt: "2026-04-08T00:00:00.000Z",
+    });
+    await store.upsertOAuthConnection({
+      connectionId: "u-alice_fitbit",
+      userId: "u-alice",
+      provider: "fitbit",
+      externalAthleteId: "fb-a",
+      accessTokenEnc: "v1:enc",
+      refreshTokenEnc: "v1:ref",
+      expiresAtUtc: "2026-04-15T00:00:00.000Z",
+      scopes: ["activity"],
+      connectedAt: "2026-04-08T00:00:00.000Z",
+    });
+    await store.createOAuthStateNonce({
+      nonce: "alice-nonce-12345678",
+      userId: "u-alice",
+      provider: "strava",
+      redirectUri: "https://fantasy-fitness.cloud.run/oauth/callback",
+      createdAt: "2026-04-08T00:00:00.000Z",
+      expiresAt: "2026-04-08T00:10:00.000Z",
+    });
+
+    // Seed full Bob footprint across ALL 5 collections so peer isolation is strictly verified
+    const bobTokRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Bob Watch" }),
+    });
+    const { token: bobToken } = (await bobTokRes.json()) as { token: string };
+    await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        localDate: "2026-04-07",
+        steps: 7700,
+        workouts: [
+          {
+            externalId: "bob-w1",
+            type: "run",
+            startedAt: "2026-04-07T12:00:00.000Z",
+            durationSec: 1800,
+          },
+        ],
+      }),
+    });
+    await store.upsertOAuthConnection({
+      connectionId: "u-bob_strava",
+      userId: "u-bob",
+      provider: "strava",
+      externalAthleteId: "ath-b",
+      accessTokenEnc: "v1:enc",
+      refreshTokenEnc: "v1:ref",
+      expiresAtUtc: "2026-04-15T00:00:00.000Z",
+      scopes: ["activity:read_all"],
+      connectedAt: "2026-04-08T00:00:00.000Z",
+    });
+    await store.createOAuthStateNonce({
+      nonce: "bob-nonce-12345678",
+      userId: "u-bob",
+      provider: "strava",
+      redirectUri: "https://fantasy-fitness.cloud.run/oauth/callback",
+      createdAt: "2026-04-08T00:00:00.000Z",
+      expiresAt: "2026-04-08T00:10:00.000Z",
+    });
+
+    // Diagnostics return max real snapshot date, activeSyncTokens: 1 (excluding revoked), sorted providers
+    const diagRes = await fetch(`${baseUrl}/api/ingest/test`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(diagRes.status).toBe(200);
+    await expect(diagRes.json()).resolves.toMatchObject({
+      ok: true,
+      authKind: "user",
+      userId: "u-alice",
+      latestSnapshotDate: "2026-04-12",
+      recentSnapshotsCount: 3,
+      activeSyncTokens: 1,
+      connectedProviders: ["fitbit", "strava"],
+    });
+
+    // Cross-week workout overwrite exploit check:
+    // 1) In CORRECTING window (2026-04-13T12:00Z), moving manual-2026-04-12 into Week 2 (2026-04-13T12:00Z) is blocked (409 MANUAL_WINDOW_CLOSED)!
+    setNow("2026-04-13T12:00:00.000Z");
+    const manualCrossWeekShift = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "manual",
+        workouts: [
+          {
+            externalId: "manual-2026-04-12",
+            type: "lift",
+            startedAt: "2026-04-13T12:00:00.000Z",
+            durationSec: 2100,
+          },
+        ],
+      }),
+    });
+    expect(manualCrossWeekShift.status).toBe(409);
+    await expect(manualCrossWeekShift.json()).resolves.toMatchObject({
+      code: "MANUAL_WINDOW_CLOSED",
+    });
+
+    // 2) In FINAL window (2026-04-14T00:05Z), moving Week 1 hk-w1-run into Week 2 is blocked (409 FINALIZED_WEEK_LOCKED)!
+    setNow("2026-04-14T00:05:00.000Z");
+    const shortcutCrossWeekShift = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${activeToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        workouts: [
+          {
+            externalId: "hk-w1-run",
+            type: "run",
+            startedAt: "2026-04-13T12:00:00.000Z",
+            durationSec: 1800,
+          },
+        ],
+      }),
+    });
+    expect(shortcutCrossWeekShift.status).toBe(409);
+    await expect(shortcutCrossWeekShift.json()).resolves.toMatchObject({
+      code: "FINALIZED_WEEK_LOCKED",
+    });
+
+    // ff_sync_ token cannot delete user account data; missing confirm returns 400
+    expect(
+      (
+        await fetch(`${baseUrl}/api/me/data`, {
+          method: "DELETE",
+          headers: { authorization: `Bearer ${activeToken}`, "content-type": "application/json" },
+          body: JSON.stringify({ confirm: "DELETE_MY_DATA" }),
+        })
+      ).status,
+    ).toBe(403);
+
+    const missingConfirm = await fetch(`${baseUrl}/api/me/data`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ confirm: "nope" }),
+    });
+    expect(missingConfirm.status).toBe(400);
+    await expect(missingConfirm.json()).resolves.toMatchObject({ code: "CONFIRMATION_REQUIRED" });
+
+    // Purge Alice across ALL 5 collections; verify activeToken returns 401 and Bob is 100% untouched!
+    const purgeRes = await fetch(`${baseUrl}/api/me/data`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ confirm: "DELETE_MY_DATA" }),
+    });
+    expect(purgeRes.status).toBe(200);
+    await expect(purgeRes.json()).resolves.toMatchObject({
+      ok: true,
+      deleted: {
+        snapshotsDeleted: 4,
+        workoutsDeleted: 2,
+        tokensDeleted: 2,
+        oauthConnectionsDeleted: 2,
+        oauthNoncesDeleted: 1,
+      },
+    });
+    expect(await store.listUserSnapshots("u-alice")).toHaveLength(0);
+    expect(await store.listUserWorkouts("u-alice")).toHaveLength(0);
+    expect(await store.listIngestTokens("u-alice")).toHaveLength(0);
+    expect(await store.listOAuthConnections("u-alice")).toHaveLength(0);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/ingest/test`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${activeToken}` },
+        })
+      ).status,
+    ).toBe(401);
+
+    // Bob remains intact across every collection
+    expect(await store.listUserSnapshots("u-bob")).toHaveLength(1);
+    expect(await store.listUserWorkouts("u-bob")).toHaveLength(1);
+    expect(await store.listIngestTokens("u-bob")).toHaveLength(1);
+    expect(await store.listOAuthConnections("u-bob")).toHaveLength(1);
+    expect(
+      await store.consumeOAuthStateNonce(
+        "bob-nonce-12345678",
+        "u-bob",
+        "strava",
+        "2026-04-08T00:05:00.000Z",
+      ),
+    ).toBe("ok");
   });
 });
