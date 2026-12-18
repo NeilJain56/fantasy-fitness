@@ -9,6 +9,10 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
+      "@fantasy-fitness/connectors/import-parser": resolve(
+        currentDir,
+        "../../packages/connectors/src/import-parser.ts",
+      ),
       "@fantasy-fitness/scoring-engine": resolve(
         currentDir,
         "../../packages/scoring-engine/src/index.ts",

@@ -1,7 +1,18 @@
 import type { ScoringRuleset } from "@fantasy-fitness/scoring-engine";
 import { Check, Copy, Lock, Shield, Sliders, Ticket, Trash2, Users } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { InviteSummary, LeagueDetailResponse, LeagueRecord } from "../lib/types.js";
+import {
+  buildJoinShareUrl,
+  getDefaultSeasonStartMonday,
+  getTimeZoneOptions,
+  getTodayLocalDate,
+} from "../lib/mvp-helpers.js";
+import type {
+  InviteSummary,
+  LeagueDetailResponse,
+  LeagueRecord,
+  UpdateLeagueSettingsPayload,
+} from "../lib/types.js";
 import { TeamShield } from "./TeamShield.js";
 
 function parseNumberInput(raw: string, fallback: number): number {
@@ -25,6 +36,7 @@ interface LeaguesViewProps {
   onCreateLeague: (payload: {
     name: string;
     timezone: string;
+    seasonStartDate?: string | undefined;
     totalWeeks: number;
     regularSeasonWeeks: number;
     statCorrectionHours: number;
@@ -35,6 +47,11 @@ interface LeaguesViewProps {
   onMintInvite: (maxUses: number, expiresInHours: number) => Promise<void>;
   onRevokeInvite: (inviteId: string) => Promise<void>;
   onPublishRuleset: (effectiveFromWeek: number, patch: Partial<ScoringRuleset>) => Promise<void>;
+  onUpdateMyTeamName: (displayName: string) => Promise<boolean>;
+  onUpdateLeagueSettings: (payload: UpdateLeagueSettingsPayload) => Promise<boolean>;
+  onLockSchedule: () => Promise<void>;
+  onLeaveLeague: () => Promise<boolean>;
+  onDeleteLeague: () => Promise<boolean>;
   onRequireSignIn: () => void;
   busy: boolean;
 }
@@ -53,14 +70,28 @@ export function LeaguesView({
   onMintInvite,
   onRevokeInvite,
   onPublishRuleset,
+  onUpdateMyTeamName,
+  onUpdateLeagueSettings,
+  onLockSchedule,
+  onLeaveLeague,
+  onDeleteLeague,
   onRequireSignIn,
   busy,
 }: LeaguesViewProps) {
   const isCommissioner = detail.league.commissionerUid === currentUserId;
+  const detectedTimeZone =
+    typeof Intl !== "undefined"
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+      : "America/Los_Angeles";
+  const tzOptions = getTimeZoneOptions(detectedTimeZone);
 
   const [joinCode, setJoinCode] = useState<string>("");
   const [leagueName, setLeagueName] = useState<string>("");
-  const [timezone, setTimezone] = useState<string>("America/New_York");
+  const [timezone, setTimezone] = useState<string>(tzOptions[0]?.value ?? "America/Los_Angeles");
+  const [customTimezone, setCustomTimezone] = useState<string>("");
+  const [seasonStartDate, setSeasonStartDate] = useState<string>(() =>
+    getDefaultSeasonStartMonday(tzOptions[0]?.value ?? "America/Los_Angeles"),
+  );
   const [totalWeeks, setTotalWeeks] = useState<string>("16");
   const [regularSeasonWeeks, setRegularSeasonWeeks] = useState<string>("13");
   const [statCorrectionHours, setStatCorrectionHours] = useState<string>("36");
@@ -69,7 +100,19 @@ export function LeaguesView({
 
   const [inviteMaxUses, setInviteMaxUses] = useState<string>("12");
   const [inviteHours, setInviteHours] = useState<string>("72");
-  const [copiedInvite, setCopiedInvite] = useState<boolean>(false);
+  const [copiedInviteKey, setCopiedInviteKey] = useState<string | null>(null);
+
+  const myStoredTeamName = detail.league.memberProfiles[currentUserId]?.displayName ?? "";
+  const [editTeamName, setEditTeamName] = useState<string>(myStoredTeamName);
+  const [editLgName, setEditLgName] = useState<string>(detail.league.name);
+  const [editLgTz, setEditLgTz] = useState<string>(detail.league.timezone);
+  const [editLgStart, setEditLgStart] = useState<string>(detail.league.seasonStartDate);
+  const [editLgTotal, setEditLgTotal] = useState<string>(String(detail.league.totalWeeks));
+  const [editLgReg, setEditLgReg] = useState<string>(String(detail.league.regularSeasonWeeks));
+  const [editLgCorr, setEditLgCorr] = useState<string>(String(detail.league.statCorrectionHours));
+  const [editLgIr, setEditLgIr] = useState<string>(String(detail.league.irPassesPerSeason));
+  const [editLgMedian, setEditLgMedian] = useState<boolean>(detail.league.useLeagueMedian);
+  const [confirmDangerAction, setConfirmDangerAction] = useState<"leave" | "delete" | null>(null);
 
   const nextEditableWeek = Math.min(detail.league.totalWeeks, detail.currentWeekNumber + 1);
   const [ruleEffectiveWeek, setRuleEffectiveWeek] = useState<string>(String(nextEditableWeek));
@@ -91,12 +134,25 @@ export function LeaguesView({
     setSleepSweetPts(String(latest?.sleepSweetSpotPoints ?? 5));
   }, [detail.league.totalWeeks, detail.currentWeekNumber, detail.rulesets]);
 
-  async function copyInvite(code: string) {
+  useEffect(() => {
+    setEditTeamName(myStoredTeamName);
+    setEditLgName(detail.league.name);
+    setEditLgTz(detail.league.timezone);
+    setEditLgStart(detail.league.seasonStartDate);
+    setEditLgTotal(String(detail.league.totalWeeks));
+    setEditLgReg(String(detail.league.regularSeasonWeeks));
+    setEditLgCorr(String(detail.league.statCorrectionHours));
+    setEditLgIr(String(detail.league.irPassesPerSeason));
+    setEditLgMedian(detail.league.useLeagueMedian);
+    setConfirmDangerAction(null);
+  }, [detail.league, myStoredTeamName]);
+
+  async function copyInvite(key: string, text: string) {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
-      await navigator.clipboard.writeText(code).catch(() => undefined);
+      await navigator.clipboard.writeText(text).catch(() => undefined);
     }
-    setCopiedInvite(true);
-    setTimeout(() => setCopiedInvite(false), 1800);
+    setCopiedInviteKey(key);
+    setTimeout(() => setCopiedInviteKey((prev) => (prev === key ? null : prev)), 1800);
   }
 
   return (
@@ -233,9 +289,13 @@ export function LeaguesView({
                 style={{ display: "flex", flexDirection: "column", gap: "10px" }}
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const effectiveTz =
+                    timezone === "__custom" ? customTimezone.trim() : timezone.trim();
+                  if (!effectiveTz) return;
                   void onCreateLeague({
                     name: leagueName.trim(),
-                    timezone: timezone.trim(),
+                    timezone: effectiveTz,
+                    seasonStartDate: seasonStartDate || undefined,
                     totalWeeks: parseNumberInput(totalWeeks, 16),
                     regularSeasonWeeks: parseNumberInput(regularSeasonWeeks, 13),
                     statCorrectionHours: parseNumberInput(statCorrectionHours, 36),
@@ -263,16 +323,99 @@ export function LeaguesView({
                   </div>
                   <div className="field-group">
                     <label className="field-label" htmlFor="new-lg-tz">
-                      Timezone (IANA)
+                      League Timezone
                     </label>
-                    <input
+                    <select
                       id="new-lg-tz"
-                      type="text"
                       className="input"
                       value={timezone}
-                      onChange={(e) => setTimezone(e.target.value)}
+                      onChange={(e) => {
+                        const nextTz = e.target.value;
+                        setTimezone(nextTz);
+                        if (nextTz !== "__custom") {
+                          setSeasonStartDate(getDefaultSeasonStartMonday(nextTz));
+                        }
+                      }}
+                    >
+                      {tzOptions.map((tz) => (
+                        <option key={tz.value} value={tz.value}>
+                          {tz.label}
+                        </option>
+                      ))}
+                      <option value="__custom">Other (Custom IANA)…</option>
+                    </select>
+                  </div>
+                  {timezone === "__custom" ? (
+                    <div className="field-group" style={{ gridColumn: "1 / -1" }}>
+                      <label className="field-label" htmlFor="new-lg-tz-custom">
+                        Custom IANA Timezone
+                      </label>
+                      <input
+                        id="new-lg-tz-custom"
+                        type="text"
+                        className="input"
+                        value={customTimezone}
+                        onChange={(e) => setCustomTimezone(e.target.value)}
+                        placeholder="e.g. Europe/Berlin"
+                        required
+                      />
+                    </div>
+                  ) : null}
+                  <div className="field-group" style={{ gridColumn: "1 / -1" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <label className="field-label" htmlFor="new-lg-start">
+                        Season Start Date (Week 1 Monday)
+                      </label>
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            const activeTz =
+                              timezone === "__custom" ? customTimezone.trim() || "UTC" : timezone;
+                            const todayYmd = getTodayLocalDate(activeTz);
+                            const dt = new Date(`${todayYmd}T12:00:00.000Z`);
+                            const day = dt.getUTCDay();
+                            const offset = day === 0 ? -6 : 1 - day;
+                            dt.setUTCDate(dt.getUTCDate() + offset);
+                            setSeasonStartDate(dt.toISOString().slice(0, 10));
+                          }}
+                        >
+                          This Mon
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            const activeTz =
+                              timezone === "__custom" ? customTimezone.trim() || "UTC" : timezone;
+                            setSeasonStartDate(getDefaultSeasonStartMonday(activeTz));
+                          }}
+                        >
+                          Next Mon
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      id="new-lg-start"
+                      type="date"
+                      className="input tabular"
+                      value={seasonStartDate}
+                      onChange={(e) => setSeasonStartDate(e.target.value)}
                       required
                     />
+                    <span className="small muted">
+                      Mid-week starts default to next Monday so Week 1 gives every manager a full
+                      7-day slate.
+                    </span>
                   </div>
                   <div className="field-group">
                     <label className="field-label" htmlFor="new-lg-total">
@@ -429,21 +572,50 @@ export function LeaguesView({
 
                 {freshInviteCode ? (
                   <div className="alert-banner alert-success">
-                    <div className="break-token" style={{ flex: "1 1 200px" }}>
-                      <strong>New Invite Code (copy once):</strong> <code>{freshInviteCode}</code>
+                    <div className="break-token" style={{ flex: "1 1 220px" }}>
+                      <strong>New Invite Link (copy once):</strong>
+                      {typeof window !== "undefined" ? (
+                        <div className="code-block break-token" style={{ marginTop: "6px" }}>
+                          {buildJoinShareUrl(window.location.origin, freshInviteCode)}
+                        </div>
+                      ) : null}
+                      <div className="small muted" style={{ marginTop: "4px" }}>
+                        Raw code: <code>{freshInviteCode}</code>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => void copyInvite(freshInviteCode)}
-                    >
-                      {copiedInvite ? (
-                        <Check size={14} aria-hidden="true" />
-                      ) : (
-                        <Copy size={14} aria-hidden="true" />
-                      )}
-                      {copiedInvite ? "Copied" : "Copy"}
-                    </button>
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      {typeof window !== "undefined" ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() =>
+                            void copyInvite(
+                              "link",
+                              buildJoinShareUrl(window.location.origin, freshInviteCode),
+                            )
+                          }
+                        >
+                          {copiedInviteKey === "link" ? (
+                            <Check size={14} aria-hidden="true" />
+                          ) : (
+                            <Copy size={14} aria-hidden="true" />
+                          )}
+                          {copiedInviteKey === "link" ? "Copied Link" : "Copy Link"}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => void copyInvite("code", freshInviteCode)}
+                      >
+                        {copiedInviteKey === "code" ? (
+                          <Check size={14} aria-hidden="true" />
+                        ) : (
+                          <Copy size={14} aria-hidden="true" />
+                        )}
+                        {copiedInviteKey === "code" ? "Copied Code" : "Copy Code"}
+                      </button>
+                    </div>
                   </div>
                 ) : null}
 
@@ -611,6 +783,352 @@ export function LeaguesView({
           </div>
         </section>
       </div>
+
+      {!isDemoSession && !detail.league.isDemo ? (
+        <section className="module" aria-label="League settings and lifecycle">
+          <div className="module-bar">
+            <h3 className="module-bar-title">
+              <Shield size={16} aria-hidden="true" />
+              Team Identity, Settings &amp; Lifecycle · {detail.league.name}
+            </h3>
+            {detail.league.lockedSchedule?.length ? (
+              <span className="stamp stamp-dark">
+                <Lock size={11} aria-hidden="true" style={{ marginRight: "4px" }} />
+                SCHEDULE LOCKED
+              </span>
+            ) : detail.currentWeekNumber > 0 ? (
+              <span className="stamp stamp-navy">SEASON ACTIVE</span>
+            ) : (
+              <span className="stamp stamp-correcting">PRE-SEASON EDITABLE</span>
+            )}
+          </div>
+          <div
+            className="module-body"
+            style={{ display: "flex", flexDirection: "column", gap: "14px" }}
+          >
+            <div className="lobby-section">
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-end",
+                  justifyContent: "space-between",
+                  gap: "12px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <TeamShield userId={currentUserId} displayName={editTeamName || "M"} size="md" />
+                  <div className="field-group" style={{ minWidth: "220px" }}>
+                    <label className="field-label" htmlFor="edit-team-name">
+                      My Team Display Name
+                    </label>
+                    <input
+                      id="edit-team-name"
+                      type="text"
+                      className="input"
+                      maxLength={40}
+                      value={editTeamName}
+                      onChange={(e) => setEditTeamName(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={
+                    busy ||
+                    editTeamName.trim().length < 2 ||
+                    editTeamName.trim() === myStoredTeamName
+                  }
+                  onClick={() => void onUpdateMyTeamName(editTeamName.trim())}
+                >
+                  Save Team Name
+                </button>
+              </div>
+            </div>
+
+            {isCommissioner && !detail.league.isDemo
+              ? (() => {
+                  const isLocked =
+                    Boolean(detail.league.lockedSchedule?.length) || detail.currentWeekNumber > 0;
+                  return (
+                    <div className="lobby-section">
+                      <form
+                        style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const payload: UpdateLeagueSettingsPayload = {
+                            name: editLgName.trim(),
+                          };
+                          if (!isLocked) {
+                            payload.timezone = editLgTz.trim();
+                            payload.seasonStartDate = editLgStart;
+                            payload.totalWeeks = parseNumberInput(
+                              editLgTotal,
+                              detail.league.totalWeeks,
+                            );
+                            payload.regularSeasonWeeks = parseNumberInput(
+                              editLgReg,
+                              detail.league.regularSeasonWeeks,
+                            );
+                            payload.statCorrectionHours = parseNumberInput(
+                              editLgCorr,
+                              detail.league.statCorrectionHours,
+                            );
+                            payload.irPassesPerSeason = parseNumberInput(
+                              editLgIr,
+                              detail.league.irPassesPerSeason,
+                            );
+                            payload.useLeagueMedian = editLgMedian;
+                          }
+                          void onUpdateLeagueSettings(payload);
+                        }}
+                      >
+                        <div className="grid-2">
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="edit-lg-name">
+                              League Name (Editable Anytime)
+                            </label>
+                            <input
+                              id="edit-lg-name"
+                              type="text"
+                              className="input"
+                              minLength={2}
+                              maxLength={64}
+                              value={editLgName}
+                              onChange={(e) => setEditLgName(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="edit-lg-tz">
+                              League Timezone
+                            </label>
+                            <select
+                              id="edit-lg-tz"
+                              className="input"
+                              disabled={isLocked}
+                              value={editLgTz}
+                              onChange={(e) => setEditLgTz(e.target.value)}
+                            >
+                              {getTimeZoneOptions(editLgTz).map((tz) => (
+                                <option key={tz.value} value={tz.value}>
+                                  {tz.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="edit-lg-start">
+                              Season Start Date
+                            </label>
+                            <input
+                              id="edit-lg-start"
+                              type="date"
+                              className="input tabular"
+                              disabled={isLocked}
+                              value={editLgStart}
+                              onChange={(e) => setEditLgStart(e.target.value)}
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="edit-lg-total">
+                              Total Weeks
+                            </label>
+                            <input
+                              id="edit-lg-total"
+                              type="number"
+                              min={2}
+                              max={26}
+                              className="input tabular"
+                              disabled={isLocked}
+                              value={editLgTotal}
+                              onChange={(e) => setEditLgTotal(e.target.value)}
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="edit-lg-reg">
+                              Regular Weeks
+                            </label>
+                            <input
+                              id="edit-lg-reg"
+                              type="number"
+                              min={1}
+                              max={26}
+                              className="input tabular"
+                              disabled={isLocked}
+                              value={editLgReg}
+                              onChange={(e) => setEditLgReg(e.target.value)}
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="edit-lg-corr">
+                              Stat Correction (hrs)
+                            </label>
+                            <input
+                              id="edit-lg-corr"
+                              type="number"
+                              min={0}
+                              max={168}
+                              className="input tabular"
+                              disabled={isLocked}
+                              value={editLgCorr}
+                              onChange={(e) => setEditLgCorr(e.target.value)}
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="edit-lg-ir">
+                              IR Passes / Season
+                            </label>
+                            <input
+                              id="edit-lg-ir"
+                              type="number"
+                              min={0}
+                              max={4}
+                              className="input tabular"
+                              disabled={isLocked}
+                              value={editLgIr}
+                              onChange={(e) => setEditLgIr(e.target.value)}
+                            />
+                          </div>
+                        </div>
+                        <label
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            minHeight: "44px",
+                            fontSize: "0.85rem",
+                            cursor: isLocked ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={isLocked}
+                            checked={editLgMedian}
+                            onChange={(e) => setEditLgMedian(e.target.checked)}
+                          />
+                          Enable League Median Ghost for odd member counts
+                        </label>
+                        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                          <button
+                            type="submit"
+                            className="btn btn-primary btn-sm"
+                            disabled={busy || editLgName.trim().length < 2}
+                          >
+                            Save Settings
+                          </button>
+                          {!detail.league.lockedSchedule?.length ? (
+                            <button
+                              type="button"
+                              className="btn btn-turf btn-sm"
+                              disabled={busy || detail.league.memberUids.length < 2}
+                              onClick={() => void onLockSchedule()}
+                            >
+                              <Lock size={14} aria-hidden="true" />
+                              Lock Season Schedule
+                            </button>
+                          ) : null}
+                        </div>
+                      </form>
+                    </div>
+                  );
+                })()
+              : null}
+
+            {(() => {
+              const isMultiActiveReal =
+                detail.league.memberUids.length > 1 &&
+                (Boolean(detail.league.lockedSchedule?.length) ||
+                  (detail.currentWeekNumber > 0 && !detail.league.isDemo));
+              const canLeave =
+                (!isCommissioner || detail.league.memberUids.length <= 1) && !isMultiActiveReal;
+              const canDelete = isCommissioner && !isMultiActiveReal;
+              return (
+                <div className="danger-zone">
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "10px",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <div>
+                      <strong style={{ fontSize: "0.86rem", color: "var(--broadcast-red)" }}>
+                        League Departure &amp; Deletion
+                      </strong>
+                      <div className="small muted">
+                        {isMultiActiveReal
+                          ? "Active or schedule-locked multi-member leagues stay preserved to protect season records."
+                          : "Available while pre-season/unlocked, solo, or inside a Demo sandbox."}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      {!isCommissioner || detail.league.memberUids.length <= 1 ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={busy || !canLeave}
+                          onClick={() => setConfirmDangerAction("leave")}
+                        >
+                          Leave League
+                        </button>
+                      ) : null}
+                      {isCommissioner ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={busy || !canDelete}
+                          onClick={() => setConfirmDangerAction("delete")}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          Delete League
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {confirmDangerAction ? (
+                    <div
+                      className="alert-banner alert-error"
+                      style={{ marginTop: "10px", marginBottom: 0 }}
+                    >
+                      <span className="small">
+                        {confirmDangerAction === "delete"
+                          ? `Permanently delete "${detail.league.name}" and all invites?`
+                          : `Leave "${detail.league.name}"? Your weekly history access will be removed.`}
+                      </span>
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button
+                          type="button"
+                          className="btn btn-red btn-sm"
+                          disabled={busy}
+                          onClick={() => {
+                            const action =
+                              confirmDangerAction === "delete" ? onDeleteLeague : onLeaveLeague;
+                            void action().then(() => setConfirmDangerAction(null));
+                          }}
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setConfirmDangerAction(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

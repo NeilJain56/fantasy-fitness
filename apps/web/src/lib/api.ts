@@ -3,13 +3,17 @@ import type {
   AllyPickRecord,
   CreateLeagueResponse,
   IngestTokenSummary,
+  InvitePreviewResponse,
   InviteSummary,
   LeagueDetailResponse,
   LeagueRecord,
   LeagueRulesetRecord,
   MatchupsResponse,
+  MemberProfile,
+  PersonalMetricsResponse,
   PublicServerConfig,
   StandingsResponse,
+  UpdateLeagueSettingsPayload,
 } from "./types.js";
 
 export class ApiClientError extends Error {
@@ -68,13 +72,13 @@ export function createPrivateLeague(
   body: {
     name: string;
     timezone: string;
-    seasonStartDate?: string;
+    seasonStartDate?: string | undefined;
     totalWeeks: number;
     regularSeasonWeeks: number;
     statCorrectionHours: number;
     irPassesPerSeason: number;
     useLeagueMedian: boolean;
-    isDemo?: boolean;
+    isDemo?: boolean | undefined;
   },
 ): Promise<CreateLeagueResponse> {
   return requestJson<CreateLeagueResponse>("/api/leagues", { method: "POST", token, body });
@@ -186,22 +190,109 @@ export function publishNextRuleset(
   });
 }
 
+export function previewLeagueInvite(inviteCode: string): Promise<InvitePreviewResponse> {
+  return requestJson("/api/leagues/invites/preview", {
+    method: "POST",
+    body: { inviteCode },
+  });
+}
+
+export function updateMyTeamName(
+  token: string,
+  leagueId: string,
+  displayName: string,
+): Promise<{ league: LeagueRecord; profile: MemberProfile }> {
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/members/me`, {
+    method: "PATCH",
+    token,
+    body: { displayName },
+  });
+}
+
+export function updateLeagueSettings(
+  token: string,
+  leagueId: string,
+  body: UpdateLeagueSettingsPayload,
+): Promise<{
+  league: LeagueRecord;
+  weeks: CreateLeagueResponse["weeks"];
+  schedule: CreateLeagueResponse["schedule"];
+}> {
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}`, {
+    method: "PATCH",
+    token,
+    body,
+  });
+}
+
+export function lockLeagueSchedule(
+  token: string,
+  leagueId: string,
+): Promise<{
+  league: LeagueRecord;
+  schedule: CreateLeagueResponse["schedule"];
+}> {
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/lock-schedule`, {
+    method: "POST",
+    token,
+  });
+}
+
+export function leaveLeague(
+  token: string,
+  leagueId: string,
+): Promise<{ ok: boolean; leagueId: string }> {
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/leave`, {
+    method: "POST",
+    token,
+  });
+}
+
+export function deleteLeague(
+  token: string,
+  leagueId: string,
+): Promise<{ ok: boolean; deleted: boolean; leagueId: string }> {
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}`, {
+    method: "DELETE",
+    token,
+  });
+}
+
 export function ingestDailyMetrics(
   token: string,
   body: {
-    localDate: string;
+    localDate?: string | undefined;
     source: "manual" | "simulator";
-    steps?: number;
-    sleepMinutes?: number;
-    zone2Minutes?: number;
-    activeMinutes?: number;
-    workouts?: {
-      externalId: string;
-      type: string;
-      startedAt: string;
-      durationSec: number;
-      zone2Minutes?: number;
-    }[];
+    steps?: number | undefined;
+    sleepMinutes?: number | undefined;
+    zone2Minutes?: number | undefined;
+    activeMinutes?: number | undefined;
+    vo2Max?: number | undefined;
+    restingHr?: number | undefined;
+    clearManualWorkoutDates?: string[] | undefined;
+    days?:
+      | {
+          localDate: string;
+          steps?: number | undefined;
+          sleepMinutes?: number | undefined;
+          zone2Minutes?: number | undefined;
+          activeMinutes?: number | undefined;
+          workoutCount?: number | undefined;
+          vo2Max?: number | undefined;
+          restingHr?: number | undefined;
+        }[]
+      | undefined;
+    workouts?:
+      | {
+          externalId: string;
+          type: string;
+          startedAt: string;
+          durationSec: number;
+          zone2Minutes?: number | undefined;
+          activeKcal?: number | undefined;
+          avgHr?: number | undefined;
+        }[]
+      | undefined;
   },
 ): Promise<{
   ok: boolean;
@@ -209,8 +300,54 @@ export function ingestDailyMetrics(
   provenance: string;
   snapshotsUpserted: number;
   workoutsUpserted: number;
+  workoutsDeleted?: number | undefined;
 }> {
   return requestJson("/api/ingest/metrics", { method: "POST", token, body });
+}
+
+interface RawPersonalMetricsResponse {
+  window?: PersonalMetricsResponse["window"];
+  from?: string | undefined;
+  to?: string | undefined;
+  snapshots: PersonalMetricsResponse["snapshots"];
+  workouts: PersonalMetricsResponse["workouts"];
+}
+
+export async function getMyMetrics(
+  token: string,
+  params: {
+    timeZone?: string | undefined;
+    weekStart?: string | undefined;
+    isDemo?: boolean | undefined;
+  } = {},
+): Promise<PersonalMetricsResponse> {
+  const query = new URLSearchParams();
+  if (params.timeZone) query.set("timeZone", params.timeZone);
+  if (params.weekStart) query.set("weekStart", params.weekStart);
+  if (params.isDemo !== undefined) query.set("isDemo", String(params.isDemo));
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const raw = await requestJson<RawPersonalMetricsResponse>(`/api/me/metrics${suffix}`, { token });
+  const dates = raw.window?.localDates ?? [];
+  return {
+    from: raw.from ?? dates[0] ?? "",
+    to: raw.to ?? dates[dates.length - 1] ?? "",
+    ...(raw.window ? { window: raw.window } : {}),
+    snapshots: raw.snapshots,
+    workouts: raw.workouts,
+  };
+}
+
+export function testIngestToken(syncToken: string): Promise<{
+  ok: boolean;
+  authKind: "user" | "ingest_token";
+  userId: string;
+  verifiedAt: string;
+  tokenId?: string | undefined;
+}> {
+  return requestJson("/api/ingest/test", {
+    method: "POST",
+    token: syncToken,
+  });
 }
 
 export function listSyncTokens(token: string): Promise<{ tokens: IngestTokenSummary[] }> {

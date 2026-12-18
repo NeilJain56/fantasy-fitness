@@ -10,6 +10,9 @@ const fakeVerifier: AuthVerifier = {
     if (token === "tok-alice") {
       return { uid: "u-alice", displayName: "Alice" };
     }
+    if (token === "tok-bob") {
+      return { uid: "u-bob", displayName: "Bob" };
+    }
     return null;
   },
 };
@@ -171,5 +174,217 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       snapshotsUpserted: 1,
       workoutsUpserted: 1,
     });
+  });
+
+  it("supports Slice 3 public invite preview, Health Auto Export ingest, test-sync, manual clear, team rename, and schedule lock", async () => {
+    const baseUrl = await startContractServer("2026-12-17T12:00:00.000Z");
+
+    const createRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Slice 3 League",
+        timezone: "America/New_York",
+        seasonStartDate: "2026-12-21",
+        totalWeeks: 16,
+        regularSeasonWeeks: 13,
+        statCorrectionHours: 36,
+        irPassesPerSeason: 1,
+        useLeagueMedian: true,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      league: { leagueId: string; seasonStartDate: string };
+    };
+    expect(created.league.seasonStartDate).toBe("2026-12-21");
+
+    const mintInvRes = await fetch(`${baseUrl}/api/leagues/${created.league.leagueId}/invites`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ maxUses: 10, expiresInHours: 168 }),
+    });
+    expect(mintInvRes.status).toBe(201);
+    const mintedInvite = (await mintInvRes.json()) as { inviteCode: string };
+
+    // Unauthenticated invite preview returns flat safe metadata only
+    const previewOkRes = await fetch(`${baseUrl}/api/leagues/invites/preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode: mintedInvite.inviteCode }),
+    });
+    expect(previewOkRes.status).toBe(200);
+    const previewOk = (await previewOkRes.json()) as Record<string, unknown>;
+    expect(previewOk).toMatchObject({
+      valid: true,
+      status: "VALID",
+      leagueName: "Slice 3 League",
+      commissionerName: "Alice",
+      memberCount: 1,
+      maxMembers: 12,
+      seasonStartDate: "2026-12-21",
+      timezone: "America/New_York",
+      totalWeeks: 16,
+      regularSeasonWeeks: 13,
+    });
+    expect(previewOk.leagueId).toBeUndefined();
+    expect(previewOk.memberUids).toBeUndefined();
+    expect(previewOk.memberProfiles).toBeUndefined();
+
+    const previewBadRes = await fetch(`${baseUrl}/api/leagues/invites/preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode: "ff_inv_invalid_test" }),
+    });
+    expect(previewBadRes.status).toBe(200);
+    await expect(previewBadRes.json()).resolves.toMatchObject({
+      valid: false,
+      status: "INVITE_INVALID",
+    });
+
+    // Bob joins, renames his team, and Commissioner locks schedule
+    const joinRes = await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode: mintedInvite.inviteCode, displayName: "Bob" }),
+    });
+    expect(joinRes.status).toBe(200);
+
+    const renameRes = await fetch(`${baseUrl}/api/leagues/${created.league.leagueId}/members/me`, {
+      method: "PATCH",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Bob Striders" }),
+    });
+    expect(renameRes.status).toBe(200);
+    await expect(renameRes.json()).resolves.toMatchObject({
+      profile: { uid: "u-bob", displayName: "Bob Striders" },
+    });
+
+    const lockRes = await fetch(`${baseUrl}/api/leagues/${created.league.leagueId}/lock-schedule`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(lockRes.status).toBe(200);
+    const lockedBody = (await lockRes.json()) as { league: { scheduleLockedAt?: string } };
+    expect(typeof lockedBody.league.scheduleLockedAt).toBe("string");
+
+    // Personal sync token -> /api/ingest/test -> /api/ingest/health-auto-export -> clearManualWorkoutDates -> /api/me/metrics
+    const tokenMintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Health Auto Export iPhone" }),
+    });
+    expect(tokenMintRes.status).toBe(201);
+    const syncTok = (await tokenMintRes.json()) as { tokenId: string; token: string };
+
+    const testRes = await fetch(`${baseUrl}/api/ingest/test`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${syncTok.token}` },
+    });
+    expect(testRes.status).toBe(200);
+    const testBody = (await testRes.json()) as Record<string, unknown>;
+    expect(testBody).toMatchObject({
+      ok: true,
+      authKind: "ingest_token",
+      userId: "u-alice",
+      tokenId: syncTok.tokenId,
+    });
+    expect(typeof testBody.verifiedAt).toBe("string");
+
+    const haeRes = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${syncTok.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        data: {
+          metrics: [
+            {
+              name: "step_count",
+              units: "count",
+              data: [{ date: "2026-12-17 09:00:00 -0500", qty: 11200 }],
+            },
+            {
+              name: "sleep_analysis",
+              units: "hr",
+              data: [{ date: "2026-12-17 06:30:00 -0500", asleep: 7.5 }],
+            },
+          ],
+          workouts: [
+            {
+              name: "Running",
+              start: "2026-12-17 07:00:00 -0500",
+              duration: 1920,
+              activeEnergyBurned: { qty: 320, units: "kcal" },
+            },
+          ],
+        },
+      }),
+    });
+    expect(haeRes.status).toBe(200);
+    await expect(haeRes.json()).resolves.toMatchObject({
+      ok: true,
+      source: "health_auto_export",
+      provenance: "shortcut",
+      snapshotsUpserted: 1,
+      workoutsUpserted: 1,
+    });
+
+    // Manual workout save then clearManualWorkoutDates
+    const addManualRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        localDate: "2026-12-16",
+        source: "manual",
+        steps: 8000,
+        sleepMinutes: 420,
+        zone2Minutes: 20,
+        activeMinutes: 35,
+        workouts: [
+          {
+            externalId: "manual-2026-12-16",
+            type: "Manual Activity",
+            startedAt: localDateTimeToUtcIso("2026-12-16", 12, 0, 0, "America/New_York"),
+            durationSec: 1800,
+          },
+        ],
+      }),
+    });
+    expect(addManualRes.status).toBe(200);
+
+    const clearRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        localDate: "2026-12-16",
+        source: "manual",
+        steps: 8000,
+        sleepMinutes: 420,
+        zone2Minutes: 20,
+        activeMinutes: 35,
+        clearManualWorkoutDates: ["2026-12-16"],
+      }),
+    });
+    expect(clearRes.status).toBe(200);
+    await expect(clearRes.json()).resolves.toMatchObject({
+      ok: true,
+      workoutsDeleted: 1,
+    });
+
+    const myMetricsRes = await fetch(
+      `${baseUrl}/api/me/metrics?timeZone=America%2FNew_York&weekStart=2026-12-14`,
+      { headers: { authorization: "Bearer tok-alice" } },
+    );
+    expect(myMetricsRes.status).toBe(200);
+    const myMetrics = (await myMetricsRes.json()) as {
+      window: { localDates: string[] };
+      snapshots: { localDate: string; provenance: string }[];
+      workouts: { externalId: string }[];
+    };
+    expect(myMetrics.window.localDates).toHaveLength(7);
+    expect(myMetrics.snapshots.some((s) => s.localDate === "2026-12-17")).toBe(true);
+    expect(myMetrics.snapshots.some((s) => s.localDate === "2026-12-16")).toBe(true);
   });
 });
