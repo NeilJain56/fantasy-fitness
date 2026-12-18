@@ -13,9 +13,9 @@
   "scripts": {
     "lint": "biome check .",
     "format": "biome format --write .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "test": "vitest run",
-    "build": "tsc -b packages/scoring-engine packages/connectors apps/api apps/web",
+    "build": "tsc -b packages/scoring-engine packages/connectors apps/api && bun run --cwd apps/web build",
     "start": "node apps/api/dist/server.js"
   },
   "devDependencies": {

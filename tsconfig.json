@@ -8,6 +8,6 @@
       "@fantasy-fitness/connectors": ["./packages/connectors/src/index.ts"]
     }
   },
-  "include": ["vitest.config.ts", "packages/*/src/**/*.ts", "apps/*/src/**/*.ts"],
+  "include": ["vitest.config.ts", "packages/*/src/**/*.ts", "apps/api/src/**/*.ts"],
   "exclude": ["node_modules", "**/dist"]
 }

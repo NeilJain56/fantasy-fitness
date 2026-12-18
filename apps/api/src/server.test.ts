@@ -1,4 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAppServer, resolveServerListenConfig } from "./server.js";
 
@@ -27,8 +30,12 @@ describe("resolveServerListenConfig", () => {
 
 describe("createAppServer", () => {
   const servers: ReturnType<typeof createAppServer>[] = [];
+  const tempDirs: string[] = [];
 
   afterEach(async () => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
     await Promise.all(
       servers.splice(0).map(
         (srv) =>
@@ -39,8 +46,8 @@ describe("createAppServer", () => {
     );
   });
 
-  async function startEphemeral(): Promise<string> {
-    const server = createAppServer();
+  async function startEphemeral(staticDir?: string): Promise<string> {
+    const server = createAppServer(staticDir ? { staticDir } : {});
     servers.push(server);
     await new Promise<void>((resolveListen) => {
       server.listen(0, "127.0.0.1", () => resolveListen());
@@ -75,5 +82,65 @@ describe("createAppServer", () => {
     const res = await fetch(`${baseUrl}/does-not-exist`);
     expect(res.status).toBe(404);
     await expect(res.json()).resolves.toEqual({ error: "Not Found" });
+  });
+
+  it("serves static assets and extensionless SPA fallback safely while blocking traversal, symlinks, missing extensions, and /api/* interception", async () => {
+    const parentDir = mkdtempSync(join(tmpdir(), "ff-static-"));
+    tempDirs.push(parentDir);
+    const distDir = join(parentDir, "dist");
+    mkdirSync(join(distDir, "assets"), { recursive: true });
+    writeFileSync(join(distDir, "index.html"), "<!doctype html><div id='root'>SPA</div>");
+    writeFileSync(join(distDir, "assets", "app.js"), "console.log('ok');");
+    writeFileSync(join(parentDir, "secret.txt"), "TOP_SECRET");
+    symlinkSync(join(parentDir, "secret.txt"), join(distDir, "evil-link.txt"));
+
+    const baseUrl = await startEphemeral(distDir);
+
+    const rootRes = await fetch(`${baseUrl}/`);
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(rootRes.headers.get("cache-control")).toBe("no-cache");
+    expect(rootRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await rootRes.text()).toContain("<div id='root'>SPA</div>");
+
+    const headRes = await fetch(`${baseUrl}/`, { method: "HEAD" });
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await headRes.text()).toBe("");
+
+    const spaRouteRes = await fetch(`${baseUrl}/standings`);
+    expect(spaRouteRes.status).toBe(200);
+    expect(spaRouteRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await spaRouteRes.text()).toContain("SPA");
+
+    const assetRes = await fetch(`${baseUrl}/assets/app.js`);
+    expect(assetRes.status).toBe(200);
+    expect(assetRes.headers.get("content-type")).toBe("application/javascript; charset=utf-8");
+    expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(await assetRes.text()).toBe("console.log('ok');");
+
+    const traversalRes = await fetch(`${baseUrl}/..%2Fsecret.txt`);
+    expect(traversalRes.status).toBe(400);
+
+    const symlinkRes = await fetch(`${baseUrl}/evil-link.txt`);
+    expect(symlinkRes.status).toBe(400);
+
+    const missingExtRes = await fetch(`${baseUrl}/assets/nope.js`);
+    expect(missingExtRes.status).toBe(404);
+    await expect(missingExtRes.json()).resolves.toEqual({ error: "Not Found" });
+
+    const missingApiRes = await fetch(`${baseUrl}/api/unknown`);
+    expect(missingApiRes.status).toBe(404);
+    await expect(missingApiRes.json()).resolves.toEqual({ error: "Not Found" });
+
+    const encodedApiRes = await fetch(`${baseUrl}/api%2Funknown`);
+    expect(encodedApiRes.status).toBe(404);
+    await expect(encodedApiRes.json()).resolves.toEqual({ error: "Not Found" });
+
+    const encodedAssetRes = await fetch(`${baseUrl}/assets%2Fapp.js`);
+    expect(encodedAssetRes.status).toBe(200);
+    expect(encodedAssetRes.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
   });
 });

@@ -1,6 +1,7 @@
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, extname, posix, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_SCORING_RULESET } from "@fantasy-fitness/scoring-engine";
 import type { AuthVerifier } from "./auth.js";
 import { type FirebaseAppConfig, loadFirebaseAppConfig } from "./firebase-config.js";
@@ -11,6 +12,117 @@ import { handleIngestRoutes } from "./routes/ingest.js";
 import { handleLeagueRoutes } from "./routes/leagues.js";
 import type { AppStore } from "./store.js";
 
+const STATIC_MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+function sendStaticFile(
+  res: ServerResponse,
+  filePath: string,
+  method: string,
+  cacheControl: string,
+): void {
+  const content = readFileSync(filePath);
+  const contentType =
+    STATIC_MIME_TYPES[extname(filePath).toLowerCase()] ?? "application/octet-stream";
+  res.writeHead(200, {
+    "content-type": contentType,
+    "content-length": String(content.byteLength),
+    "cache-control": cacheControl,
+    "x-content-type-options": "nosniff",
+  });
+  if (method === "HEAD") {
+    res.end();
+    return;
+  }
+  res.end(content);
+}
+
+function tryServeStaticAsset(
+  res: ServerResponse,
+  method: string,
+  pathname: string,
+  staticDir: string | null | undefined,
+): boolean {
+  if (!staticDir || (method !== "GET" && method !== "HEAD")) {
+    return false;
+  }
+  if (pathname === "/healthz" || pathname === "/api" || pathname.startsWith("/api/")) {
+    return false;
+  }
+
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+  } catch {
+    throw new HttpError(400, "INVALID_PATH", "Malformed URL encoding.");
+  }
+  if (decodedPath.includes("\0") || decodedPath.includes("\\")) {
+    throw new HttpError(400, "INVALID_PATH", "Invalid request path.");
+  }
+  if (decodedPath === "/healthz" || decodedPath === "/api" || decodedPath.startsWith("/api/")) {
+    return false;
+  }
+
+  const rootDir = resolve(staticDir);
+  if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) {
+    return false;
+  }
+  const realRoot = realpathSync(rootDir);
+
+  const relativeInput = decodedPath.startsWith("/") ? `.${decodedPath}` : decodedPath;
+  const candidate = resolve(rootDir, relativeInput);
+  if (candidate !== rootDir && !candidate.startsWith(rootDir + sep)) {
+    throw new HttpError(400, "INVALID_PATH", "Invalid request path.");
+  }
+
+  if (candidate !== rootDir && existsSync(candidate)) {
+    const realCandidate = realpathSync(candidate);
+    if (realCandidate !== realRoot && !realCandidate.startsWith(realRoot + sep)) {
+      throw new HttpError(400, "INVALID_PATH", "Invalid request path.");
+    }
+    if (statSync(realCandidate).isFile()) {
+      const isIndexHtml =
+        decodedPath === "/index.html" || realCandidate === resolve(realRoot, "index.html");
+      const cacheControl = isIndexHtml
+        ? "no-cache"
+        : decodedPath.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable"
+          : "public, max-age=300";
+      sendStaticFile(res, realCandidate, method, cacheControl);
+      return true;
+    }
+  }
+
+  // Only extensionless non-API routes fall back to index.html for SPA client routing.
+  if (posix.extname(decodedPath) !== "") {
+    return false;
+  }
+
+  const indexPath = resolve(rootDir, "index.html");
+  if (!existsSync(indexPath)) {
+    return false;
+  }
+  const realIndex = realpathSync(indexPath);
+  if (!realIndex.startsWith(realRoot + sep) || !statSync(realIndex).isFile()) {
+    return false;
+  }
+  sendStaticFile(res, realIndex, method, "no-cache");
+  return true;
+}
+
 export interface ServerListenConfig {
   host: string;
   port: number;
@@ -20,6 +132,7 @@ export interface AppServerOptions {
   store?: AppStore | undefined;
   authVerifier?: AuthVerifier | undefined;
   firebaseConfig?: FirebaseAppConfig | undefined;
+  staticDir?: string | null | undefined;
   now?: (() => Date) | undefined;
 }
 
@@ -46,6 +159,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
   const store = options.store ?? new InMemoryAppStore();
   const now = options.now ?? (() => new Date());
   const firebaseConfig = options.firebaseConfig ?? { enabled: false, publicConfig: null };
+  const staticDir = options.staticDir ?? null;
 
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
@@ -92,6 +206,10 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
+      if (tryServeStaticAsset(res, method, pathname, staticDir)) {
+        return;
+      }
+
       sendJson(res, 404, { error: "Not Found" });
     })().catch((err: unknown) => {
       if (res.headersSent) {
@@ -120,8 +238,9 @@ if (isEntrypoint) {
   const authVerifier: AuthVerifier | undefined = firebaseConfig.enabled
     ? new FirebaseAuthVerifier(firebaseConfig)
     : undefined;
+  const staticDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 
-  const server = createAppServer({ store, authVerifier, firebaseConfig });
+  const server = createAppServer({ store, authVerifier, firebaseConfig, staticDir });
   server.listen(port, host, () => {
     const displayHost = host === "127.0.0.1" ? "localhost" : host;
     console.log(`Fantasy Fitness API listening on http://${displayHost}:${port}`);

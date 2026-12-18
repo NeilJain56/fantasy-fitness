@@ -22,6 +22,8 @@ Maintained by the **Metrics & Workflow Retro Team** ([`metrics-analyst`](../.age
 | 2026-12-17 | PR #5 (`stack/mvp/01-docs-scaffold`) | Stack 1/5 | 1 | 2 | Yes | No | Think Tank converged PRD/ADR/Spec + hardened `.gitignore`/`.gcloudignore` + TS workspace + 22 tests (`f55ef4f`) |
 | 2026-12-17 | PR #12 (`stack/mvp/02-scoring-engine`) | Stack 2/5 | 1 | 3 | Yes | No | Pure scoring curves, DST calendar, Ally Flex & playoffs; R2–R3 review caught 12-team Toilet Bowl & lexical tiebreak masking; 54 tests (`70c09af`) |
 | 2026-12-17 | PR #13 (`stack/mvp/03-connectors-ingest`) | Stack 3/5 | 1 | 2 | Yes | No | Connectors + webhook ingest API + least-privilege `ff_sync_` tokens; caught empty-body `settled` hang & streaming `413`; 65 tests (`d09f796`) |
+| 2026-12-17 | PR #14 (`stack/mvp/04-leagues-rules`) | Stack 4/5 | 1 | 3 | Yes | No | Private leagues, revocable invites, atomic versioned rulesets, playoff Ally Flex locks, `firestore.rules` (`5/5`), simulator isolation; 73 tests (`23e5bf8`) |
+| 2026-12-18 | `stack/mvp/05-web-mvp-deploy` | Stack 5/5 | 2 | 2 | Pending | No | ESPN dark broadcast React/Vite PWA, static SPA serving with path/symlink guards; interactive `browser` QA + API contract audit caught live standings `isFinal`, Ally pick persistence, and `startedAt` payload; 80 tests |
 
 ---
 
@@ -30,3 +32,4 @@ Maintained by the **Metrics & Workflow Retro Team** ([`metrics-analyst`](../.age
 Records surgical, right-sized updates made by `workflow-retro` (including both added guardrails and removed prompt complexity):
 
 - **2026-12-17 (PR #2):** Established Stage 1 Think Tank Swarm, Stacked PR decomposition, fail-if-broken tests, 5-round Dev/QA/Review loops, native CI (`main` + `stack/**`), zero-impact CVE auto-merge, Metrics Retro loop, and updated autonomy to `AUTO_MERGE_ON_GREEN` per user authorization.
+- **2026-12-18 (PR #14 -> Slice 5):** Kept `browser` interactive E2E QA mandatory before final review on client slices—live clicking caught a real discrepancy between client Demo standings (`isFinal` provisional flag) and server evaluation plus cross-tab Ally Flex selection hydration that unit tests alone initially missed, and Round 1 swarm review plus `client-contract.test.ts` caught a live-API workout `startedAt` schema mismatch; all codified in tests (`80` tests).
