@@ -173,8 +173,8 @@ export async function handleIngestRoutes(
     } catch {
       throw new HttpError(400, "INVALID_TOKEN_ID", "Malformed tokenId encoding.");
     }
-    if (!tokenId) {
-      throw new HttpError(400, "INVALID_TOKEN_ID", "Missing tokenId.");
+    if (!/^[a-zA-Z0-9_-]+$/.test(tokenId)) {
+      throw new HttpError(400, "INVALID_TOKEN_ID", "Invalid tokenId.");
     }
     const revoked = await deps.store.revokeIngestToken(tokenId, auth.uid, deps.now().toISOString());
     if (!revoked) {

@@ -1,4 +1,9 @@
-import type { DailyMetricSnapshot, WorkoutEvent } from "@fantasy-fitness/scoring-engine";
+import type {
+  DailyMetricSnapshot,
+  MetricCategory,
+  ScoringRuleset,
+  WorkoutEvent,
+} from "@fantasy-fitness/scoring-engine";
 
 export interface IngestTokenRecord {
   tokenId: string;
@@ -15,19 +20,173 @@ export interface IngestTargetDates {
   workoutTimestamps: readonly string[];
 }
 
+export interface LeagueMemberProfile {
+  uid: string;
+  displayName: string;
+}
+
+export interface LeagueRecord {
+  leagueId: string;
+  name: string;
+  commissionerUid: string;
+  memberUids: string[];
+  memberProfiles: Record<string, LeagueMemberProfile>;
+  isDemo: boolean;
+  timezone: string;
+  seasonStartDate: string;
+  totalWeeks: number;
+  regularSeasonWeeks: number;
+  statCorrectionHours: number;
+  activeRulesetVersion: number;
+  useLeagueMedian: boolean;
+  irPassesPerSeason: number;
+  irUsageByUser: Record<string, number[]>;
+  scheduleSeed: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LeagueInviteRecord {
+  inviteId: string;
+  tokenHash: string;
+  leagueId: string;
+  createdByUid: string;
+  createdAt: string;
+  expiresAt: string;
+  maxUses: number;
+  usedCount: number;
+  revokedAt?: string | undefined;
+}
+
+export interface LeagueRulesetRecord {
+  rulesetId: string;
+  leagueId: string;
+  version: number;
+  effectiveFromWeek: number;
+  memberUids: string[];
+  ruleset: ScoringRuleset;
+  createdByUid: string;
+  createdAt: string;
+}
+
+export interface AllyPickRecord {
+  pickId: string;
+  leagueId: string;
+  weekNumber: number;
+  pickerId: string;
+  targetUserId: string;
+  opponentUserId: string | null;
+  metricCategory: MetricCategory;
+  memberUids: string[];
+  lockedAt: string;
+  updatedAt: string;
+}
+
+export interface StoredMatchupRecord {
+  matchupId: string;
+  leagueId: string;
+  weekNumber: number;
+  memberUids: string[];
+  status: string;
+  homeUserId: string;
+  awayUserId: string;
+  homePoints: number;
+  awayPoints: number;
+  finalWinnerId: string | null;
+  updatedAt: string;
+}
+
+export type JoinInviteOutcome =
+  | { ok: true; alreadyMember: boolean; league: LeagueRecord }
+  | {
+      ok: false;
+      code:
+        | "INVITE_INVALID"
+        | "INVITE_REVOKED"
+        | "INVITE_EXPIRED"
+        | "INVITE_EXHAUSTED"
+        | "LEAGUE_FULL"
+        | "LEAGUE_NOT_FOUND";
+      message: string;
+    };
+
+export type ApplyIrOutcome =
+  | { ok: true; league: LeagueRecord }
+  | { ok: false; code: "LEAGUE_NOT_FOUND" | "FORBIDDEN" | "IR_ALREADY_USED" | "IR_LIMIT_REACHED" };
+
+export interface CreateNextRulesetParams {
+  leagueId: string;
+  effectiveFromWeek: number;
+  currentWeekNumber: number;
+  rulesetPatch: Partial<ScoringRuleset>;
+  createdByUid: string;
+  createdAt: string;
+}
+
+export type CreateRulesetOutcome =
+  | { ok: true; record: LeagueRulesetRecord }
+  | {
+      ok: false;
+      code: "LEAGUE_NOT_FOUND" | "IMMUTABLE_PAST_WEEK_RULESET" | "INVALID_RULESET";
+      message: string;
+    };
+
+export function resolveRulesetForWeek(
+  rulesets: readonly LeagueRulesetRecord[],
+  weekNumber: number,
+): LeagueRulesetRecord | undefined {
+  const ordered = [...rulesets].sort(
+    (a, b) => b.effectiveFromWeek - a.effectiveFromWeek || b.version - a.version,
+  );
+  return ordered.find((rec) => rec.effectiveFromWeek <= weekNumber) ?? ordered[ordered.length - 1];
+}
+
 export interface AppStore {
   upsertDailySnapshot(snapshot: DailyMetricSnapshot): Promise<void>;
   upsertWorkout(workout: WorkoutEvent): Promise<void>;
   listUserSnapshots(userId: string): Promise<DailyMetricSnapshot[]>;
   listUserWorkouts(userId: string): Promise<WorkoutEvent[]>;
+  listSnapshotsForUsers(userIds: readonly string[]): Promise<DailyMetricSnapshot[]>;
+  listWorkoutsForUsers(userIds: readonly string[]): Promise<WorkoutEvent[]>;
   isIngestTargetLockedForUser(
     userId: string,
     target: IngestTargetDates,
     nowUtcIso: string,
   ): Promise<boolean>;
+
   createIngestToken(record: IngestTokenRecord): Promise<void>;
   listIngestTokens(userId: string): Promise<IngestTokenRecord[]>;
   findActiveIngestTokenByHash(tokenHash: string): Promise<IngestTokenRecord | null>;
   touchIngestToken(tokenId: string, usedAtIso: string): Promise<void>;
   revokeIngestToken(tokenId: string, userId: string, revokedAtIso: string): Promise<boolean>;
+
+  createLeagueWithRuleset(league: LeagueRecord, initialRuleset: LeagueRulesetRecord): Promise<void>;
+  getLeagueById(leagueId: string): Promise<LeagueRecord | null>;
+  listLeaguesForUser(userId: string): Promise<LeagueRecord[]>;
+
+  createLeagueInvite(invite: LeagueInviteRecord): Promise<void>;
+  listLeagueInvites(leagueId: string): Promise<LeagueInviteRecord[]>;
+  revokeLeagueInvite(inviteId: string, leagueId: string, revokedAtIso: string): Promise<boolean>;
+  joinLeagueWithInvite(params: {
+    tokenHash: string;
+    userId: string;
+    displayName: string;
+    nowUtcIso: string;
+    maxMembers?: number;
+  }): Promise<JoinInviteOutcome>;
+
+  listLeagueRulesets(leagueId: string): Promise<LeagueRulesetRecord[]>;
+  createNextLeagueRuleset(params: CreateNextRulesetParams): Promise<CreateRulesetOutcome>;
+
+  upsertAllyPick(pick: AllyPickRecord): Promise<void>;
+  listAllyPicksForLeague(leagueId: string): Promise<AllyPickRecord[]>;
+
+  applyIrPass(
+    leagueId: string,
+    userId: string,
+    weekNumber: number,
+    nowUtcIso: string,
+  ): Promise<ApplyIrOutcome>;
+
+  upsertWeeklyMatchups(records: readonly StoredMatchupRecord[]): Promise<void>;
 }
