@@ -441,7 +441,7 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
     expect(allyCol.get("pick-459")?.memberUids).toEqual(["u-alice", "u-bob"]);
   });
 
-  it("deleteWorkout deletes owner manual workout while refusing cross-user deletion", async () => {
+  it("deleteWorkout deletes owner manual workout while refusing cross-user deletion and listWorkoutsByKeys filters by owner", async () => {
     const fake = createFakeFirestore();
     const store = new FirestoreAppStore(
       { projectId: "proj-del", firestoreDatabaseId: "ff-db" },
@@ -458,6 +458,23 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       durationSec: 1800,
       provenance: "manual",
     });
+    await store.upsertWorkout({
+      idempotencyKey: "w-bob-1",
+      userId: "u-bob",
+      source: "manual",
+      externalId: "manual-2026-04-06",
+      type: "Manual Activity",
+      startedAt: "2026-04-06T12:00:00.000Z",
+      durationSec: 1800,
+      provenance: "manual",
+    });
+
+    const filtered = await store.listWorkoutsByKeys(
+      ["w-alice-1", "w-bob-1", "w-missing"],
+      "u-alice",
+    );
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]?.idempotencyKey).toBe("w-alice-1");
 
     // Cross-user deletion must be refused and preserve document
     expect(await store.deleteWorkout("w-alice-1", "u-bob")).toBe(false);
