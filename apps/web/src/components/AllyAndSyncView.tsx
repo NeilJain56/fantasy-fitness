@@ -14,17 +14,23 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   FileSpreadsheet,
   KeyRound,
+  Link2,
   Lock,
   PlusCircle,
   RefreshCw,
+  Shield,
   Sparkles,
   Trash2,
   Watch,
+  Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
+  formatCalendarDate,
+  formatCalendarRange,
   formatLocalDateTime,
   formatLockCountdown,
   getTodayLocalDate,
@@ -36,10 +42,86 @@ import type {
   IngestTokenSummary,
   LeagueDetailResponse,
   MatchupsResponse,
+  OAuthConnectionSummary,
+  OAuthProvider,
   PersonalSnapshotEntry,
   PersonalWorkoutEntry,
 } from "../lib/types.js";
 import { formatSleepDuration, TeamShield } from "./TeamShield.js";
+
+interface StudioPresetTile {
+  id: string;
+  label: string;
+  summary: string;
+  steps: number;
+  sleepMinutes: number;
+  zone2Minutes: number;
+  activeMinutes: number;
+  workoutMinutes: number;
+}
+
+const STUDIO_CHECKIN_TILES: readonly StudioPresetTile[] = [
+  {
+    id: "strength",
+    label: "Strength / Lifting",
+    summary: "45m workout · 45m active · 2,500 steps",
+    steps: 2500,
+    sleepMinutes: 450,
+    zone2Minutes: 10,
+    activeMinutes: 45,
+    workoutMinutes: 45,
+  },
+  {
+    id: "yoga",
+    label: "Yoga / Mobility",
+    summary: "45m workout · 35m active · 15m Z2",
+    steps: 2000,
+    sleepMinutes: 465,
+    zone2Minutes: 15,
+    activeMinutes: 35,
+    workoutMinutes: 45,
+  },
+  {
+    id: "cycling",
+    label: "Spin / Cycling",
+    summary: "45m workout · 45m active · 30m Z2",
+    steps: 3500,
+    sleepMinutes: 440,
+    zone2Minutes: 30,
+    activeMinutes: 45,
+    workoutMinutes: 45,
+  },
+  {
+    id: "hiit",
+    label: "HIIT / Bootcamp",
+    summary: "40m workout · 40m active · 20m Z2",
+    steps: 4500,
+    sleepMinutes: 440,
+    zone2Minutes: 20,
+    activeMinutes: 40,
+    workoutMinutes: 40,
+  },
+  {
+    id: "run",
+    label: "Run / Walk (5K)",
+    summary: "35m workout · 25m Z2 · 6,500 steps",
+    steps: 6500,
+    sleepMinutes: 450,
+    zone2Minutes: 25,
+    activeMinutes: 35,
+    workoutMinutes: 35,
+  },
+  {
+    id: "recovery",
+    label: "Steps & Sleep Day",
+    summary: "8,500 steps · 7h 30m sleep · 25m active",
+    steps: 8500,
+    sleepMinutes: 450,
+    zone2Minutes: 15,
+    activeMinutes: 25,
+    workoutMinutes: 0,
+  },
+];
 
 interface AllyAndSyncViewProps {
   detail: LeagueDetailResponse;
@@ -47,17 +129,25 @@ interface AllyAndSyncViewProps {
   selectedWeek: number;
   currentUserId: string;
   isDemoSession: boolean;
+  isSignedInAccount: boolean;
   inZeroLeagueLaunchpad?: boolean | undefined;
   savedAllyPicksByWeek: Record<number, { targetUserId: string; metricCategory: MetricCategory }>;
   playoffMatchups?: readonly PlayoffSeedMatchup[] | undefined;
   onLoadWeekPicks?: (week: number) => void;
   tokens: IngestTokenSummary[];
   freshTokenSecret: string | null;
+  oauthAvailable: { strava: boolean; fitbit: boolean };
+  oauthConnections: OAuthConnectionSummary[];
+  appleShortcutUrl: string | null;
   personalMetrics: PersonalSnapshotEntry[];
   personalWorkouts: PersonalWorkoutEntry[];
   metricsRange: { from: string; to: string } | null;
   onRefreshPersonalMetrics: () => Promise<void>;
   onJumpToLeaguesTab?: (() => void) | undefined;
+  onOpenPrivacyModal: () => void;
+  onStartOAuthConnect: (provider: OAuthProvider) => Promise<void>;
+  onSyncOAuthProvider: (provider: OAuthProvider) => Promise<void>;
+  onDisconnectOAuthProvider: (provider: OAuthProvider) => Promise<void>;
   onSaveAllyPick: (
     weekNumber: number,
     targetUserId: string,
@@ -73,7 +163,7 @@ interface AllyAndSyncViewProps {
     vo2Max?: number | undefined;
     restingHr?: number | undefined;
     clearManualWorkoutDates?: string[] | undefined;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   onSimulateWatchSync: (weekNumber: number) => Promise<void>;
   onMintSyncToken: (label: string) => Promise<void>;
   onRevokeSyncToken: (tokenId: string) => Promise<void>;
@@ -101,17 +191,25 @@ export function AllyAndSyncView({
   selectedWeek,
   currentUserId,
   isDemoSession,
+  isSignedInAccount,
   inZeroLeagueLaunchpad = false,
   savedAllyPicksByWeek,
   playoffMatchups,
   onLoadWeekPicks,
   tokens,
   freshTokenSecret,
+  oauthAvailable,
+  oauthConnections,
+  appleShortcutUrl,
   personalMetrics,
   personalWorkouts,
   metricsRange,
   onRefreshPersonalMetrics,
   onJumpToLeaguesTab,
+  onOpenPrivacyModal,
+  onStartOAuthConnect,
+  onSyncOAuthProvider,
+  onDisconnectOAuthProvider,
   onSaveAllyPick,
   onSubmitManualMetrics,
   onSimulateWatchSync,
@@ -208,10 +306,24 @@ export function AllyAndSyncView({
     setSelectedAlly((prev) => (allowed.includes(prev) ? prev : (allowed[0] ?? "")));
   }, [eligibleKey, savedTarget, savedCategory]);
 
-  const todayLocal = getTodayLocalDate(detail.league.timezone);
+  const browserTimeZone =
+    typeof Intl !== "undefined"
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+      : "America/Los_Angeles";
+  const myMemberPrefs = detail.league.memberPreferences?.[currentUserId];
+  const myEffectiveTimeZone =
+    inZeroLeagueLaunchpad || detail.league.isDemo
+      ? detail.league.timezone
+      : (myMemberPrefs?.timeZone ?? detail.league.timezone);
+  const myDayResetHour =
+    inZeroLeagueLaunchpad || detail.league.isDemo ? 0 : (myMemberPrefs?.dayResetHour ?? 0);
+  const activeSyncTimeZone = inZeroLeagueLaunchpad ? browserTimeZone : myEffectiveTimeZone;
+
+  const todayLocal = getTodayLocalDate(activeSyncTimeZone, new Date(), myDayResetHour);
   const yesterdayLocal = getTodayLocalDate(
-    detail.league.timezone,
+    activeSyncTimeZone,
     new Date(Date.now() - 86_400_000),
+    myDayResetHour,
   );
   const [localDate, setLocalDate] = useState<string>(todayLocal);
   const [steps, setSteps] = useState<string>("9500");
@@ -222,10 +334,8 @@ export function AllyAndSyncView({
   const [vo2Max, setVo2Max] = useState<string>("");
   const [restingHr, setRestingHr] = useState<string>("");
 
-  const [watchPath, setWatchPath] = useState<"apple" | "bridge" | "android">("apple");
-  const [appleMethod, setAppleMethod] = useState<"health-auto-export" | "shortcuts">(
-    "health-auto-export",
-  );
+  const [gearDoor, setGearDoor] = useState<"oauth" | "apple-import" | "studio">("oauth");
+  const [loggedTileId, setLoggedTileId] = useState<string | null>(null);
   const [tokenLabel, setTokenLabel] = useState<string>("Apple Watch Auto-Sync");
   const [testTokenInput, setTestTokenInput] = useState<string>(freshTokenSecret ?? "");
   const [testResult, setTestResult] = useState<{
@@ -240,14 +350,11 @@ export function AllyAndSyncView({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const activeTokenCount = tokens.filter((t) => !t.revokedAt).length;
+  const oauthConnectedCount = oauthConnections.length;
 
   useEffect(() => {
-    const browserTz =
-      typeof Intl !== "undefined"
-        ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
-        : "America/Los_Angeles";
-    setLocalDate(getTodayLocalDate(inZeroLeagueLaunchpad ? browserTz : detail.league.timezone));
-  }, [detail.league.timezone, inZeroLeagueLaunchpad]);
+    setLocalDate(getTodayLocalDate(activeSyncTimeZone, new Date(), myDayResetHour));
+  }, [activeSyncTimeZone, myDayResetHour]);
 
   useEffect(() => {
     if (freshTokenSecret && !isDemoSession) {
@@ -308,6 +415,80 @@ export function AllyAndSyncView({
     setTimeout(() => setCopiedKey((prev) => (prev === label ? null : prev)), 1800);
   }
 
+  function renderOAuthProviderCard(provider: OAuthProvider, label: string, subtitle: string) {
+    const conn = oauthConnections.find((c) => c.provider === provider);
+    const enabled = oauthAvailable[provider];
+    return (
+      <div key={provider} className="gear-provider-row">
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <strong style={{ fontSize: "0.94rem" }}>{label}</strong>
+            {conn ? (
+              <span className="stamp stamp-turf">CONNECTED</span>
+            ) : !enabled && isSignedInAccount ? (
+              <span className="stamp stamp-upcoming">Admin setup pending</span>
+            ) : (
+              <span className="stamp stamp-navy">1-CLICK OAUTH</span>
+            )}
+          </div>
+          <div className="small muted" style={{ marginTop: "3px" }}>
+            {conn
+              ? conn.lastSyncedAt
+                ? `Last synced ${formatLocalDateTime(conn.lastSyncedAt, detail.league.timezone)}`
+                : `Connected ${formatLocalDateTime(conn.connectedAt, detail.league.timezone)}`
+              : subtitle}
+          </div>
+        </div>
+
+        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+          {!isSignedInAccount ? (
+            <button type="button" className="btn btn-primary btn-sm" onClick={onRequireSignIn}>
+              Sign In to Connect
+            </button>
+          ) : conn ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-turf btn-sm"
+                disabled={busy}
+                onClick={() => void onSyncOAuthProvider(provider)}
+              >
+                <RefreshCw size={13} aria-hidden="true" />
+                Sync Now
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={busy}
+                onClick={() => void onDisconnectOAuthProvider(provider)}
+              >
+                Disconnect
+              </button>
+            </>
+          ) : enabled ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy}
+              onClick={() => void onStartOAuthConnect(provider)}
+            >
+              <Link2 size={14} aria-hidden="true" />
+              Connect {label}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setGearDoor("apple-import")}
+            >
+              Use File Import
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       {inZeroLeagueLaunchpad ? (
@@ -332,8 +513,7 @@ export function AllyAndSyncView({
           >
             <span className="small muted">
               Create or join a private league first to draft a weekly Ally Flex slot from a
-              non-opponent manager. You can set up automatic Watch Sync and log metrics to your
-              account below right now.
+              non-opponent manager. You can connect your gear and log workouts below right now.
             </span>
             {onJumpToLeaguesTab ? (
               <button type="button" className="btn btn-primary btn-sm" onClick={onJumpToLeaguesTab}>
@@ -352,6 +532,9 @@ export function AllyAndSyncView({
                 </span>
                 Weekly Ally Flex Slot
               </h2>
+              {matchupAllyFlex?.isAutoRolledOver ? (
+                <span className="stamp stamp-navy">AUTO-CARRIED</span>
+              ) : null}
               {activeWindow
                 ? (() => {
                     const countdown = formatLockCountdown(activeWindow.allyPickLockUtc);
@@ -362,7 +545,7 @@ export function AllyAndSyncView({
                             ? "stamp stamp-dark tabular"
                             : "stamp stamp-correcting tabular"
                         }
-                        title={`Lock deadline: ${formatLocalDateTime(activeWindow.allyPickLockUtc)}`}
+                        title={`Lock deadline: ${formatLocalDateTime(activeWindow.allyPickLockUtc, detail.league.timezone)}`}
                       >
                         {countdown.locked ? "Locked" : countdown.label}
                       </span>
@@ -401,8 +584,10 @@ export function AllyAndSyncView({
 
           <div className="module-subbar">
             <span>
-              Boost your lineup by claiming one teammate&apos;s metric category for the week. Your
-              current opponent is automatically locked out to prevent manipulation.
+              Claim one teammate&apos;s metric category each week (opponents blocked).{" "}
+              {detail.league.autoRolloverAllyFlex !== false
+                ? "Auto-rollover carries forward prior picks if you miss Monday lock."
+                : "Manual pick required each Monday before lock."}
             </span>
           </div>
 
@@ -414,11 +599,11 @@ export function AllyAndSyncView({
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-                {isPickWeekLocked ? (
+                {isPickWeekLocked && activeWindow ? (
                   <div className="alert-banner alert-error">
-                    Week {pickWeek} locked at{" "}
-                    {activeWindow?.allyPickLockUtc.slice(0, 16).replace("T", " ")} UTC. Select an
-                    upcoming open week to set your next Ally Flex pick.
+                    Week {pickWeek} locked{" "}
+                    {formatLocalDateTime(activeWindow.allyPickLockUtc, detail.league.timezone)}.
+                    Select an upcoming open week to set your next Ally Flex pick.
                   </div>
                 ) : null}
 
@@ -506,12 +691,13 @@ export function AllyAndSyncView({
                 {savedPickForTargetWeek ? (
                   <div className="alert-banner alert-neutral">
                     <span>
-                      Week {pickWeek} saved claim:{" "}
+                      Week {pickWeek} claim:{" "}
                       <strong style={{ color: "var(--ink-primary)" }}>
                         {detail.league.memberProfiles[savedPickForTargetWeek.targetUserId]
                           ?.displayName ?? savedPickForTargetWeek.targetUserId}
                       </strong>{" "}
                       ({CATEGORY_LABELS[savedPickForTargetWeek.metricCategory]})
+                      {matchupAllyFlex?.isAutoRolledOver ? " · Auto-carried from last week" : ""}
                       {matchupAllyFlex?.valid ? (
                         <>
                           {" · "}
@@ -529,19 +715,21 @@ export function AllyAndSyncView({
         </section>
       )}
 
-      <section className="module" aria-label="Watch sync hub">
+      <section className="module" aria-label="Connect your gear sync hub">
         <div className="module-bar">
           <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <h2 className="module-bar-title">
               <Watch size={16} aria-hidden="true" />
-              Watch Sync Hub · Set Up Once, Auto-Sync
+              Connect Your Gear · Sync Your Way
             </h2>
-            {testResult?.ok ? (
+            {oauthConnectedCount > 0 ? (
+              <span className="stamp stamp-turf">GEAR CONNECTED</span>
+            ) : testResult?.ok ? (
               <span className="stamp stamp-turf">SYNC VERIFIED</span>
-            ) : tokens.some((t) => !t.revokedAt) ? (
-              <span className="stamp stamp-navy">TOKEN READY</span>
+            ) : activeTokenCount > 0 ? (
+              <span className="stamp stamp-navy">AUTO-SYNC READY</span>
             ) : (
-              <span className="stamp stamp-correcting">SETUP NEEDED</span>
+              <span className="stamp stamp-correcting">CHOOSE A DOOR</span>
             )}
           </div>
           {(isDemoSession || detail.league.isDemo) && !inZeroLeagueLaunchpad ? (
@@ -558,431 +746,130 @@ export function AllyAndSyncView({
         </div>
         <div className="module-subbar">
           <span>
-            Configure automatic syncing once — zero daily manual exporting. Watch data (
-            <span className="stamp stamp-turf">Watch</span>) automatically outranks{" "}
-            <span className="stamp stamp-correcting">Manual</span> logs.
+            Pick the option that fits your watch or workout style — verified watch sync outranks
+            manual fills automatically.
           </span>
+          <button type="button" className="link-inline" onClick={onOpenPrivacyModal}>
+            <Shield size={13} aria-hidden="true" />
+            How your health data stays private
+          </button>
         </div>
 
-        <div className="module-body">
-          <div
-            className="watch-tabs"
-            role="tablist"
-            aria-label="Choose your watch or wearable type"
-          >
+        <div
+          className="module-body"
+          style={{ display: "flex", flexDirection: "column", gap: "14px" }}
+        >
+          <div className="watch-tabs" role="tablist" aria-label="Choose how to sync activity">
             <button
               type="button"
               role="tab"
-              aria-selected={watchPath === "apple"}
+              aria-selected={gearDoor === "oauth"}
               className="watch-tab"
-              onClick={() => setWatchPath("apple")}
+              onClick={() => setGearDoor("oauth")}
             >
               <span className="watch-tab-head">
-                <span>1. Apple Watch</span>
-                <span className="stamp stamp-turf">RECOMMENDED</span>
+                <span>1. 1-Click Cloud Sync</span>
+                <span className="stamp stamp-turf">EASIEST</span>
+              </span>
+              <span className="watch-tab-sub">Strava &amp; Fitbit · automatic daily sync</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={gearDoor === "apple-import"}
+              className="watch-tab"
+              onClick={() => setGearDoor("apple-import")}
+            >
+              <span className="watch-tab-head">
+                <span>2. Apple Watch &amp; File Import</span>
               </span>
               <span className="watch-tab-sub">
-                Set up once · automatic background or nightly sync
+                iPhone Shortcut + Garmin, Whoop, Fitbit &amp; Strava CSV
               </span>
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={watchPath === "bridge"}
+              aria-selected={gearDoor === "studio"}
               className="watch-tab"
-              onClick={() => setWatchPath("bridge")}
+              onClick={() => setGearDoor("studio")}
             >
               <span className="watch-tab-head">
-                <span>2. Garmin / Oura / Whoop / Fitbit</span>
+                <span>3. 1-Tap Studio Check-In</span>
               </span>
-              <span className="watch-tab-sub">On iPhone · auto-syncs via Apple Health</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={watchPath === "android"}
-              className="watch-tab"
-              onClick={() => setWatchPath("android")}
-            >
-              <span className="watch-tab-head">
-                <span>3. Android / Garmin Web</span>
+              <span className="watch-tab-sub">
+                No wearable? Log a workout tile or fill today&apos;s metrics
               </span>
-              <span className="watch-tab-sub">CSV / JSON import backfill &amp; manual log</span>
             </button>
           </div>
 
-          {watchPath !== "android" ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              {watchPath === "bridge" ? (
-                <div className="bridge-callout">
-                  <strong style={{ fontSize: "0.86rem" }}>
-                    Garmin, Oura, Whoop &amp; Fitbit on iPhone: 2-Step Set-Once Bridge
-                  </strong>
-                  <ol className="step-list">
-                    <li>
-                      Open your wearable&apos;s iPhone companion app and turn on{" "}
-                      <strong>Write to Apple Health</strong> (Steps, Sleep, Active Minutes,
-                      Workouts, Heart Rate).
-                    </li>
-                    <li>
-                      Choose an Apple Health auto-sync method below — once linked, every sync
-                      automatically updates your Fantasy Fitness scoreboard.
-                    </li>
-                  </ol>
-                </div>
-              ) : null}
-
-              <div
-                style={{
-                  padding: "12px",
-                  borderRadius: "var(--radius-sm)",
-                  background: "var(--bg-zebra)",
-                  border: "1px solid var(--border-subtle)",
-                }}
-              >
-                <h3
-                  style={{
-                    fontFamily: "var(--font-display)",
-                    fontSize: "0.96rem",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.04em",
-                    margin: "0 0 8px",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "6px",
-                  }}
-                >
-                  <KeyRound size={15} aria-hidden="true" />
-                  Step 1 · Your Personal Sync Token
-                </h3>
-
-                {isDemoSession ? (
-                  <div className="alert-banner alert-neutral">
-                    <span className="small muted">
-                      Sign in with Google to mint a personal watch sync token (works with both
-                      Health Auto Export and Apple Shortcuts).
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={onRequireSignIn}
-                    >
-                      Sign In to Mint Token
-                    </button>
-                  </div>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                      <input
-                        type="text"
-                        className="input"
-                        style={{ flex: "1 1 180px" }}
-                        aria-label="Sync token label"
-                        value={tokenLabel}
-                        onChange={(e) => setTokenLabel(e.target.value)}
-                        placeholder="Apple Watch Auto-Sync"
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-turf"
-                        disabled={busy || tokenLabel.trim().length < 2}
-                        onClick={() => void onMintSyncToken(tokenLabel.trim())}
-                      >
-                        Mint Sync Token
-                      </button>
-                    </div>
-
-                    {freshTokenSecret ? (
-                      <div className="alert-banner alert-success">
-                        <div style={{ minWidth: 0, flex: "1 1 220px" }}>
-                          <strong>Copy your sync token now (shown once):</strong>
-                          <div className="code-block break-token" style={{ marginTop: "6px" }}>
-                            {freshTokenSecret}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => void handleCopy("secret", freshTokenSecret)}
-                        >
-                          {copiedKey === "secret" ? "Copied" : "Copy Token"}
-                        </button>
-                      </div>
-                    ) : null}
-
-                    {tokens.length > 0 ? (
-                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                        {tokens.map((t) => (
-                          <div
-                            key={t.tokenId}
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                              gap: "8px",
-                              flexWrap: "wrap",
-                              padding: "8px 10px",
-                              borderRadius: "var(--radius-sm)",
-                              background: "var(--bg-surface)",
-                              border: "1px solid var(--border-subtle)",
-                            }}
-                          >
-                            <div>
-                              <div style={{ fontWeight: 700, fontSize: "0.84rem" }}>{t.label}</div>
-                              <div className="small muted tabular">
-                                Created {t.createdAt.slice(0, 10)} ·{" "}
-                                {t.lastUsedAt ? `Used ${t.lastUsedAt.slice(0, 10)}` : "Never used"}
-                              </div>
-                            </div>
-                            {t.revokedAt ? (
-                              <span className="stamp stamp-upcoming">Revoked</span>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn btn-danger btn-sm"
-                                disabled={busy}
-                                onClick={() => void onRevokeSyncToken(t.tokenId)}
-                              >
-                                <Trash2 size={14} aria-hidden="true" />
-                                Revoke
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <div className="subtab-row" role="tablist" aria-label="Apple Health sync method">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={appleMethod === "health-auto-export"}
-                    className="subtab-btn"
-                    onClick={() => setAppleMethod("health-auto-export")}
-                  >
-                    Health Auto Export (Recommended Auto-Sync)
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={appleMethod === "shortcuts"}
-                    className="subtab-btn"
-                    onClick={() => setAppleMethod("shortcuts")}
-                  >
-                    Apple Shortcuts (Free Nightly Automation)
-                  </button>
-                </div>
-
-                {appleMethod === "health-auto-export" ? (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "8px",
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <span className="field-label">Step 2 · Health Auto Export REST URL</span>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => void handleCopy("hae-url", haeWebhookUrl)}
-                      >
-                        {copiedKey === "hae-url" ? (
-                          <Check size={14} aria-hidden="true" />
-                        ) : (
-                          <Copy size={14} aria-hidden="true" />
-                        )}
-                        {copiedKey === "hae-url" ? "Copied URL" : "Copy URL"}
-                      </button>
-                    </div>
-                    <pre className="code-block break-token">{haeWebhookUrl}</pre>
-
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "8px",
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <span className="field-label">Header (Authorization)</span>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() =>
-                          void handleCopy(
-                            "hae-header",
-                            `Bearer ${!isDemoSession && freshTokenSecret ? freshTokenSecret : "<paste_ff_sync_token>"}`,
-                          )
-                        }
-                      >
-                        {copiedKey === "hae-header" ? (
-                          <Check size={14} aria-hidden="true" />
-                        ) : (
-                          <Copy size={14} aria-hidden="true" />
-                        )}
-                        {copiedKey === "hae-header" ? "Copied Header" : "Copy Bearer"}
-                      </button>
-                    </div>
-                    <pre className="code-block break-token">
-                      Authorization: Bearer{" "}
-                      {!isDemoSession && freshTokenSecret
-                        ? freshTokenSecret
-                        : "<paste_ff_sync_token>"}
-                    </pre>
-
-                    <ol className="step-list">
-                      <li>
-                        Open <strong>Health Auto Export</strong> on iPhone →{" "}
-                        <strong>Automations → + → REST API</strong>.
-                      </li>
-                      <li>
-                        Paste the URL &amp; Bearer token above, set Format to{" "}
-                        <strong>JSON (v2)</strong> and Summarize Data to <strong>By Day</strong>.
-                      </li>
-                      <li>
-                        Set Sync Cadence to <strong>Every 1–4 hours</strong> (or nightly). Done — no
-                        manual exporting required!
-                      </li>
-                    </ol>
-                  </div>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                    <ol className="step-list" style={{ marginTop: 0 }}>
-                      <li>
-                        In Apple <strong>Shortcuts</strong>, open the <strong>Automation</strong>{" "}
-                        tab → <strong>+</strong> → <strong>Time of Day</strong> (e.g. 11:30 PM
-                        Daily) and choose <strong>Run Immediately</strong> so it runs automatically
-                        without asking.
-                      </li>
-                      <li>
-                        Add <strong>Get Contents of URL</strong> (Method: <code>POST</code>, Header:{" "}
-                        <code>Authorization: Bearer &lt;paste_ff_sync_token&gt;</code>) sending
-                        Apple Health data to:
-                      </li>
-                    </ol>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "8px",
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <span className="field-label">Shortcuts Endpoint</span>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => void handleCopy("sc-url", shortcutWebhookUrl)}
-                      >
-                        {copiedKey === "sc-url" ? (
-                          <Check size={14} aria-hidden="true" />
-                        ) : (
-                          <Copy size={14} aria-hidden="true" />
-                        )}
-                        {copiedKey === "sc-url" ? "Copied URL" : "Copy URL"}
-                      </button>
-                    </div>
-                    <pre className="code-block break-token">{shortcutWebhookUrl}</pre>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "8px",
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <span className="field-label">JSON Body Template</span>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => void handleCopy("sc-json", shortcutPayloadExample)}
-                      >
-                        {copiedKey === "sc-json" ? (
-                          <Check size={14} aria-hidden="true" />
-                        ) : (
-                          <Copy size={14} aria-hidden="true" />
-                        )}
-                        {copiedKey === "sc-json" ? "Copied JSON" : "Copy JSON"}
-                      </button>
-                    </div>
-                    <pre className="code-block">{shortcutPayloadExample}</pre>
-                  </div>
-                )}
-
-                <div
-                  style={{
-                    marginTop: "12px",
-                    paddingTop: "12px",
-                    borderTop: "1px solid var(--border-subtle)",
-                    display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "end",
-                    gap: "8px",
-                  }}
-                >
-                  <div className="field-group" style={{ flex: "1 1 240px" }}>
-                    <label className="field-label" htmlFor="test-sync-token">
-                      Step 3 · Verify Your Token (Zero Writes)
-                    </label>
-                    <input
-                      id="test-sync-token"
-                      type="password"
-                      autoComplete="off"
-                      className="input"
-                      value={testTokenInput}
-                      onChange={(e) => setTestTokenInput(e.target.value)}
-                      placeholder="Paste ff_sync_... token to verify connection"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={busy || !testTokenInput.trim()}
-                    onClick={() => {
-                      void onTestSyncToken(testTokenInput.trim()).then((res) => setTestResult(res));
-                    }}
-                  >
-                    <CheckCircle2 size={15} aria-hidden="true" />
-                    Test Sync Connection
-                  </button>
-                  {testResult ? (
-                    <span className={testResult.ok ? "stamp stamp-turf" : "stamp stamp-live"}>
-                      {testResult.ok
-                        ? `CONNECTED · ${testResult.label ?? "Active Token"}`
-                        : (testResult.error ?? "FAILED")}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
+          {gearDoor === "oauth" ? (
+            <div className="grid-2">
+              {renderOAuthProviderCard(
+                "strava",
+                "Strava",
+                "Connect runs, rides, workouts, active minutes, and Zone 2.",
+              )}
+              {renderOAuthProviderCard(
+                "fitbit",
+                "Fitbit",
+                "Connect daily steps, sleep duration, heart zones, and VO2.",
+              )}
             </div>
-          ) : (
+          ) : null}
+
+          {gearDoor === "apple-import" ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div className="gear-provider-row">
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}
+                  >
+                    <strong style={{ fontSize: "0.94rem" }}>Apple Watch Shortcut</strong>
+                    <span className="stamp stamp-navy">FREE iOS</span>
+                  </div>
+                  <p className="small muted" style={{ margin: "3px 0 0" }}>
+                    {appleShortcutUrl
+                      ? "Install once on iPhone and pair it with your Personal Sync Code in Advanced Setup below."
+                      : "Automatic iCloud Shortcut installer is not published on this server yet — drop any Apple Health, Garmin, Whoop, Fitbit, or Strava CSV export below."}
+                  </p>
+                </div>
+                {appleShortcutUrl ? (
+                  <a
+                    href={appleShortcutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-primary btn-sm"
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    Install Shortcut
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setGearDoor("studio")}
+                  >
+                    Use 1-Tap Check-In
+                  </button>
+                )}
+              </div>
+
               <div className="dropzone">
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <FileSpreadsheet size={18} color="#0052A5" aria-hidden="true" />
-                  <strong>
-                    Backfill CSV / JSON Export (Health Auto Export, Apple Health CSV, Garmin CSV)
-                  </strong>
+                  <strong>Upload Garmin, Whoop, Fitbit, Strava, or Apple Health File</strong>
                 </div>
                 <p className="small muted" style={{ margin: 0 }}>
-                  Parsed locally in your browser into 14-day batches. CSV/JSON imports write as{" "}
-                  <code>Manual</code> priority so they never overwrite verified Watch auto-sync
-                  days.
+                  Supports <code>.csv</code> and <code>.json</code> exports processed right in your
+                  browser. Only empty fields are filled if you already have synced watch data.
                 </p>
                 <div
                   style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}
                 >
+                  <label htmlFor="health-import-file" className="sr-only">
+                    Upload fitness export CSV or JSON file
+                  </label>
                   <input
                     id="health-import-file"
                     type="file"
@@ -992,13 +879,21 @@ export function AllyAndSyncView({
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
+                      if (file.size > 5_000_000) {
+                        setImportResult(null);
+                        setImportFileName(file.name);
+                        setImportError(
+                          "Selected export exceeds the 5 MB browser import limit. Upload a daily CSV/JSON summary rather than raw Apple Health export XML.",
+                        );
+                        return;
+                      }
                       void file
                         .text()
                         .then((text) => {
                           try {
                             const parsed = parseHealthImportText(text, {
                               fileName: file.name,
-                              defaultTimeZone: detail.league.timezone,
+                              defaultTimeZone: activeSyncTimeZone,
                             });
                             setImportResult(parsed);
                             setImportFileName(file.name);
@@ -1020,20 +915,6 @@ export function AllyAndSyncView({
                         });
                     }}
                   />
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      const targetEl =
-                        typeof document !== "undefined"
-                          ? document.getElementById("manual-date")
-                          : null;
-                      targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
-                      targetEl?.focus();
-                    }}
-                  >
-                    Jump to Quick Log
-                  </button>
                 </div>
               </div>
 
@@ -1133,7 +1014,7 @@ export function AllyAndSyncView({
                       <tbody>
                         {importResult.days.slice(0, 7).map((d) => (
                           <tr key={d.localDate}>
-                            <td className="tabular">{d.localDate}</td>
+                            <td className="tabular">{formatCalendarDate(d.localDate)}</td>
                             <td className="num tabular">{d.steps.toLocaleString()}</td>
                             <td className="num tabular">{formatSleepDuration(d.sleepMinutes)}</td>
                             <td className="num tabular">{d.zone2Minutes}m</td>
@@ -1145,440 +1026,750 @@ export function AllyAndSyncView({
                   </div>
                 </div>
               ) : null}
-
-              <div className="alert-banner alert-neutral">
-                <span className="small muted">
-                  Direct cloud connections for Garmin, Fitbit, Strava, and Android Health Connect
-                  are planned post-MVP. Until then, use CSV/JSON backfill or the Quick Manual Log
-                  below.
-                </span>
-              </div>
             </div>
-          )}
-        </div>
-      </section>
+          ) : null}
 
-      <div className="grid-2">
-        <section className="module">
-          <div className="module-bar">
-            <h2 className="module-bar-title">
-              <PlusCircle size={16} aria-hidden="true" />
-              Quick Manual Log &amp; Correction
-            </h2>
-            <span className="stamp stamp-correcting">MANUAL</span>
-          </div>
-          <div className="module-subbar">
-            <span>
-              Use for quick corrections or single-day logs; automated Watch sync takes precedence
-              automatically.
-            </span>
-          </div>
-
-          <div className="module-body">
-            <form
-              style={{ display: "flex", flexDirection: "column", gap: "12px" }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const parsedWorkoutMin = Math.max(0, Number(workoutMinutes) || 0);
-                const parsedVo2 = vo2Max.trim() !== "" ? Number(vo2Max) : undefined;
-                const parsedRhr = restingHr.trim() !== "" ? Number(restingHr) : undefined;
-                void onSubmitManualMetrics({
-                  localDate,
-                  steps: Number(steps) || 0,
-                  sleepMinutes: Number(sleepMinutes) || 0,
-                  zone2Minutes: Number(zone2Minutes) || 0,
-                  activeMinutes: Number(activeMinutes) || 0,
-                  workoutMinutes: parsedWorkoutMin,
-                  ...(parsedVo2 !== undefined && Number.isFinite(parsedVo2)
-                    ? { vo2Max: parsedVo2 }
-                    : {}),
-                  ...(parsedRhr !== undefined && Number.isFinite(parsedRhr)
-                    ? { restingHr: parsedRhr }
-                    : {}),
-                  ...(parsedWorkoutMin <= 0 ? { clearManualWorkoutDates: [localDate] } : {}),
-                });
-              }}
-            >
-              <div className="grid-2">
-                <div className="field-group" style={{ gridColumn: "1 / -1" }}>
+          {gearDoor === "studio" ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              <div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                    marginBottom: "8px",
+                  }}
+                >
+                  <div>
+                    <strong style={{ fontSize: "0.92rem" }}>
+                      1-Tap Studio &amp; Class Check-In
+                    </strong>
+                    <div className="small muted">
+                      Log a workout for {formatCalendarDate(localDate)} without overwriting verified
+                      watch metrics.
+                    </div>
+                  </div>
                   <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: "8px",
-                    }}
+                    style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}
                   >
-                    <label className="field-label" htmlFor="manual-date">
-                      Calendar Date ({detail.league.timezone})
-                    </label>
-                    <div style={{ display: "flex", gap: "6px" }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setLocalDate(todayLocal)}
-                      >
-                        Today
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setLocalDate(yesterdayLocal)}
-                      >
-                        Yesterday
-                      </button>
-                    </div>
-                  </div>
-                  <input
-                    id="manual-date"
-                    type="date"
-                    className="input tabular"
-                    value={localDate}
-                    onChange={(e) => setLocalDate(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <div className="field-group" style={{ gridColumn: "1 / -1" }}>
-                  <div className="sleep-trio">
-                    <div className="field-group">
-                      <label className="field-label" htmlFor="manual-sleep-hours">
-                        Sleep (hrs)
-                      </label>
-                      <input
-                        id="manual-sleep-hours"
-                        type="number"
-                        min={0}
-                        max={24}
-                        className="input tabular"
-                        value={parsedSleepParts.hours}
-                        onChange={(e) => {
-                          const nextHrs = Number(e.target.value);
-                          setSleepMinutes(
-                            String(hoursMinutesToSleepMinutes(nextHrs, parsedSleepParts.minutes)),
-                          );
-                        }}
-                      />
-                    </div>
-                    <div className="field-group">
-                      <label className="field-label" htmlFor="manual-sleep-mins">
-                        Sleep (min)
-                      </label>
-                      <input
-                        id="manual-sleep-mins"
-                        type="number"
-                        min={0}
-                        max={59}
-                        className="input tabular"
-                        value={parsedSleepParts.minutes}
-                        onChange={(e) => {
-                          const nextMins = Number(e.target.value);
-                          setSleepMinutes(
-                            String(hoursMinutesToSleepMinutes(parsedSleepParts.hours, nextMins)),
-                          );
-                        }}
-                      />
-                    </div>
-                    <div className="field-group">
-                      <label className="field-label" htmlFor="manual-sleep">
-                        Total Sleep (min)
-                      </label>
-                      <input
-                        id="manual-sleep"
-                        type="number"
-                        min={0}
-                        max={1440}
-                        className="input tabular"
-                        value={sleepMinutes}
-                        onChange={(e) => setSleepMinutes(e.target.value)}
-                        required
-                      />
-                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setLocalDate(todayLocal)}
+                    >
+                      Today
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setLocalDate(yesterdayLocal)}
+                    >
+                      Yesterday
+                    </button>
                   </div>
                 </div>
 
-                <div className="field-group">
-                  <label className="field-label" htmlFor="manual-steps">
-                    Steps
-                  </label>
-                  <input
-                    id="manual-steps"
-                    type="number"
-                    min={0}
-                    max={100000}
-                    className="input tabular"
-                    value={steps}
-                    onChange={(e) => setSteps(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="manual-zone2">
-                    Zone 2 Aerobic (min)
-                  </label>
-                  <input
-                    id="manual-zone2"
-                    type="number"
-                    min={0}
-                    max={720}
-                    className="input tabular"
-                    value={zone2Minutes}
-                    onChange={(e) => setZone2Minutes(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="manual-active">
-                    Active Minutes
-                  </label>
-                  <input
-                    id="manual-active"
-                    type="number"
-                    min={0}
-                    max={720}
-                    className="input tabular"
-                    value={activeMinutes}
-                    onChange={(e) => setActiveMinutes(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="manual-workout">
-                    Workout Duration (min)
-                  </label>
-                  <input
-                    id="manual-workout"
-                    type="number"
-                    min={0}
-                    max={720}
-                    className="input tabular"
-                    value={workoutMinutes}
-                    onChange={(e) => setWorkoutMinutes(e.target.value)}
-                  />
-                  <span className="small muted">
-                    Set to 0 to clear manual workout on this date.
-                  </span>
-                </div>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="manual-vo2">
-                    VO2 Max (optional)
-                  </label>
-                  <input
-                    id="manual-vo2"
-                    type="number"
-                    step="0.1"
-                    min={10}
-                    max={100}
-                    className="input tabular"
-                    value={vo2Max}
-                    onChange={(e) => setVo2Max(e.target.value)}
-                    placeholder="e.g. 46.5"
-                  />
-                </div>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="manual-rhr">
-                    Resting HR (bpm, optional)
-                  </label>
-                  <input
-                    id="manual-rhr"
-                    type="number"
-                    min={25}
-                    max={220}
-                    className="input tabular"
-                    value={restingHr}
-                    onChange={(e) => setRestingHr(e.target.value)}
-                    placeholder="e.g. 54"
-                  />
-                </div>
-              </div>
-              <button type="submit" className="btn btn-primary" disabled={busy}>
-                Save Manual Metrics
-              </button>
-            </form>
-          </div>
-        </section>
-
-        <section className="module" aria-label="7-day personal training ledger">
-          <div className="module-bar">
-            <h2 className="module-bar-title">
-              <Activity size={16} aria-hidden="true" />
-              7-Day Personal Training Ledger
-            </h2>
-            {!((isDemoSession || detail.league.isDemo) && !inZeroLeagueLaunchpad) ? (
-              <button
-                type="button"
-                className="btn btn-dark btn-sm"
-                disabled={busy}
-                onClick={() => void onRefreshPersonalMetrics()}
-              >
-                <RefreshCw size={13} aria-hidden="true" />
-                Refresh
-              </button>
-            ) : (
-              <span className="stamp stamp-dark">DEMO</span>
-            )}
-          </div>
-          <div className="module-subbar">
-            <span className="tabular">
-              {metricsRange
-                ? `${metricsRange.from} to ${metricsRange.to} · Click any day to load into Quick Log`
-                : "Click any day row to load values into Quick Log"}
-            </span>
-          </div>
-
-          {(() => {
-            const browserTimeZone =
-              typeof Intl !== "undefined"
-                ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
-                : "America/Los_Angeles";
-            const ledgerTimeZone = inZeroLeagueLaunchpad ? browserTimeZone : detail.league.timezone;
-            const isDemoLedgerView =
-              (isDemoSession || detail.league.isDemo) && !inZeroLeagueLaunchpad;
-            const myMatchupSide = matchupsData.matchups
-              .flatMap((m) => [m.home, m.away])
-              .find((s) => s.userId === currentUserId);
-            const fallbackDemoRows: PersonalSnapshotEntry[] = (
-              myMatchupSide?.ownBreakdown?.dailyBreakdowns ?? []
-            ).map((d) => ({
-              userId: currentUserId,
-              localDate: d.localDate,
-              steps: d.steps,
-              sleepMinutes: d.sleepMinutes,
-              zone2Minutes: d.zone2Minutes,
-              activeMinutes: d.activeMinutes,
-              workoutMinutes: d.qualifyingWorkoutCount * 30,
-              provenance: d.provenance ?? "empty",
-            }));
-            const fallbackWorkoutCountByDate = new Map<string, number>();
-            for (const d of myMatchupSide?.ownBreakdown?.dailyBreakdowns ?? []) {
-              fallbackWorkoutCountByDate.set(d.localDate, d.qualifyingWorkoutCount);
-            }
-
-            const ledgerEntries = resolvePersonalLedgerRows({
-              snapshots: isDemoLedgerView ? fallbackDemoRows : personalMetrics,
-              workouts: isDemoLedgerView ? [] : personalWorkouts,
-              timeZone: ledgerTimeZone,
-              fallbackWorkoutCounts: isDemoLedgerView ? fallbackWorkoutCountByDate : undefined,
-              maxDays: 7,
-            });
-
-            const loadDayIntoForm = (entry: (typeof ledgerEntries)[number]) => {
-              const row = entry.snapshot;
-              setLocalDate(row.localDate);
-              if (row.steps !== undefined) setSteps(String(row.steps));
-              if (row.sleepMinutes !== undefined) setSleepMinutes(String(row.sleepMinutes));
-              if (row.zone2Minutes !== undefined) setZone2Minutes(String(row.zone2Minutes));
-              if (row.activeMinutes !== undefined) setActiveMinutes(String(row.activeMinutes));
-              setWorkoutMinutes(String(entry.workoutMinutes));
-              setVo2Max(row.vo2Max !== undefined ? String(row.vo2Max) : "");
-              setRestingHr(row.restingHr !== undefined ? String(row.restingHr) : "");
-            };
-
-            const provBadge = (prov: string) => {
-              if (prov === "shortcut" || prov === "oauth") {
-                return { cls: "stamp stamp-turf", label: "Watch" };
-              }
-              if (prov === "manual") {
-                return { cls: "stamp stamp-correcting", label: "Manual" };
-              }
-              if (prov === "simulator") {
-                return { cls: "stamp stamp-navy", label: "Sim" };
-              }
-              return { cls: "stamp stamp-upcoming", label: "Empty" };
-            };
-
-            if (ledgerEntries.length === 0) {
-              return (
-                <div className="module-body">
-                  <p className="muted small" style={{ margin: 0 }}>
-                    No watch or manual entries logged in the last 7 days yet. Save a day on the left
-                    or connect Auto-Sync above to populate your ledger.
-                  </p>
-                </div>
-              );
-            }
-
-            return (
-              <>
-                <div className="ledger-desktop">
-                  <div className="table-scroll">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Date</th>
-                          <th>Source</th>
-                          <th className="num">Steps</th>
-                          <th className="num">Sleep</th>
-                          <th className="num">Z2</th>
-                          <th className="num">Act</th>
-                          <th className="num">Wkts</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {ledgerEntries.map((entry) => {
-                          const row = entry.snapshot;
-                          const badge = provBadge(row.provenance);
-                          return (
-                            <tr key={row.localDate} className="row-clickable">
-                              <td className="tabular">
-                                <button
-                                  type="button"
-                                  className="ledger-load-btn tabular"
-                                  aria-label={`Load ${row.localDate} metrics into Quick Log`}
-                                  onClick={() => loadDayIntoForm(entry)}
-                                >
-                                  {row.localDate}
-                                </button>
-                              </td>
-                              <td>
-                                <span className={badge.cls}>{badge.label}</span>
-                              </td>
-                              <td className="num tabular">{(row.steps ?? 0).toLocaleString()}</td>
-                              <td className="num tabular">
-                                {formatSleepDuration(row.sleepMinutes ?? 0)}
-                              </td>
-                              <td className="num tabular">{row.zone2Minutes ?? 0}m</td>
-                              <td className="num tabular">{row.activeMinutes ?? 0}m</td>
-                              <td className="num tabular">{entry.workoutCount}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                <div className="module-body ledger-mobile">
-                  {ledgerEntries.map((entry) => {
-                    const row = entry.snapshot;
-                    const badge = provBadge(row.provenance);
+                <div className="studio-tile-grid">
+                  {STUDIO_CHECKIN_TILES.map((tile) => {
+                    const isLogged = loggedTileId === tile.id;
                     return (
                       <button
-                        key={row.localDate}
+                        key={tile.id}
                         type="button"
-                        className="ledger-card"
-                        onClick={() => loadDayIntoForm(entry)}
+                        className="studio-tile"
+                        disabled={busy}
+                        onClick={() => {
+                          setSteps(String(tile.steps));
+                          setSleepMinutes(String(tile.sleepMinutes));
+                          setZone2Minutes(String(tile.zone2Minutes));
+                          setActiveMinutes(String(tile.activeMinutes));
+                          setWorkoutMinutes(String(tile.workoutMinutes));
+                          void onSubmitManualMetrics({
+                            localDate,
+                            steps: tile.steps,
+                            sleepMinutes: tile.sleepMinutes,
+                            zone2Minutes: tile.zone2Minutes,
+                            activeMinutes: tile.activeMinutes,
+                            workoutMinutes: tile.workoutMinutes,
+                            ...(tile.workoutMinutes <= 0
+                              ? { clearManualWorkoutDates: [localDate] }
+                              : {}),
+                          }).then((ok) => {
+                            if (ok) {
+                              setLoggedTileId(tile.id);
+                              setTimeout(
+                                () => setLoggedTileId((prev) => (prev === tile.id ? null : prev)),
+                                2400,
+                              );
+                            }
+                          });
+                        }}
                       >
-                        <div className="ledger-card-top">
-                          <strong className="tabular">{row.localDate}</strong>
-                          <span className={badge.cls}>{badge.label}</span>
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: "6px",
+                            width: "100%",
+                          }}
+                        >
+                          <span style={{ fontWeight: 800, fontSize: "0.86rem" }}>{tile.label}</span>
+                          {isLogged ? (
+                            <span className="stamp stamp-turf">LOGGED</span>
+                          ) : (
+                            <Zap size={14} color="#0052A5" aria-hidden="true" />
+                          )}
                         </div>
-                        <div className="ledger-card-stats tabular">
-                          <span>{(row.steps ?? 0).toLocaleString()} steps</span>
-                          <span>{formatSleepDuration(row.sleepMinutes ?? 0)} sleep</span>
-                          <span>{row.zone2Minutes ?? 0}m Z2</span>
-                          <span>{row.activeMinutes ?? 0}m act</span>
-                          <span>{entry.workoutCount} wkts</span>
-                        </div>
+                        <span className="small muted">{tile.summary}</span>
                       </button>
                     );
                   })}
                 </div>
-              </>
+              </div>
+
+              <div className="manual-fallback-block">
+                <h3 className="privacy-section-title" style={{ marginBottom: "8px" }}>
+                  <PlusCircle size={14} aria-hidden="true" />
+                  Manual Day Entry &amp; Sleep Adjustments
+                </h3>
+                <form
+                  style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsedWorkoutMin = Math.max(0, Number(workoutMinutes) || 0);
+                    const parsedVo2 = vo2Max.trim() !== "" ? Number(vo2Max) : undefined;
+                    const parsedRhr = restingHr.trim() !== "" ? Number(restingHr) : undefined;
+                    void onSubmitManualMetrics({
+                      localDate,
+                      steps: Number(steps) || 0,
+                      sleepMinutes: Number(sleepMinutes) || 0,
+                      zone2Minutes: Number(zone2Minutes) || 0,
+                      activeMinutes: Number(activeMinutes) || 0,
+                      workoutMinutes: parsedWorkoutMin,
+                      ...(parsedVo2 !== undefined && Number.isFinite(parsedVo2)
+                        ? { vo2Max: parsedVo2 }
+                        : {}),
+                      ...(parsedRhr !== undefined && Number.isFinite(parsedRhr)
+                        ? { restingHr: parsedRhr }
+                        : {}),
+                      ...(parsedWorkoutMin <= 0 ? { clearManualWorkoutDates: [localDate] } : {}),
+                    });
+                  }}
+                >
+                  <div className="grid-2">
+                    <div className="field-group" style={{ gridColumn: "1 / -1" }}>
+                      <label className="field-label" htmlFor="manual-date">
+                        Calendar Date ({activeSyncTimeZone}
+                        {myDayResetHour > 0 && !inZeroLeagueLaunchpad
+                          ? ` · shift ${String(myDayResetHour).padStart(2, "0")}:00`
+                          : ""}
+                        )
+                      </label>
+                      <input
+                        id="manual-date"
+                        type="date"
+                        className="input tabular"
+                        value={localDate}
+                        onChange={(e) => setLocalDate(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div className="field-group" style={{ gridColumn: "1 / -1" }}>
+                      <div className="sleep-trio">
+                        <div className="field-group">
+                          <label className="field-label" htmlFor="manual-sleep-hours">
+                            Sleep (hrs)
+                          </label>
+                          <input
+                            id="manual-sleep-hours"
+                            type="number"
+                            min={0}
+                            max={24}
+                            className="input tabular"
+                            value={parsedSleepParts.hours}
+                            onChange={(e) => {
+                              const nextHrs = Number(e.target.value);
+                              setSleepMinutes(
+                                String(
+                                  hoursMinutesToSleepMinutes(nextHrs, parsedSleepParts.minutes),
+                                ),
+                              );
+                            }}
+                          />
+                        </div>
+                        <div className="field-group">
+                          <label className="field-label" htmlFor="manual-sleep-mins">
+                            Sleep (min)
+                          </label>
+                          <input
+                            id="manual-sleep-mins"
+                            type="number"
+                            min={0}
+                            max={59}
+                            className="input tabular"
+                            value={parsedSleepParts.minutes}
+                            onChange={(e) => {
+                              const nextMins = Number(e.target.value);
+                              setSleepMinutes(
+                                String(
+                                  hoursMinutesToSleepMinutes(parsedSleepParts.hours, nextMins),
+                                ),
+                              );
+                            }}
+                          />
+                        </div>
+                        <div className="field-group">
+                          <label className="field-label" htmlFor="manual-sleep">
+                            Total Sleep (min)
+                          </label>
+                          <input
+                            id="manual-sleep"
+                            type="number"
+                            min={0}
+                            max={1440}
+                            className="input tabular"
+                            value={sleepMinutes}
+                            onChange={(e) => setSleepMinutes(e.target.value)}
+                            required
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="manual-steps">
+                        Steps
+                      </label>
+                      <input
+                        id="manual-steps"
+                        type="number"
+                        min={0}
+                        max={100000}
+                        className="input tabular"
+                        value={steps}
+                        onChange={(e) => setSteps(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="manual-zone2">
+                        Zone 2 Aerobic (min)
+                      </label>
+                      <input
+                        id="manual-zone2"
+                        type="number"
+                        min={0}
+                        max={720}
+                        className="input tabular"
+                        value={zone2Minutes}
+                        onChange={(e) => setZone2Minutes(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="manual-active">
+                        Active Minutes
+                      </label>
+                      <input
+                        id="manual-active"
+                        type="number"
+                        min={0}
+                        max={720}
+                        className="input tabular"
+                        value={activeMinutes}
+                        onChange={(e) => setActiveMinutes(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="manual-workout">
+                        Workout Duration (min)
+                      </label>
+                      <input
+                        id="manual-workout"
+                        type="number"
+                        min={0}
+                        max={720}
+                        className="input tabular"
+                        value={workoutMinutes}
+                        onChange={(e) => setWorkoutMinutes(e.target.value)}
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="manual-vo2">
+                        VO2 Max (optional)
+                      </label>
+                      <input
+                        id="manual-vo2"
+                        type="number"
+                        step="0.1"
+                        min={10}
+                        max={100}
+                        className="input tabular"
+                        value={vo2Max}
+                        onChange={(e) => setVo2Max(e.target.value)}
+                        placeholder="e.g. 46.5"
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="manual-rhr">
+                        Resting HR (bpm, optional)
+                      </label>
+                      <input
+                        id="manual-rhr"
+                        type="number"
+                        min={25}
+                        max={220}
+                        className="input tabular"
+                        value={restingHr}
+                        onChange={(e) => setRestingHr(e.target.value)}
+                        placeholder="e.g. 54"
+                      />
+                    </div>
+                  </div>
+                  <button type="submit" className="btn btn-primary" disabled={busy}>
+                    Save Day Entry
+                  </button>
+                </form>
+              </div>
+            </div>
+          ) : null}
+
+          <details className="advanced-sync-details">
+            <summary className="advanced-sync-summary">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                <KeyRound size={15} aria-hidden="true" />
+                <span>
+                  Advanced &amp; Automation Setup (Sync Codes, REST &amp; Webhook Templates)
+                </span>
+              </span>
+              <span className="small muted tabular">
+                {activeTokenCount > 0 ? `${activeTokenCount} active` : "Optional"}
+              </span>
+            </summary>
+
+            <div className="advanced-sync-body">
+              <div
+                style={{
+                  padding: "12px",
+                  borderRadius: "var(--radius-sm)",
+                  background: "var(--bg-zebra)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <strong style={{ fontSize: "0.88rem" }}>Personal Sync Token (Shown Once)</strong>
+                {isDemoSession ? (
+                  <div className="alert-banner alert-neutral" style={{ marginTop: "8px" }}>
+                    <span className="small muted">
+                      Sign in with Google to mint a personal watch sync token.
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={onRequireSignIn}
+                    >
+                      Sign In
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "8px",
+                      marginTop: "8px",
+                    }}
+                  >
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      <input
+                        type="text"
+                        className="input"
+                        style={{ flex: "1 1 180px" }}
+                        aria-label="Sync token label"
+                        value={tokenLabel}
+                        onChange={(e) => setTokenLabel(e.target.value)}
+                        placeholder="Apple Watch Auto-Sync"
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-turf btn-sm"
+                        disabled={busy || tokenLabel.trim().length < 2}
+                        onClick={() => void onMintSyncToken(tokenLabel.trim())}
+                      >
+                        Mint Sync Token
+                      </button>
+                    </div>
+
+                    {freshTokenSecret ? (
+                      <div className="alert-banner alert-success">
+                        <div style={{ minWidth: 0, flex: "1 1 220px" }}>
+                          <strong>Copy your sync token now (shown once):</strong>
+                          <div className="code-block break-token" style={{ marginTop: "6px" }}>
+                            {freshTokenSecret}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void handleCopy("secret", freshTokenSecret)}
+                        >
+                          {copiedKey === "secret" ? "Copied" : "Copy Token"}
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {tokens.map((t) => (
+                      <div
+                        key={t.tokenId}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "8px",
+                          flexWrap: "wrap",
+                          padding: "8px 10px",
+                          borderRadius: "var(--radius-sm)",
+                          background: "var(--bg-surface)",
+                          border: "1px solid var(--border-subtle)",
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: "0.84rem" }}>{t.label}</div>
+                          <div className="small muted tabular">
+                            Created {formatLocalDateTime(t.createdAt, detail.league.timezone)} ·{" "}
+                            {t.lastUsedAt
+                              ? `Used ${formatLocalDateTime(t.lastUsedAt, detail.league.timezone)}`
+                              : "Never used"}
+                          </div>
+                        </div>
+                        {t.revokedAt ? (
+                          <span className="stamp stamp-upcoming">Revoked</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={busy}
+                            onClick={() => void onRevokeSyncToken(t.tokenId)}
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span className="field-label">Health Auto Export REST Endpoint</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void handleCopy("hae-url", haeWebhookUrl)}
+                  >
+                    {copiedKey === "hae-url" ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedKey === "hae-url" ? "Copied URL" : "Copy URL"}
+                  </button>
+                </div>
+                <pre className="code-block break-token">{haeWebhookUrl}</pre>
+
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span className="field-label">Authorization Header</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      void handleCopy(
+                        "hae-header",
+                        `Bearer ${!isDemoSession && freshTokenSecret ? freshTokenSecret : "<paste_ff_sync_token>"}`,
+                      )
+                    }
+                  >
+                    {copiedKey === "hae-header" ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedKey === "hae-header" ? "Copied" : "Copy Header"}
+                  </button>
+                </div>
+                <pre className="code-block break-token">
+                  Authorization: Bearer{" "}
+                  {!isDemoSession && freshTokenSecret ? freshTokenSecret : "<paste_ff_sync_token>"}
+                </pre>
+
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span className="field-label">Apple Shortcuts Endpoint &amp; JSON Template</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void handleCopy("sc-json", shortcutPayloadExample)}
+                  >
+                    {copiedKey === "sc-json" ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedKey === "sc-json" ? "Copied JSON" : "Copy JSON"}
+                  </button>
+                </div>
+                <pre className="code-block break-token">{shortcutWebhookUrl}</pre>
+                <pre className="code-block">{shortcutPayloadExample}</pre>
+              </div>
+
+              <div
+                style={{
+                  paddingTop: "10px",
+                  borderTop: "1px solid var(--border-subtle)",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "end",
+                  gap: "8px",
+                }}
+              >
+                <div className="field-group" style={{ flex: "1 1 240px" }}>
+                  <label className="field-label" htmlFor="test-sync-token">
+                    Verify Your Token (Zero Writes)
+                  </label>
+                  <input
+                    id="test-sync-token"
+                    type="password"
+                    autoComplete="off"
+                    className="input"
+                    value={testTokenInput}
+                    onChange={(e) => setTestTokenInput(e.target.value)}
+                    placeholder="Paste ff_sync_... token to verify connection"
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy || !testTokenInput.trim()}
+                  onClick={() => {
+                    void onTestSyncToken(testTokenInput.trim()).then((res) => setTestResult(res));
+                  }}
+                >
+                  <CheckCircle2 size={14} aria-hidden="true" />
+                  Test Sync Connection
+                </button>
+                {testResult ? (
+                  <span className={testResult.ok ? "stamp stamp-turf" : "stamp stamp-live"}>
+                    {testResult.ok
+                      ? `CONNECTED · ${testResult.label ?? "Active Token"}`
+                      : (testResult.error ?? "FAILED")}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section className="module" aria-label="7-day personal training ledger">
+        <div className="module-bar">
+          <h2 className="module-bar-title">
+            <Activity size={16} aria-hidden="true" />
+            7-Day Personal Training Ledger
+          </h2>
+          {!((isDemoSession || detail.league.isDemo) && !inZeroLeagueLaunchpad) ? (
+            <button
+              type="button"
+              className="btn btn-dark btn-sm"
+              disabled={busy}
+              onClick={() => void onRefreshPersonalMetrics()}
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              Refresh
+            </button>
+          ) : (
+            <span className="stamp stamp-dark">DEMO</span>
+          )}
+        </div>
+        <div className="module-subbar">
+          <span className="tabular">
+            {metricsRange
+              ? `${formatCalendarRange(metricsRange.from, metricsRange.to)} · Tap any day to load into Check-In`
+              : "Tap any day row to load values into Studio Check-In"}
+          </span>
+        </div>
+
+        {(() => {
+          const ledgerTimeZone = activeSyncTimeZone;
+          const isDemoLedgerView =
+            (isDemoSession || detail.league.isDemo) && !inZeroLeagueLaunchpad;
+          const myMatchupSide = matchupsData.matchups
+            .flatMap((m) => [m.home, m.away])
+            .find((s) => s.userId === currentUserId);
+          const fallbackDemoRows: PersonalSnapshotEntry[] = (
+            myMatchupSide?.ownBreakdown?.dailyBreakdowns ?? []
+          ).map((d) => ({
+            userId: currentUserId,
+            localDate: d.localDate,
+            steps: d.steps,
+            sleepMinutes: d.sleepMinutes,
+            zone2Minutes: d.zone2Minutes,
+            activeMinutes: d.activeMinutes,
+            workoutMinutes: d.qualifyingWorkoutCount * 30,
+            provenance: d.provenance ?? "empty",
+          }));
+          const fallbackWorkoutCountByDate = new Map<string, number>();
+          for (const d of myMatchupSide?.ownBreakdown?.dailyBreakdowns ?? []) {
+            fallbackWorkoutCountByDate.set(d.localDate, d.qualifyingWorkoutCount);
+          }
+
+          const ledgerEntries = resolvePersonalLedgerRows({
+            snapshots: isDemoLedgerView ? fallbackDemoRows : personalMetrics,
+            workouts: isDemoLedgerView ? [] : personalWorkouts,
+            timeZone: ledgerTimeZone,
+            fallbackWorkoutCounts: isDemoLedgerView ? fallbackWorkoutCountByDate : undefined,
+            maxDays: 7,
+          });
+
+          const loadDayIntoForm = (entry: (typeof ledgerEntries)[number]) => {
+            const row = entry.snapshot;
+            setGearDoor("studio");
+            setLocalDate(row.localDate);
+            setSteps(String(row.steps ?? 0));
+            setSleepMinutes(String(row.sleepMinutes ?? 0));
+            setZone2Minutes(String(row.zone2Minutes ?? 0));
+            setActiveMinutes(String(row.activeMinutes ?? 0));
+            setWorkoutMinutes(String(entry.workoutMinutes));
+            setVo2Max(row.vo2Max !== undefined ? String(row.vo2Max) : "");
+            setRestingHr(row.restingHr !== undefined ? String(row.restingHr) : "");
+            setTimeout(() => {
+              const target =
+                typeof document !== "undefined" ? document.getElementById("manual-date") : null;
+              target?.scrollIntoView({ behavior: "smooth", block: "center" });
+              target?.focus();
+            }, 50);
+          };
+
+          const provBadge = (prov: string) => {
+            if (prov === "shortcut" || prov === "oauth") {
+              return { cls: "stamp stamp-turf", label: "Watch" };
+            }
+            if (prov === "manual") {
+              return { cls: "stamp stamp-correcting", label: "Manual" };
+            }
+            if (prov === "simulator") {
+              return { cls: "stamp stamp-navy", label: "Demo" };
+            }
+            return { cls: "stamp stamp-upcoming", label: "Empty" };
+          };
+
+          if (ledgerEntries.length === 0) {
+            return (
+              <div className="module-body">
+                <p className="muted small" style={{ margin: 0 }}>
+                  No watch or manual entries logged in the last 7 days yet. Choose any Door above to
+                  populate your ledger.
+                </p>
+              </div>
             );
-          })()}
-        </section>
-      </div>
+          }
+
+          return (
+            <>
+              <div className="ledger-desktop">
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Source</th>
+                        <th className="num">Steps</th>
+                        <th className="num">Sleep</th>
+                        <th className="num">Z2</th>
+                        <th className="num">Act</th>
+                        <th className="num">Wkts</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ledgerEntries.map((entry) => {
+                        const row = entry.snapshot;
+                        const badge = provBadge(row.provenance);
+                        return (
+                          <tr key={row.localDate} className="row-clickable">
+                            <td className="tabular">
+                              <button
+                                type="button"
+                                className="ledger-load-btn tabular"
+                                aria-label={`Load ${formatCalendarDate(row.localDate)} metrics into Studio Check-In`}
+                                onClick={() => loadDayIntoForm(entry)}
+                              >
+                                {formatCalendarDate(row.localDate)}
+                              </button>
+                            </td>
+                            <td>
+                              <span className={badge.cls}>{badge.label}</span>
+                            </td>
+                            <td className="num tabular">{(row.steps ?? 0).toLocaleString()}</td>
+                            <td className="num tabular">
+                              {formatSleepDuration(row.sleepMinutes ?? 0)}
+                            </td>
+                            <td className="num tabular">{row.zone2Minutes ?? 0}m</td>
+                            <td className="num tabular">{row.activeMinutes ?? 0}m</td>
+                            <td className="num tabular">{entry.workoutCount}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="module-body ledger-mobile">
+                {ledgerEntries.map((entry) => {
+                  const row = entry.snapshot;
+                  const badge = provBadge(row.provenance);
+                  return (
+                    <button
+                      key={row.localDate}
+                      type="button"
+                      className="ledger-card"
+                      onClick={() => loadDayIntoForm(entry)}
+                    >
+                      <div className="ledger-card-top">
+                        <strong className="tabular">{formatCalendarDate(row.localDate)}</strong>
+                        <span className={badge.cls}>{badge.label}</span>
+                      </div>
+                      <div className="ledger-card-stats tabular">
+                        <span>{(row.steps ?? 0).toLocaleString()} steps</span>
+                        <span>{formatSleepDuration(row.sleepMinutes ?? 0)} sleep</span>
+                        <span>{row.zone2Minutes ?? 0}m Z2</span>
+                        <span>{row.activeMinutes ?? 0}m act</span>
+                        <span>{entry.workoutCount} wkts</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          );
+        })()}
+      </section>
     </div>
   );
 }

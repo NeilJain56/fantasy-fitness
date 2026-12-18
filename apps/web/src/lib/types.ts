@@ -2,13 +2,20 @@ import type {
   MatchupSideScore,
   MetricCategory,
   PlayoffBracketPlan,
+  ScoringPresetId,
   ScoringRuleset,
   StandingsEntry,
+  SyncTrustSummary,
   WeeklyMatchupResult,
   WeekWindow,
 } from "@fantasy-fitness/scoring-engine";
 
 export type AppTab = "matchup" | "ally-sync" | "standings" | "leagues";
+
+export type OAuthProvider = "strava" | "fitbit";
+
+export const ALLOWED_MESSAGE_REACTIONS = ["🔥", "💪", "😴", "🏆", "👀", "👏"] as const;
+export type AllowedMessageReaction = (typeof ALLOWED_MESSAGE_REACTIONS)[number];
 
 export interface PublicFirebaseConfig {
   projectId: string;
@@ -26,12 +33,32 @@ export interface PublicServerConfig {
   features: {
     demoMode: boolean;
     appleWatchShortcuts: boolean;
+    appleShortcutUrl?: string | null | undefined;
+    oauth?:
+      | {
+          strava: boolean;
+          fitbit: boolean;
+        }
+      | undefined;
   };
 }
 
 export interface MemberProfile {
   uid: string;
   displayName: string;
+}
+
+export interface MemberPreferencesRecord {
+  timeZone?: string | undefined;
+  dayResetHour?: number | undefined;
+}
+
+export interface DepartedMemberRecord {
+  uid: string;
+  displayName: string;
+  departedFromWeek: number;
+  droppedAt: string;
+  reason?: string | undefined;
 }
 
 export interface LeagueRecord {
@@ -51,6 +78,12 @@ export interface LeagueRecord {
   irPassesPerSeason: number;
   irUsageByUser: Record<string, number[]>;
   scheduleSeed: number;
+  scoringPreset?: ScoringPresetId | undefined;
+  maxMembers?: number | undefined;
+  consolationBracketName?: string | undefined;
+  autoRolloverAllyFlex?: boolean | undefined;
+  memberPreferences?: Record<string, MemberPreferencesRecord> | undefined;
+  departedMembers?: Record<string, DepartedMemberRecord> | undefined;
   lockedSchedule?:
     | {
         weekNumber: number;
@@ -137,6 +170,16 @@ export interface UpdateLeagueSettingsPayload {
   statCorrectionHours?: number | undefined;
   irPassesPerSeason?: number | undefined;
   useLeagueMedian?: boolean | undefined;
+  scoringPreset?: ScoringPresetId | undefined;
+  maxMembers?: number | undefined;
+  consolationBracketName?: string | undefined;
+  autoRolloverAllyFlex?: boolean | undefined;
+}
+
+export interface MemberPreferencesPatch {
+  displayName?: string | undefined;
+  timeZone?: string | null | undefined;
+  dayResetHour?: number | null | undefined;
 }
 
 export interface MatchupsResponse {
@@ -154,6 +197,7 @@ export interface StandingsResponse {
   leagueId: string;
   includeProvisional?: boolean | undefined;
   schedulePending: boolean;
+  consolationBracketName?: string | undefined;
   memberProfiles: Record<string, MemberProfile>;
   standings: StandingsEntry[];
   playoffBracket: PlayoffBracketPlan | null;
@@ -175,6 +219,49 @@ export interface IngestTokenSummary {
   createdAt: string;
   lastUsedAt?: string | null | undefined;
   revokedAt?: string | null | undefined;
+}
+
+export interface OAuthConnectionSummary {
+  provider: OAuthProvider;
+  connectedAt: string;
+  lastSyncedAt: string | null;
+  lastSyncStatus: string | null;
+  scopes: string[];
+  externalAthleteId: string;
+}
+
+export interface OAuthConnectionsResponse {
+  available: {
+    strava: boolean;
+    fitbit: boolean;
+  };
+  connections: OAuthConnectionSummary[];
+}
+
+export interface LeagueMessageRecord {
+  messageId: string;
+  leagueId: string;
+  authorUid: string;
+  authorName: string;
+  weekNumber?: number | undefined;
+  body: string;
+  reactions: Record<string, string[]>;
+  createdAt: string;
+}
+
+export interface IrPreviewResponse {
+  leagueId: string;
+  weekNumber: number;
+  windowStatus: "upcoming" | "live" | "correcting" | "final";
+  locksAtUtc: string;
+  irPassesPerSeason: number;
+  usedWeeks: number[];
+  remainingPasses: number;
+  trailingOwnTotals: number[];
+  usesLeagueMedianFallback: boolean;
+  fallbackFloorPoints: number;
+  projectedFloorPoints: number;
+  canApply: boolean;
 }
 
 export interface PersonalSnapshotEntry {
@@ -211,3 +298,4 @@ export interface PersonalMetricsResponse {
 }
 
 export type SideScore = MatchupSideScore;
+export type { SyncTrustSummary };

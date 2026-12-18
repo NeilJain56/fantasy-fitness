@@ -1,15 +1,27 @@
-import type { MetricCategory, ScoringRuleset } from "@fantasy-fitness/scoring-engine";
 import type {
+  MetricCategory,
+  ScoringPresetId,
+  ScoringRuleset,
+} from "@fantasy-fitness/scoring-engine";
+import type {
+  AllowedMessageReaction,
   AllyPickRecord,
   CreateLeagueResponse,
   IngestTokenSummary,
   InvitePreviewResponse,
   InviteSummary,
+  IrPreviewResponse,
   LeagueDetailResponse,
+  LeagueMessageRecord,
   LeagueRecord,
   LeagueRulesetRecord,
   MatchupsResponse,
+  MemberPreferencesPatch,
+  MemberPreferencesRecord,
   MemberProfile,
+  OAuthConnectionSummary,
+  OAuthConnectionsResponse,
+  OAuthProvider,
   PersonalMetricsResponse,
   PublicServerConfig,
   StandingsResponse,
@@ -78,6 +90,10 @@ export function createPrivateLeague(
     statCorrectionHours: number;
     irPassesPerSeason: number;
     useLeagueMedian: boolean;
+    scoringPreset?: ScoringPresetId | undefined;
+    maxMembers?: number | undefined;
+    consolationBracketName?: string | undefined;
+    autoRolloverAllyFlex?: boolean | undefined;
     isDemo?: boolean | undefined;
   },
 ): Promise<CreateLeagueResponse> {
@@ -137,6 +153,17 @@ export function saveAllyPick(
   });
 }
 
+export function fetchIrPreview(
+  token: string,
+  leagueId: string,
+  weekNumber: number,
+): Promise<IrPreviewResponse> {
+  return requestJson<IrPreviewResponse>(
+    `/api/leagues/${encodeURIComponent(leagueId)}/ir-preview?week=${weekNumber}`,
+    { token },
+  );
+}
+
 export function triggerIrPass(
   token: string,
   leagueId: string,
@@ -181,7 +208,11 @@ export function revokeInvite(
 export function publishNextRuleset(
   token: string,
   leagueId: string,
-  body: { effectiveFromWeek: number; ruleset: Partial<ScoringRuleset> },
+  body: {
+    effectiveFromWeek: number;
+    presetId?: ScoringPresetId | undefined;
+    ruleset?: Partial<ScoringRuleset> | undefined;
+  },
 ): Promise<{ ruleset: LeagueRulesetRecord }> {
   return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/rulesets`, {
     method: "POST",
@@ -197,16 +228,28 @@ export function previewLeagueInvite(inviteCode: string): Promise<InvitePreviewRe
   });
 }
 
+export function updateMemberSelfPreferences(
+  token: string,
+  leagueId: string,
+  body: MemberPreferencesPatch,
+): Promise<{
+  league: LeagueRecord;
+  profile: MemberProfile;
+  preferences: MemberPreferencesRecord | null;
+}> {
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/members/me`, {
+    method: "PATCH",
+    token,
+    body,
+  });
+}
+
 export function updateMyTeamName(
   token: string,
   leagueId: string,
   displayName: string,
 ): Promise<{ league: LeagueRecord; profile: MemberProfile }> {
-  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/members/me`, {
-    method: "PATCH",
-    token,
-    body: { displayName },
-  });
+  return updateMemberSelfPreferences(token, leagueId, { displayName });
 }
 
 export function updateLeagueSettings(
@@ -238,6 +281,28 @@ export function lockLeagueSchedule(
   });
 }
 
+export function dropLeagueMember(
+  token: string,
+  leagueId: string,
+  targetUid: string,
+  body: { fromWeekNumber?: number | undefined; reason?: string | undefined } = {},
+): Promise<{
+  ok: boolean;
+  droppedUid: string;
+  preSeasonRemoved: boolean;
+  fromWeekNumber: number;
+  league: LeagueRecord;
+}> {
+  return requestJson(
+    `/api/leagues/${encodeURIComponent(leagueId)}/members/${encodeURIComponent(targetUid)}/drop`,
+    {
+      method: "POST",
+      token,
+      body,
+    },
+  );
+}
+
 export function leaveLeague(
   token: string,
   leagueId: string,
@@ -255,6 +320,138 @@ export function deleteLeague(
   return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}`, {
     method: "DELETE",
     token,
+  });
+}
+
+export function listLeagueMessages(
+  token: string,
+  leagueId: string,
+  options: { weekNumber?: number | undefined; limit?: number | undefined } = {},
+): Promise<{
+  leagueId: string;
+  weekNumber: number | null;
+  allowedReactions: AllowedMessageReaction[];
+  messages: LeagueMessageRecord[];
+}> {
+  const query = new URLSearchParams();
+  if (options.weekNumber !== undefined) query.set("week", String(options.weekNumber));
+  if (options.limit !== undefined) query.set("limit", String(options.limit));
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/messages${suffix}`, {
+    token,
+  });
+}
+
+export function postLeagueMessage(
+  token: string,
+  leagueId: string,
+  body: { body: string; weekNumber?: number | undefined },
+): Promise<{ message: LeagueMessageRecord }> {
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/messages`, {
+    method: "POST",
+    token,
+    body,
+  });
+}
+
+export function toggleLeagueMessageReaction(
+  token: string,
+  leagueId: string,
+  messageId: string,
+  emoji: AllowedMessageReaction,
+): Promise<{ message: LeagueMessageRecord }> {
+  return requestJson(
+    `/api/leagues/${encodeURIComponent(leagueId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+    {
+      method: "POST",
+      token,
+      body: { emoji },
+    },
+  );
+}
+
+export function deleteLeagueMessage(
+  token: string,
+  leagueId: string,
+  messageId: string,
+): Promise<{ ok: boolean; deleted: boolean; messageId: string }> {
+  return requestJson(
+    `/api/leagues/${encodeURIComponent(leagueId)}/messages/${encodeURIComponent(messageId)}`,
+    {
+      method: "DELETE",
+      token,
+    },
+  );
+}
+
+export function fetchOAuthConnections(token: string): Promise<OAuthConnectionsResponse> {
+  return requestJson<OAuthConnectionsResponse>("/api/oauth/connections", { token });
+}
+
+export function startOAuthConnection(
+  token: string,
+  provider: OAuthProvider,
+): Promise<{ provider: OAuthProvider; authorizeUrl: string; expiresAt: string }> {
+  return requestJson(`/api/oauth/${encodeURIComponent(provider)}/start`, {
+    method: "POST",
+    token,
+  });
+}
+
+export function exchangeOAuthCallback(
+  token: string,
+  body: { code: string; state: string; timeZone: string },
+): Promise<{
+  ok: boolean;
+  connection: OAuthConnectionSummary;
+  snapshotsUpserted: number;
+  workoutsUpserted: number;
+  skippedLockedCount: number;
+}> {
+  return requestJson("/api/oauth/exchange", {
+    method: "POST",
+    token,
+    body,
+  });
+}
+
+export function syncOAuthProvider(
+  token: string,
+  provider: OAuthProvider,
+  timeZone: string,
+): Promise<{
+  ok: boolean;
+  provider: OAuthProvider;
+  syncedAt: string;
+  connection: OAuthConnectionSummary;
+  snapshotsUpserted: number;
+  workoutsUpserted: number;
+  skippedLockedCount: number;
+}> {
+  const qs = timeZone ? `?timeZone=${encodeURIComponent(timeZone)}` : "";
+  return requestJson(`/api/oauth/${encodeURIComponent(provider)}/sync${qs}`, {
+    method: "POST",
+    token,
+  });
+}
+
+export function disconnectOAuthProvider(
+  token: string,
+  provider: OAuthProvider,
+): Promise<{ ok: boolean; provider: OAuthProvider; disconnected: boolean }> {
+  return requestJson(`/api/oauth/${encodeURIComponent(provider)}`, {
+    method: "DELETE",
+    token,
+  });
+}
+
+export function purgeAllMyHealthData(
+  token: string,
+): Promise<{ ok: boolean; deletedAt: string; deleted: Record<string, number> }> {
+  return requestJson("/api/me/data", {
+    method: "DELETE",
+    token,
+    body: { confirm: "DELETE_MY_DATA" },
   });
 }
 

@@ -1,4 +1,8 @@
-import { getLocalDateInTimeZone } from "@fantasy-fitness/scoring-engine";
+import {
+  getLocalDateInTimeZone,
+  getShiftedLocalDateInTimeZone,
+  type SyncTrustSummary,
+} from "@fantasy-fitness/scoring-engine";
 
 export interface TimeZoneOption {
   value: string;
@@ -7,6 +11,7 @@ export interface TimeZoneOption {
 
 export const COMMON_TIMEZONES: readonly TimeZoneOption[] = [
   { value: "America/Los_Angeles", label: "Pacific Time (America/Los_Angeles)" },
+  { value: "America/Phoenix", label: "Arizona / Phoenix — No DST (America/Phoenix)" },
   { value: "America/Denver", label: "Mountain Time (America/Denver)" },
   { value: "America/Chicago", label: "Central Time (America/Chicago)" },
   { value: "America/New_York", label: "Eastern Time (America/New_York)" },
@@ -27,14 +32,13 @@ export function getTimeZoneOptions(currentTimeZone?: string): TimeZoneOption[] {
   return [{ value: trimmed, label: `Local (${trimmed})` }, ...COMMON_TIMEZONES];
 }
 
-export function getTodayLocalDate(timeZone: string, now: Date = new Date()): string {
+export function getTodayLocalDate(
+  timeZone: string,
+  now: Date = new Date(),
+  dayResetHour = 0,
+): string {
   try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(now);
+    return getShiftedLocalDateInTimeZone(now.toISOString(), timeZone, dayResetHour);
   } catch {
     return now.toISOString().slice(0, 10);
   }
@@ -50,6 +54,29 @@ export function getDefaultSeasonStartMonday(timeZone: string, now: Date = new Da
   const daysUntilMonday = (1 - day + 7) % 7;
   noonUtc.setUTCDate(noonUtc.getUTCDate() + daysUntilMonday);
   return noonUtc.toISOString().slice(0, 10);
+}
+
+export function formatCalendarDate(ymd: string, includeWeekday = true): string {
+  const trimmed = ymd.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return ymd;
+  }
+  const parsed = new Date(`${trimmed}T12:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime())) {
+    return ymd;
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    ...(includeWeekday ? { weekday: "short" } : {}),
+    month: "short",
+    day: "numeric",
+  }).format(parsed);
+}
+
+export function formatCalendarRange(startYmd: string, endYmd: string): string {
+  const startLabel = formatCalendarDate(startYmd, false);
+  const endLabel = formatCalendarDate(endYmd, false);
+  return `${startLabel} – ${endLabel}`;
 }
 
 export interface LockCountdownDisplay {
@@ -114,6 +141,78 @@ export function formatLocalDateTime(utcIso: string, timeZone?: string): string {
   }
 }
 
+export function formatShortLocalDate(utcIso: string, timeZone?: string): string {
+  const parsed = new Date(utcIso);
+  if (Number.isNaN(parsed.getTime())) {
+    return utcIso;
+  }
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      ...(timeZone ? { timeZone } : {}),
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(parsed);
+  } catch {
+    return parsed.toLocaleString();
+  }
+}
+
+export function formatIrPassCount(count: number): string {
+  const normalized = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+  return normalized === 1 ? "1 pass" : `${normalized} passes`;
+}
+
+export function isInAppWebView(userAgent: string): boolean {
+  if (!userAgent) return false;
+  return /(Instagram|FBAN|FBAV|BytedanceWebview|musical_ly|TikTok|Snapchat|\bLine\/|LinkedInApp|;\s*wv\b)/i.test(
+    userAgent,
+  );
+}
+
+export function describeSyncTrust(
+  syncTrust: SyncTrustSummary | undefined,
+  isLeagueMedian = false,
+): { label: string; stampClass: string; detail: string } {
+  if (isLeagueMedian) {
+    return {
+      label: "LEAGUE BENCHMARK",
+      stampClass: "stamp stamp-dark",
+      detail: "Weekly league median benchmark score",
+    };
+  }
+  if (!syncTrust || syncTrust.tier === "no_data") {
+    return {
+      label: "NO DATA",
+      stampClass: "stamp stamp-upcoming",
+      detail: "No activity synced yet this week",
+    };
+  }
+  const verifiedDays = syncTrust.oauthDays + syncTrust.watchDays;
+  if (syncTrust.tier === "verified_oauth" || syncTrust.tier === "watch_synced") {
+    return {
+      label: "VERIFIED WATCH",
+      stampClass: "stamp stamp-turf",
+      detail: `${verifiedDays}d verified watch sync`,
+    };
+  }
+  if (syncTrust.tier === "hybrid") {
+    return {
+      label: "HYBRID",
+      stampClass: "stamp stamp-navy",
+      detail: `${verifiedDays}d watch · ${syncTrust.patchedDays}d patched${
+        syncTrust.manualDays > 0 ? ` · ${syncTrust.manualDays}d manual` : ""
+      }`,
+    };
+  }
+  return {
+    label: "MANUAL",
+    stampClass: "stamp stamp-correcting",
+    detail: `${syncTrust.manualDays}d manual entry`,
+  };
+}
+
 export function hoursMinutesToSleepMinutes(hours: number, minutes: number): number {
   const safeHours = Number.isFinite(hours) ? Math.max(0, Math.min(24, Math.trunc(hours))) : 0;
   const safeMinutes = Number.isFinite(minutes) ? Math.max(0, Math.min(59, Math.trunc(minutes))) : 0;
@@ -154,7 +253,7 @@ export function buildAllyHypeMessage(params: {
   leagueName: string;
   weekNumber: number;
 }): string {
-  return `WEEK ${params.weekNumber} ALLY FLEX (${params.leagueName}): I'm riding with ${params.targetName}'s ${params.metricLabel} this week — bring it home!`;
+  return `Week ${params.weekNumber} · ${params.leagueName}: Riding with ${params.targetName}'s ${params.metricLabel} in the FLEX slot. Lock it in before Monday!`;
 }
 
 const LEDGER_PROVENANCE_RANK: Record<string, number> = {

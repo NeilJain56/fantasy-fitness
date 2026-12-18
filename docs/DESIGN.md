@@ -96,7 +96,7 @@ All views in Fantasy Fitness MUST enforce these architectural UI patterns:
    - **Privacy Invariant:** Teammate/opponent raw OR aggregated biometrics (`steps`, `sleepMinutes`, `zone2Minutes`, `activeMinutes`, or `dailyBreakdowns`) must NEVER be computed or rendered for opponents — display **only** category points, Ally Flex pick label/points, and non-biometric counts/stamps (`consistencyStreakDays`, resolved day counts, `IR FLOOR`).
    - Concludes with a shaded `TOTAL` comparison footer row.
 6. **Dense Editorial Tables & Playoff Bracket Tree:**
-   - Uppercase `11px` letter-spaced column headers (`#F1F3F6` fill), right-aligned tabular numeric columns, `3px` Turf Green `#157347` left border stripe on playoff-qualifying rows, explicit `PLAYOFF CUTOFF` horizontal divider row, and side-by-side **Championship Bracket** + **Toilet Bowl** tournament tree cards with seed tags and `FIRST-ROUND BYE` stamps.
+   - Uppercase `11px` letter-spaced column headers (`#F1F3F6` fill), right-aligned tabular numeric columns, `3px` Turf Green `#157347` left border stripe on playoff-qualifying rows, explicit `PLAYOFF CUTOFF` horizontal divider row, and side-by-side **Championship Bracket** + **Redemption Cup (Consolation Bracket)** tournament tree cards with seed tags and `FIRST-ROUND BYE` stamps.
 7. **Discreet Demo / Sample Strip:**
    - Whenever viewing Demo Mode (`!isLiveAuthenticated`), display a single compact non-interactive `32px` neutral strip explaining Demo sandbox mode (or ensure `>= 44px` mobile height if an interactive button sits inside) — never a loud gradient sandbox banner.
 

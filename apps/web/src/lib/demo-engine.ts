@@ -2,7 +2,10 @@ import {
   addCalendarDays,
   advancePlayoffRound,
   buildSeasonWeeks,
+  computeIrPassScore,
+  computeLeagueMedianScore,
   computeStandings,
+  computeTrailingCardioBaseline,
   type DailyMetricSnapshot,
   DEFAULT_SCORING_RULESET,
   type FinalizedMatchupSummary,
@@ -13,6 +16,9 @@ import {
   LEAGUE_MEDIAN_OPPONENT_ID,
   localDateTimeToUtcIso,
   type MetricCategory,
+  roundPoints,
+  SCORING_PRESETS,
+  type ScoringPresetId,
   type ScoringRuleset,
   scoreUserWeek,
   scoreWeeklyMatchup,
@@ -21,17 +27,21 @@ import {
   type WeeklyUserScoreBreakdown,
   type WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
-import type {
-  AllyPickRecord,
-  LeagueDetailResponse,
-  LeagueRecord,
-  LeagueRulesetRecord,
-  MatchupsResponse,
-  StandingsResponse,
+import {
+  ALLOWED_MESSAGE_REACTIONS,
+  type AllowedMessageReaction,
+  type AllyPickRecord,
+  type IrPreviewResponse,
+  type LeagueDetailResponse,
+  type LeagueMessageRecord,
+  type LeagueRecord,
+  type LeagueRulesetRecord,
+  type MatchupsResponse,
+  type StandingsResponse,
 } from "./types.js";
 
 export const DEMO_USER_ID = "demo-you";
-const DEMO_STORAGE_KEY = "ff_demo_state_v1";
+const DEMO_STORAGE_KEY = "ff_demo_state_v2";
 
 const DEMO_MEMBERS = [
   { uid: DEMO_USER_ID, displayName: "You (Beta Captain)", seed: 7, profile: "balanced" as const },
@@ -43,14 +53,19 @@ const DEMO_MEMBERS = [
 ] as const;
 
 export interface DemoState {
-  version: 1;
+  version: 2;
   timeZone: string;
   seasonStartDate: string;
+  scoringPreset: ScoringPresetId;
+  consolationBracketName: string;
+  maxMembers: number;
+  autoRolloverAllyFlex: boolean;
   snapshots: DailyMetricSnapshot[];
   workouts: WorkoutEvent[];
   allyPicks: AllyPickRecord[];
   irWeeks: number[];
   rulesets: LeagueRulesetRecord[];
+  messages: LeagueMessageRecord[];
   simIteration: number;
 }
 
@@ -127,6 +142,42 @@ function seedDaysForMember(params: {
   return { snapshots, workouts };
 }
 
+function seedDemoMessages(): LeagueMessageRecord[] {
+  const nowMs = Date.now();
+  return [
+    {
+      messageId: "demo-msg-1",
+      leagueId: "lg_demo",
+      authorUid: "demo-maya",
+      authorName: "Maya Lin",
+      weekNumber: 3,
+      body: "Just finished a 45m tempo run — Sunday lock is coming fast!",
+      reactions: { "🔥": ["demo-zoe", "demo-kai"], "💪": ["demo-noah"] },
+      createdAt: new Date(nowMs - 3 * 3_600_000).toISOString(),
+    },
+    {
+      messageId: "demo-msg-2",
+      leagueId: "lg_demo",
+      authorUid: "demo-liam",
+      authorName: "Liam Brooks",
+      weekNumber: 3,
+      body: "8 hours of sleep locked in. Whoever grabbed me in Ally Flex is eating tonight.",
+      reactions: { "😴": ["demo-maya", "demo-you"], "👏": ["demo-zoe"] },
+      createdAt: new Date(nowMs - 90 * 60_000).toISOString(),
+    },
+    {
+      messageId: "demo-msg-3",
+      leagueId: "lg_demo",
+      authorUid: "demo-noah",
+      authorName: "Noah Patel",
+      weekNumber: 3,
+      body: "Gym check-in logged. Who's sneaking a Zone 2 walk in before Sunday midnight?",
+      reactions: { "👀": ["demo-kai"] },
+      createdAt: new Date(nowMs - 25 * 60_000).toISOString(),
+    },
+  ];
+}
+
 function buildInitialDemoState(): DemoState {
   const timeZone =
     typeof Intl !== "undefined"
@@ -170,6 +221,10 @@ function buildInitialDemoState(): DemoState {
     timeZone,
     irWeeks: [],
     activeRulesetVersion: 1,
+    scoringPreset: "balanced",
+    consolationBracketName: "Redemption Cup",
+    maxMembers: 12,
+    autoRolloverAllyFlex: true,
   });
   const w3Opp = getDemoOpponentForWeek(league, 3, windows[2]?.weekNumber ?? 3, new Map());
   const w3Ally = DEMO_MEMBERS.find((m) => m.uid !== DEMO_USER_ID && m.uid !== w3Opp)?.uid;
@@ -189,9 +244,13 @@ function buildInitialDemoState(): DemoState {
   }
 
   return {
-    version: 1,
+    version: 2,
     timeZone,
     seasonStartDate,
+    scoringPreset: "balanced",
+    consolationBracketName: "Redemption Cup",
+    maxMembers: 12,
+    autoRolloverAllyFlex: true,
     snapshots,
     workouts,
     allyPicks,
@@ -207,6 +266,7 @@ function buildInitialDemoState(): DemoState {
         createdAt: new Date().toISOString(),
       },
     ],
+    messages: seedDemoMessages(),
     simIteration: 0,
   };
 }
@@ -216,9 +276,18 @@ export function loadDemoState(): DemoState {
     try {
       const raw = window.sessionStorage.getItem(DEMO_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as DemoState;
-        if (parsed && parsed.version === 1 && Array.isArray(parsed.snapshots)) {
-          return parsed;
+        const parsed = JSON.parse(raw) as Partial<DemoState> & { version?: number };
+        if (parsed && parsed.version === 2 && Array.isArray(parsed.snapshots)) {
+          return {
+            ...buildInitialDemoState(),
+            ...parsed,
+            version: 2,
+            messages: Array.isArray(parsed.messages) ? parsed.messages : seedDemoMessages(),
+            consolationBracketName: parsed.consolationBracketName ?? "Redemption Cup",
+            scoringPreset: parsed.scoringPreset ?? "balanced",
+            maxMembers: parsed.maxMembers ?? 12,
+            autoRolloverAllyFlex: parsed.autoRolloverAllyFlex ?? true,
+          };
         }
       }
     } catch {
@@ -251,6 +320,10 @@ function makeDemoLeagueRecord(params: {
   timeZone: string;
   irWeeks: number[];
   activeRulesetVersion: number;
+  scoringPreset: ScoringPresetId;
+  consolationBracketName: string;
+  maxMembers: number;
+  autoRolloverAllyFlex: boolean;
 }): LeagueRecord {
   const memberProfiles: LeagueRecord["memberProfiles"] = {};
   for (const m of DEMO_MEMBERS) {
@@ -275,6 +348,10 @@ function makeDemoLeagueRecord(params: {
       [DEMO_USER_ID]: [...params.irWeeks],
     },
     scheduleSeed: 42,
+    scoringPreset: params.scoringPreset,
+    maxMembers: params.maxMembers,
+    consolationBracketName: params.consolationBracketName,
+    autoRolloverAllyFlex: params.autoRolloverAllyFlex,
     createdAt: `${params.seasonStartDate}T00:00:00.000Z`,
     updatedAt: new Date().toISOString(),
   };
@@ -325,6 +402,10 @@ export function getDemoLeagueDetail(state: DemoState): LeagueDetailResponse {
     timeZone: state.timeZone,
     irWeeks: state.irWeeks,
     activeRulesetVersion: state.rulesets[state.rulesets.length - 1]?.version ?? 1,
+    scoringPreset: state.scoringPreset,
+    consolationBracketName: state.consolationBracketName,
+    maxMembers: state.maxMembers,
+    autoRolloverAllyFlex: state.autoRolloverAllyFlex,
   });
   const weeks = buildSeasonWeeks({
     seasonStartDate: league.seasonStartDate,
@@ -360,7 +441,7 @@ function evaluateAllDemoWeeks(state: DemoState, includeProvisional: boolean) {
   const detail = getDemoLeagueDetail(state);
   const { league, weeks, schedule } = detail;
   const nowUtcIso = new Date().toISOString();
-  const trailingTotalsByUser = new Map<string, number[]>();
+  const trailingOwnTotalsByUser = new Map<string, number[]>();
   const weeklyResults = new Map<number, ReturnType<typeof scoreWeeklyMatchup>[]>();
   const completedRegular: FinalizedMatchupSummary[] = [];
 
@@ -383,6 +464,13 @@ function evaluateAllDemoWeeks(state: DemoState, includeProvisional: boolean) {
     const ruleset = resolveRuleset(state.rulesets, weekSched.weekNumber);
     const memberBreakdowns = new Map<string, WeeklyUserScoreBreakdown>();
     for (const uid of league.memberUids) {
+      const baseline = computeTrailingCardioBaseline({
+        userId: uid,
+        currentWeekStartLocalDate: window.startLocalDate,
+        snapshots: state.snapshots,
+        lookbackDays: 28,
+        isDemoLeague: true,
+      });
       memberBreakdowns.set(
         uid,
         scoreUserWeek({
@@ -391,11 +479,17 @@ function evaluateAllDemoWeeks(state: DemoState, includeProvisional: boolean) {
           timeZone: league.timezone,
           snapshots: state.snapshots,
           workouts: state.workouts,
+          baseline,
           ruleset,
           isDemoLeague: true,
         }),
       );
     }
+
+    const weekOwnTotals = league.memberUids.map(
+      (uid) => memberBreakdowns.get(uid)?.ownTotalPoints ?? 0,
+    );
+    const fallbackIrFloorPoints = roundPoints(computeLeagueMedianScore(weekOwnTotals) * 0.7);
 
     const pickByPicker = new Map<string, AllyPickRecord>();
     for (const p of state.allyPicks) {
@@ -423,19 +517,27 @@ function evaluateAllDemoWeeks(state: DemoState, includeProvisional: boolean) {
           pairing.awayUserId === LEAGUE_MEDIAN_OPPONENT_ID
             ? null
             : (pickByPicker.get(pairing.awayUserId) ?? null),
-        homeIrTrailingTotals: homeIr ? (trailingTotalsByUser.get(pairing.homeUserId) ?? []) : null,
-        awayIrTrailingTotals: awayIr ? (trailingTotalsByUser.get(pairing.awayUserId) ?? []) : null,
+        homeIrTrailingTotals: homeIr
+          ? (trailingOwnTotalsByUser.get(pairing.homeUserId) ?? []).slice(-4)
+          : null,
+        awayIrTrailingTotals: awayIr
+          ? (trailingOwnTotalsByUser.get(pairing.awayUserId) ?? []).slice(-4)
+          : null,
+        homeIrFallbackFloorPoints: fallbackIrFloorPoints,
+        awayIrFallbackFloorPoints: fallbackIrFloorPoints,
         ruleset,
       });
 
       if (raw.status === "final") {
-        const hl = trailingTotalsByUser.get(raw.home.userId) ?? [];
-        hl.push(raw.home.totalPoints);
-        trailingTotalsByUser.set(raw.home.userId, hl);
-        if (!raw.away.isLeagueMedian) {
-          const al = trailingTotalsByUser.get(raw.away.userId) ?? [];
-          al.push(raw.away.totalPoints);
-          trailingTotalsByUser.set(raw.away.userId, al);
+        if (!raw.home.irPassApplied) {
+          const hl = trailingOwnTotalsByUser.get(raw.home.userId) ?? [];
+          hl.push(raw.home.ownBreakdown?.ownTotalPoints ?? 0);
+          trailingOwnTotalsByUser.set(raw.home.userId, hl);
+        }
+        if (!raw.away.isLeagueMedian && !raw.away.irPassApplied) {
+          const al = trailingOwnTotalsByUser.get(raw.away.userId) ?? [];
+          al.push(raw.away.ownBreakdown?.ownTotalPoints ?? 0);
+          trailingOwnTotalsByUser.set(raw.away.userId, al);
         }
       }
 
@@ -480,6 +582,13 @@ function evaluateAllDemoWeeks(state: DemoState, includeProvisional: boolean) {
     const ruleset = resolveRuleset(state.rulesets, weekNum);
     const memberBreakdowns = new Map<string, WeeklyUserScoreBreakdown>();
     for (const uid of league.memberUids) {
+      const baseline = computeTrailingCardioBaseline({
+        userId: uid,
+        currentWeekStartLocalDate: window.startLocalDate,
+        snapshots: state.snapshots,
+        lookbackDays: 28,
+        isDemoLeague: true,
+      });
       memberBreakdowns.set(
         uid,
         scoreUserWeek({
@@ -488,11 +597,17 @@ function evaluateAllDemoWeeks(state: DemoState, includeProvisional: boolean) {
           timeZone: league.timezone,
           snapshots: state.snapshots,
           workouts: state.workouts,
+          baseline,
           ruleset,
           isDemoLeague: true,
         }),
       );
     }
+
+    const weekOwnTotals = league.memberUids.map(
+      (uid) => memberBreakdowns.get(uid)?.ownTotalPoints ?? 0,
+    );
+    const fallbackIrFloorPoints = roundPoints(computeLeagueMedianScore(weekOwnTotals) * 0.7);
 
     const roundPairings = playoffBracket.matchups
       .filter((pm) => pm.weekNumber === weekNum && pm.homeUserId && pm.awayUserId)
@@ -520,18 +635,28 @@ function evaluateAllDemoWeeks(state: DemoState, includeProvisional: boolean) {
         memberBreakdowns,
         homeAllyPick: pickByPicker.get(pairing.homeUserId) ?? null,
         awayAllyPick: pickByPicker.get(pairing.awayUserId) ?? null,
-        homeIrTrailingTotals: homeIr ? (trailingTotalsByUser.get(pairing.homeUserId) ?? []) : null,
-        awayIrTrailingTotals: awayIr ? (trailingTotalsByUser.get(pairing.awayUserId) ?? []) : null,
+        homeIrTrailingTotals: homeIr
+          ? (trailingOwnTotalsByUser.get(pairing.homeUserId) ?? []).slice(-4)
+          : null,
+        awayIrTrailingTotals: awayIr
+          ? (trailingOwnTotalsByUser.get(pairing.awayUserId) ?? []).slice(-4)
+          : null,
+        homeIrFallbackFloorPoints: fallbackIrFloorPoints,
+        awayIrFallbackFloorPoints: fallbackIrFloorPoints,
         ruleset,
       });
 
       if (raw.status === "final") {
-        const hl = trailingTotalsByUser.get(raw.home.userId) ?? [];
-        hl.push(raw.home.totalPoints);
-        trailingTotalsByUser.set(raw.home.userId, hl);
-        const al = trailingTotalsByUser.get(raw.away.userId) ?? [];
-        al.push(raw.away.totalPoints);
-        trailingTotalsByUser.set(raw.away.userId, al);
+        if (!raw.home.irPassApplied) {
+          const hl = trailingOwnTotalsByUser.get(raw.home.userId) ?? [];
+          hl.push(raw.home.ownBreakdown?.ownTotalPoints ?? 0);
+          trailingOwnTotalsByUser.set(raw.home.userId, hl);
+        }
+        if (!raw.away.irPassApplied) {
+          const al = trailingOwnTotalsByUser.get(raw.away.userId) ?? [];
+          al.push(raw.away.ownBreakdown?.ownTotalPoints ?? 0);
+          trailingOwnTotalsByUser.set(raw.away.userId, al);
+        }
       }
 
       return {
@@ -557,7 +682,16 @@ function evaluateAllDemoWeeks(state: DemoState, includeProvisional: boolean) {
     }
   }
 
-  return { detail, weeklyResults, standings, playoffBracket };
+  const consolationName = state.consolationBracketName.trim() || "Redemption Cup";
+  playoffBracket = {
+    ...playoffBracket,
+    matchups: playoffBracket.matchups.map((pm) => ({
+      ...pm,
+      label: pm.label.replace(/\bToilet Bowl\b/g, () => consolationName),
+    })),
+  };
+
+  return { detail, weeklyResults, standings, playoffBracket, trailingOwnTotalsByUser };
 }
 
 export function getDemoMatchups(state: DemoState, weekNumber: number): MatchupsResponse {
@@ -581,9 +715,47 @@ export function getDemoStandings(state: DemoState, includeProvisional: boolean):
     leagueId: detail.league.leagueId,
     includeProvisional,
     schedulePending: false,
+    consolationBracketName: state.consolationBracketName || "Redemption Cup",
     memberProfiles: detail.league.memberProfiles,
     standings,
     playoffBracket,
+  };
+}
+
+export function getDemoIrPreview(state: DemoState, weekNumber: number): IrPreviewResponse {
+  const { detail, weeklyResults, trailingOwnTotalsByUser } = evaluateAllDemoWeeks(state, false);
+  const window = detail.weeks.find((w) => w.weekNumber === weekNumber) ?? detail.weeks[0];
+  const nowUtcIso = new Date().toISOString();
+  const windowStatus = window ? getMatchupWindowStatus(window, nowUtcIso) : "upcoming";
+  const trailingOwnTotals = (trailingOwnTotalsByUser.get(DEMO_USER_ID) ?? []).slice(-4);
+  const weekResults = weeklyResults.get(weekNumber) ?? [];
+  const weekOwnTotals = weekResults.flatMap((m) =>
+    [m.home, m.away]
+      .filter((s) => !s.isLeagueMedian)
+      .map((s) => s.ownBreakdown?.ownTotalPoints ?? 0),
+  );
+  const fallbackFloorPoints = roundPoints(computeLeagueMedianScore(weekOwnTotals) * 0.7);
+  const projectedFloorPoints = computeIrPassScore(trailingOwnTotals, 0.7, fallbackFloorPoints);
+  const usedWeeks = [...state.irWeeks];
+  const remainingPasses = Math.max(0, detail.league.irPassesPerSeason - usedWeeks.length);
+  const canApply =
+    (windowStatus === "upcoming" || windowStatus === "live") &&
+    remainingPasses > 0 &&
+    !usedWeeks.includes(weekNumber);
+
+  return {
+    leagueId: detail.league.leagueId,
+    weekNumber,
+    windowStatus,
+    locksAtUtc: window?.windowEndUtc ?? nowUtcIso,
+    irPassesPerSeason: detail.league.irPassesPerSeason,
+    usedWeeks,
+    remainingPasses,
+    trailingOwnTotals,
+    usesLeagueMedianFallback: trailingOwnTotals.length === 0,
+    fallbackFloorPoints,
+    projectedFloorPoints,
+    canApply,
   };
 }
 
@@ -760,8 +932,12 @@ export function applyDemoWatchSim(state: DemoState, weekNumber: number): DemoSta
 export function applyDemoIrPass(state: DemoState, weekNumber: number): DemoState {
   const detail = getDemoLeagueDetail(state);
   const window = detail.weeks.find((w) => w.weekNumber === weekNumber);
-  if (!window || getMatchupWindowStatus(window, new Date().toISOString()) === "final") {
+  const status = window ? getMatchupWindowStatus(window, new Date().toISOString()) : null;
+  if (!window || status === "final") {
     throw new Error("IR Pass cannot be applied to a finalized week.");
+  }
+  if (status === "correcting") {
+    throw new Error("IR Pass locks Sunday night before the post-week correction window.");
   }
   if (state.irWeeks.includes(weekNumber)) {
     throw new Error(`IR Pass already applied for Week ${weekNumber}.`);
@@ -781,6 +957,7 @@ export function publishDemoRuleset(
   state: DemoState,
   effectiveFromWeek: number,
   patch: Partial<ScoringRuleset>,
+  presetId?: ScoringPresetId | undefined,
 ): DemoState {
   const detail = getDemoLeagueDetail(state);
   if (
@@ -793,18 +970,92 @@ export function publishDemoRuleset(
   }
   const nextVer = (state.rulesets[state.rulesets.length - 1]?.version ?? 1) + 1;
   const base = resolveRuleset(state.rulesets, effectiveFromWeek);
+  const presetRules = presetId ? SCORING_PRESETS[presetId].ruleset : undefined;
   const record: LeagueRulesetRecord = {
     rulesetId: `lg_demo_v${nextVer}`,
     leagueId: "lg_demo",
     version: nextVer,
     effectiveFromWeek,
-    ruleset: { ...base, ...patch, version: nextVer },
+    ruleset: { ...base, ...presetRules, ...patch, version: nextVer },
     createdByUid: DEMO_USER_ID,
     createdAt: new Date().toISOString(),
   };
   const nextState: DemoState = {
     ...state,
+    scoringPreset: presetId ?? state.scoringPreset,
     rulesets: [...state.rulesets, record],
+  };
+  saveDemoState(nextState);
+  return nextState;
+}
+
+export function getDemoMessages(state: DemoState, weekNumber?: number): LeagueMessageRecord[] {
+  const filtered =
+    weekNumber === undefined
+      ? state.messages
+      : state.messages.filter((m) => m.weekNumber === weekNumber);
+  return [...filtered].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+}
+
+export function postDemoMessage(
+  state: DemoState,
+  body: string,
+  weekNumber?: number | undefined,
+): DemoState {
+  const normalized = body.trim();
+  if (normalized.length < 1 || normalized.length > 280) {
+    throw new Error("Message body must be between 1 and 280 characters.");
+  }
+  const msg: LeagueMessageRecord = {
+    messageId: `demo-msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    leagueId: "lg_demo",
+    authorUid: DEMO_USER_ID,
+    authorName: DEMO_MEMBERS[0].displayName,
+    ...(weekNumber !== undefined ? { weekNumber } : {}),
+    body: normalized,
+    reactions: {},
+    createdAt: new Date().toISOString(),
+  };
+  const nextState: DemoState = {
+    ...state,
+    messages: [msg, ...state.messages],
+  };
+  saveDemoState(nextState);
+  return nextState;
+}
+
+export function toggleDemoMessageReaction(
+  state: DemoState,
+  messageId: string,
+  emoji: AllowedMessageReaction,
+): DemoState {
+  if (!ALLOWED_MESSAGE_REACTIONS.includes(emoji)) {
+    throw new Error("Unsupported reaction emoji.");
+  }
+  const nextMessages = state.messages.map((msg) => {
+    if (msg.messageId !== messageId) return msg;
+    const current = msg.reactions[emoji] ?? [];
+    const exists = current.includes(DEMO_USER_ID);
+    const nextList = exists
+      ? current.filter((u) => u !== DEMO_USER_ID)
+      : [...current, DEMO_USER_ID];
+    const nextReactions = { ...msg.reactions };
+    if (nextList.length === 0) {
+      delete nextReactions[emoji];
+    } else {
+      nextReactions[emoji] = nextList;
+    }
+    return { ...msg, reactions: nextReactions };
+  });
+  const nextState: DemoState = { ...state, messages: nextMessages };
+  saveDemoState(nextState);
+  return nextState;
+}
+
+export function deleteDemoMessage(state: DemoState, messageId: string): DemoState {
+  const nextState: DemoState = {
+    ...state,
+    messages: state.messages.filter((m) => m.messageId !== messageId),
   };
   saveDemoState(nextState);
   return nextState;

@@ -1,5 +1,9 @@
-import type { ScoringRuleset } from "@fantasy-fitness/scoring-engine";
-import { Check, Copy, Lock, Shield, Sliders, Ticket, Trash2, Users } from "lucide-react";
+import {
+  SCORING_PRESETS,
+  type ScoringPresetId,
+  type ScoringRuleset,
+} from "@fantasy-fitness/scoring-engine";
+import { Check, Copy, Lock, Shield, Sliders, Ticket, Trash2, UserMinus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   buildJoinShareUrl,
@@ -11,6 +15,7 @@ import type {
   InviteSummary,
   LeagueDetailResponse,
   LeagueRecord,
+  MemberPreferencesPatch,
   UpdateLeagueSettingsPayload,
 } from "../lib/types.js";
 import { TeamShield } from "./TeamShield.js";
@@ -23,6 +28,15 @@ function parseNumberInput(raw: string, fallback: number): number {
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
+
+const SEASON_LENGTH_OPTIONS: readonly { label: string; total: number; regular: number }[] = [
+  { label: "6 wks (4+2)", total: 6, regular: 4 },
+  { label: "8 wks (6+2)", total: 8, regular: 6 },
+  { label: "12 wks (9+3)", total: 12, regular: 9 },
+  { label: "16 wks (13+3)", total: 16, regular: 13 },
+];
+
+const LEAGUE_CAP_OPTIONS = [12, 16, 24] as const;
 
 interface LeaguesViewProps {
   leagues: LeagueRecord[];
@@ -42,13 +56,23 @@ interface LeaguesViewProps {
     statCorrectionHours: number;
     irPassesPerSeason: number;
     useLeagueMedian: boolean;
+    scoringPreset?: ScoringPresetId | undefined;
+    maxMembers?: number | undefined;
+    consolationBracketName?: string | undefined;
+    autoRolloverAllyFlex?: boolean | undefined;
   }) => Promise<boolean>;
   onJoinByCode: (inviteCode: string) => Promise<boolean>;
   onMintInvite: (maxUses: number, expiresInHours: number) => Promise<void>;
   onRevokeInvite: (inviteId: string) => Promise<void>;
-  onPublishRuleset: (effectiveFromWeek: number, patch: Partial<ScoringRuleset>) => Promise<void>;
+  onPublishRuleset: (
+    effectiveFromWeek: number,
+    patch: Partial<ScoringRuleset>,
+    presetId?: ScoringPresetId | undefined,
+  ) => Promise<void>;
   onUpdateMyTeamName: (displayName: string) => Promise<boolean>;
+  onUpdateMemberPrefs: (patch: MemberPreferencesPatch) => Promise<boolean>;
   onUpdateLeagueSettings: (payload: UpdateLeagueSettingsPayload) => Promise<boolean>;
+  onDropMember: (targetUid: string, reason?: string) => Promise<boolean>;
   onLockSchedule: () => Promise<void>;
   onLeaveLeague: () => Promise<boolean>;
   onDeleteLeague: () => Promise<boolean>;
@@ -71,7 +95,9 @@ export function LeaguesView({
   onRevokeInvite,
   onPublishRuleset,
   onUpdateMyTeamName,
+  onUpdateMemberPrefs,
   onUpdateLeagueSettings,
+  onDropMember,
   onLockSchedule,
   onLeaveLeague,
   onDeleteLeague,
@@ -84,6 +110,7 @@ export function LeaguesView({
       ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
       : "America/Los_Angeles";
   const tzOptions = getTimeZoneOptions(detectedTimeZone);
+  const presetList = Object.values(SCORING_PRESETS);
 
   const [joinCode, setJoinCode] = useState<string>("");
   const [leagueName, setLeagueName] = useState<string>("");
@@ -92,6 +119,10 @@ export function LeaguesView({
   const [seasonStartDate, setSeasonStartDate] = useState<string>(() =>
     getDefaultSeasonStartMonday(detectedTimeZone),
   );
+  const [scoringPreset, setScoringPreset] = useState<ScoringPresetId>("balanced");
+  const [maxMembers, setMaxMembers] = useState<string>("12");
+  const [consolationBracketName, setConsolationBracketName] = useState<string>("Redemption Cup");
+  const [autoRolloverAllyFlex, setAutoRolloverAllyFlex] = useState<boolean>(true);
   const [totalWeeks, setTotalWeeks] = useState<string>("16");
   const [regularSeasonWeeks, setRegularSeasonWeeks] = useState<string>("13");
   const [statCorrectionHours, setStatCorrectionHours] = useState<string>("36");
@@ -103,7 +134,12 @@ export function LeaguesView({
   const [copiedInviteKey, setCopiedInviteKey] = useState<string | null>(null);
 
   const myStoredTeamName = detail.league.memberProfiles[currentUserId]?.displayName ?? "";
+  const myStoredPrefs = detail.league.memberPreferences?.[currentUserId];
   const [editTeamName, setEditTeamName] = useState<string>(myStoredTeamName);
+  const [editMyTz, setEditMyTz] = useState<string>(myStoredPrefs?.timeZone ?? "");
+  const [editMyResetHour, setEditMyResetHour] = useState<string>(
+    myStoredPrefs?.dayResetHour !== undefined ? String(myStoredPrefs.dayResetHour) : "0",
+  );
   const [editLgName, setEditLgName] = useState<string>(detail.league.name);
   const [editLgTz, setEditLgTz] = useState<string>(detail.league.timezone);
   const [editLgStart, setEditLgStart] = useState<string>(detail.league.seasonStartDate);
@@ -112,10 +148,24 @@ export function LeaguesView({
   const [editLgCorr, setEditLgCorr] = useState<string>(String(detail.league.statCorrectionHours));
   const [editLgIr, setEditLgIr] = useState<string>(String(detail.league.irPassesPerSeason));
   const [editLgMedian, setEditLgMedian] = useState<boolean>(detail.league.useLeagueMedian);
+  const [editMaxMembers, setEditMaxMembers] = useState<string>(
+    String(detail.league.maxMembers ?? 12),
+  );
+  const [editConsolationName, setEditConsolationName] = useState<string>(
+    detail.league.consolationBracketName ?? "Redemption Cup",
+  );
+  const [editAutoRollover, setEditAutoRollover] = useState<boolean>(
+    detail.league.autoRolloverAllyFlex !== false,
+  );
+  const [confirmDropUid, setConfirmDropUid] = useState<string | null>(null);
+  const [dropReason, setDropReason] = useState<string>("");
   const [confirmDangerAction, setConfirmDangerAction] = useState<"leave" | "delete" | null>(null);
 
   const nextEditableWeek = Math.min(detail.league.totalWeeks, detail.currentWeekNumber + 1);
   const [ruleEffectiveWeek, setRuleEffectiveWeek] = useState<string>(String(nextEditableWeek));
+  const [rulePresetId, setRulePresetId] = useState<ScoringPresetId | "">(
+    detail.league.scoringPreset ?? "",
+  );
   const [stepsPts, setStepsPts] = useState<string>(
     String(detail.rulesets[detail.rulesets.length - 1]?.ruleset.stepsTier1PerThousand ?? 1),
   );
@@ -128,14 +178,23 @@ export function LeaguesView({
 
   useEffect(() => {
     setRuleEffectiveWeek(String(Math.min(detail.league.totalWeeks, detail.currentWeekNumber + 1)));
+    setRulePresetId(detail.league.scoringPreset ?? "");
     const latest = detail.rulesets[detail.rulesets.length - 1]?.ruleset;
     setStepsPts(String(latest?.stepsTier1PerThousand ?? 1));
     setZone2Pts(String(latest?.zone2PointsPerMinute ?? 0.15));
     setSleepSweetPts(String(latest?.sleepSweetSpotPoints ?? 5));
-  }, [detail.league.totalWeeks, detail.currentWeekNumber, detail.rulesets]);
+  }, [
+    detail.league.totalWeeks,
+    detail.league.scoringPreset,
+    detail.currentWeekNumber,
+    detail.rulesets,
+  ]);
 
   useEffect(() => {
     setEditTeamName(myStoredTeamName);
+    setEditMyTz(detail.league.memberPreferences?.[currentUserId]?.timeZone ?? "");
+    const resetVal = detail.league.memberPreferences?.[currentUserId]?.dayResetHour;
+    setEditMyResetHour(resetVal !== undefined ? String(resetVal) : "0");
     setEditLgName(detail.league.name);
     setEditLgTz(detail.league.timezone);
     setEditLgStart(detail.league.seasonStartDate);
@@ -144,8 +203,13 @@ export function LeaguesView({
     setEditLgCorr(String(detail.league.statCorrectionHours));
     setEditLgIr(String(detail.league.irPassesPerSeason));
     setEditLgMedian(detail.league.useLeagueMedian);
+    setEditMaxMembers(String(detail.league.maxMembers ?? 12));
+    setEditConsolationName(detail.league.consolationBracketName ?? "Redemption Cup");
+    setEditAutoRollover(detail.league.autoRolloverAllyFlex !== false);
+    setConfirmDropUid(null);
+    setDropReason("");
     setConfirmDangerAction(null);
-  }, [detail.league, myStoredTeamName]);
+  }, [detail.league, currentUserId, myStoredTeamName]);
 
   async function copyInvite(key: string, text: string) {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -197,8 +261,8 @@ export function LeaguesView({
                   </span>
                 </div>
                 <span className="small muted tabular">
-                  {lg.memberUids.length}/12 managers · {lg.regularSeasonWeeks} reg +{" "}
-                  {lg.totalWeeks - lg.regularSeasonWeeks} playoff wks
+                  {lg.memberUids.length}/{lg.maxMembers ?? 12} managers · {lg.regularSeasonWeeks}{" "}
+                  reg + {lg.totalWeeks - lg.regularSeasonWeeks} playoff wks
                 </span>
               </button>
             ))}
@@ -286,12 +350,17 @@ export function LeaguesView({
               </div>
             ) : (
               <form
-                style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+                style={{ display: "flex", flexDirection: "column", gap: "12px" }}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const effectiveTz =
-                    timezone === "__custom" ? customTimezone.trim() : timezone.trim();
+                    timezone === "__custom" ? customTimezone.trim() || timezone : timezone.trim();
                   if (!effectiveTz) return;
+                  const parsedCap = Math.max(
+                    4,
+                    Math.min(24, Math.round(parseNumberInput(maxMembers, 12))),
+                  );
+                  const parsedConsolation = consolationBracketName.trim();
                   void onCreateLeague({
                     name: leagueName.trim(),
                     timezone: effectiveTz,
@@ -301,11 +370,37 @@ export function LeaguesView({
                     statCorrectionHours: parseNumberInput(statCorrectionHours, 36),
                     irPassesPerSeason: parseNumberInput(irPassesPerSeason, 1),
                     useLeagueMedian,
+                    scoringPreset,
+                    maxMembers: parsedCap,
+                    ...(parsedConsolation.length >= 2
+                      ? { consolationBracketName: parsedConsolation }
+                      : {}),
+                    autoRolloverAllyFlex,
                   }).then((ok) => {
                     if (ok) setLeagueName("");
                   });
                 }}
               >
+                <fieldset className="preset-grid-fieldset">
+                  <legend className="field-label" style={{ marginBottom: "6px" }}>
+                    Scoring Preset
+                  </legend>
+                  <div className="preset-grid">
+                    {presetList.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="preset-card"
+                        aria-pressed={scoringPreset === preset.id}
+                        onClick={() => setScoringPreset(preset.id)}
+                      >
+                        <div className="preset-card-title">{preset.name}</div>
+                        <div className="preset-card-sub">{preset.subtitle}</div>
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+
                 <div className="grid-2">
                   <div className="field-group">
                     <label className="field-label" htmlFor="new-lg-name">
@@ -417,6 +512,31 @@ export function LeaguesView({
                       7-day slate.
                     </span>
                   </div>
+
+                  <div className="field-group" style={{ gridColumn: "1 / -1" }}>
+                    <span className="field-label">Quick Season Length</span>
+                    <div className="quick-preset-row">
+                      {SEASON_LENGTH_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.total}
+                          type="button"
+                          className={`btn btn-sm ${
+                            parseNumberInput(totalWeeks, 16) === opt.total &&
+                            parseNumberInput(regularSeasonWeeks, 13) === opt.regular
+                              ? "btn-navy"
+                              : "btn-secondary"
+                          }`}
+                          onClick={() => {
+                            setTotalWeeks(String(opt.total));
+                            setRegularSeasonWeeks(String(opt.regular));
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="field-group">
                     <label className="field-label" htmlFor="new-lg-total">
                       Total Weeks (2–26)
@@ -443,6 +563,60 @@ export function LeaguesView({
                       className="input tabular"
                       value={regularSeasonWeeks}
                       onChange={(e) => setRegularSeasonWeeks(e.target.value)}
+                    />
+                  </div>
+                  <div className="field-group">
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "6px",
+                      }}
+                    >
+                      <label className="field-label" htmlFor="new-lg-cap">
+                        Max Managers (4–24)
+                      </label>
+                      <div style={{ display: "flex", gap: "4px" }}>
+                        {LEAGUE_CAP_OPTIONS.map((cap) => (
+                          <button
+                            key={cap}
+                            type="button"
+                            className={`btn btn-sm ${
+                              parseNumberInput(maxMembers, 12) === cap
+                                ? "btn-navy"
+                                : "btn-secondary"
+                            }`}
+                            onClick={() => setMaxMembers(String(cap))}
+                          >
+                            {cap}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <input
+                      id="new-lg-cap"
+                      type="number"
+                      min={4}
+                      max={24}
+                      className="input tabular"
+                      value={maxMembers}
+                      onChange={(e) => setMaxMembers(e.target.value)}
+                    />
+                  </div>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="new-lg-consolation">
+                      Consolation Bracket Name
+                    </label>
+                    <input
+                      id="new-lg-consolation"
+                      type="text"
+                      className="input"
+                      minLength={2}
+                      maxLength={48}
+                      value={consolationBracketName}
+                      onChange={(e) => setConsolationBracketName(e.target.value)}
+                      placeholder="Redemption Cup"
                     />
                   </div>
                   <div className="field-group">
@@ -490,6 +664,23 @@ export function LeaguesView({
                     onChange={(e) => setUseLeagueMedian(e.target.checked)}
                   />
                   Enable League Median Ghost for odd member counts
+                </label>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    minHeight: "44px",
+                    fontSize: "0.85rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoRolloverAllyFlex}
+                    onChange={(e) => setAutoRolloverAllyFlex(e.target.checked)}
+                  />
+                  Auto-carry last Ally Flex pick when eligible (recommended)
                 </label>
                 <button
                   type="submit"
@@ -710,13 +901,41 @@ export function LeaguesView({
                 style={{ display: "flex", flexDirection: "column", gap: "10px" }}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void onPublishRuleset(parseNumberInput(ruleEffectiveWeek, nextEditableWeek), {
-                    stepsTier1PerThousand: parseNumberInput(stepsPts, 1),
-                    zone2PointsPerMinute: parseNumberInput(zone2Pts, 0.15),
-                    sleepSweetSpotPoints: parseNumberInput(sleepSweetPts, 5),
-                  });
+                  void onPublishRuleset(
+                    parseNumberInput(ruleEffectiveWeek, nextEditableWeek),
+                    {
+                      stepsTier1PerThousand: parseNumberInput(stepsPts, 1),
+                      zone2PointsPerMinute: parseNumberInput(zone2Pts, 0.15),
+                      sleepSweetSpotPoints: parseNumberInput(sleepSweetPts, 5),
+                    },
+                    rulePresetId || undefined,
+                  );
                 }}
               >
+                <fieldset className="preset-grid-fieldset">
+                  <legend className="field-label" style={{ marginBottom: "6px" }}>
+                    Apply Preset Starting Effective Week
+                  </legend>
+                  <div className="preset-grid">
+                    {presetList.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="preset-card"
+                        aria-pressed={rulePresetId === preset.id}
+                        onClick={() => {
+                          setRulePresetId(preset.id);
+                          setStepsPts(String(preset.ruleset.stepsTier1PerThousand));
+                          setZone2Pts(String(preset.ruleset.zone2PointsPerMinute));
+                          setSleepSweetPts(String(preset.ruleset.sleepSweetSpotPoints));
+                        }}
+                      >
+                        <div className="preset-card-title">{preset.name}</div>
+                        <div className="preset-card-sub">{preset.subtitle}</div>
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
                 <div className="grid-2">
                   <div className="field-group">
                     <label className="field-label" htmlFor="rule-eff-week">
@@ -847,6 +1066,110 @@ export function LeaguesView({
               </div>
             </div>
 
+            {(() => {
+              const prefsLocked =
+                !detail.league.isDemo &&
+                (Boolean(detail.league.lockedSchedule?.length) || detail.currentWeekNumber > 0);
+              return (
+                <div className="lobby-section">
+                  <form
+                    style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const parsedHour = Math.max(
+                        0,
+                        Math.min(12, Math.round(parseNumberInput(editMyResetHour, 0))),
+                      );
+                      void onUpdateMemberPrefs({
+                        timeZone: editMyTz ? editMyTz : null,
+                        dayResetHour: parsedHour,
+                      });
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <strong style={{ fontSize: "0.86rem" }}>
+                        Personal Timezone &amp; Night-Shift Cutoff
+                      </strong>
+                      {prefsLocked ? (
+                        <span className="stamp stamp-dark">LOCKED IN SEASON</span>
+                      ) : (
+                        <span className="stamp stamp-turf">PRE-SEASON EDITABLE</span>
+                      )}
+                    </div>
+                    <p className="small muted" style={{ margin: 0 }}>
+                      Traveling or working night shifts? Set your own home timezone and shift cutoff
+                      hour (for example, 4:00 AM groups overnight activity under yesterday) before
+                      Week 1 starts.
+                    </p>
+                    <div className="grid-2">
+                      <div className="field-group">
+                        <label className="field-label" htmlFor="edit-my-tz">
+                          Personal Timezone
+                        </label>
+                        <select
+                          id="edit-my-tz"
+                          className="input"
+                          disabled={prefsLocked}
+                          value={editMyTz}
+                          onChange={(e) => setEditMyTz(e.target.value)}
+                        >
+                          <option value="">League Default ({detail.league.timezone})</option>
+                          {getTimeZoneOptions(editMyTz || detail.league.timezone).map((tz) => (
+                            <option key={tz.value} value={tz.value}>
+                              {tz.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-group">
+                        <label className="field-label" htmlFor="edit-my-reset-hour">
+                          Day Reset Hour (Shift Cutoff)
+                        </label>
+                        <select
+                          id="edit-my-reset-hour"
+                          className="input tabular"
+                          disabled={prefsLocked}
+                          value={editMyResetHour}
+                          onChange={(e) => setEditMyResetHour(e.target.value)}
+                        >
+                          <option value="0">12:00 AM Midnight (Standard)</option>
+                          <option value="1">1:00 AM</option>
+                          <option value="2">2:00 AM</option>
+                          <option value="3">3:00 AM</option>
+                          <option value="4">4:00 AM (Night-Shift Cutoff)</option>
+                          <option value="5">5:00 AM</option>
+                          <option value="6">6:00 AM</option>
+                          <option value="7">7:00 AM</option>
+                          <option value="8">8:00 AM</option>
+                          <option value="9">9:00 AM</option>
+                          <option value="10">10:00 AM</option>
+                          <option value="11">11:00 AM</option>
+                          <option value="12">12:00 PM Noon</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <button
+                        type="submit"
+                        className="btn btn-secondary btn-sm"
+                        disabled={busy || prefsLocked}
+                      >
+                        Save Personal Schedule
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              );
+            })()}
+
             {isCommissioner && !detail.league.isDemo
               ? (() => {
                   const isLocked =
@@ -857,8 +1180,23 @@ export function LeaguesView({
                         style={{ display: "flex", flexDirection: "column", gap: "10px" }}
                         onSubmit={(e) => {
                           e.preventDefault();
+                          const parsedMaxMembers = Math.max(
+                            Math.max(4, detail.league.memberUids.length),
+                            Math.min(
+                              24,
+                              Math.round(
+                                parseNumberInput(editMaxMembers, detail.league.maxMembers ?? 12),
+                              ),
+                            ),
+                          );
+                          const parsedConsolation = editConsolationName.trim();
                           const payload: UpdateLeagueSettingsPayload = {
                             name: editLgName.trim(),
+                            maxMembers: parsedMaxMembers,
+                            ...(parsedConsolation.length >= 2
+                              ? { consolationBracketName: parsedConsolation }
+                              : {}),
+                            autoRolloverAllyFlex: editAutoRollover,
                           };
                           if (!isLocked) {
                             payload.timezone = editLgTz.trim();
@@ -898,6 +1236,34 @@ export function LeaguesView({
                               value={editLgName}
                               onChange={(e) => setEditLgName(e.target.value)}
                               required
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="edit-lg-consolation">
+                              Consolation Bracket Name (Editable)
+                            </label>
+                            <input
+                              id="edit-lg-consolation"
+                              type="text"
+                              className="input"
+                              minLength={2}
+                              maxLength={48}
+                              value={editConsolationName}
+                              onChange={(e) => setEditConsolationName(e.target.value)}
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label" htmlFor="edit-lg-cap">
+                              Max Managers (Editable · 4–24)
+                            </label>
+                            <input
+                              id="edit-lg-cap"
+                              type="number"
+                              min={Math.max(4, detail.league.memberUids.length)}
+                              max={24}
+                              className="input tabular"
+                              value={editMaxMembers}
+                              onChange={(e) => setEditMaxMembers(e.target.value)}
                             />
                           </div>
                           <div className="field-group">
@@ -1010,6 +1376,23 @@ export function LeaguesView({
                           />
                           Enable League Median Ghost for odd member counts
                         </label>
+                        <label
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            minHeight: "44px",
+                            fontSize: "0.85rem",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={editAutoRollover}
+                            onChange={(e) => setEditAutoRollover(e.target.checked)}
+                          />
+                          Auto-carry last Ally Flex pick when eligible (Editable Anytime)
+                        </label>
                         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                           <button
                             type="submit"
@@ -1035,6 +1418,137 @@ export function LeaguesView({
                   );
                 })()
               : null}
+
+            <div className="lobby-section">
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "8px",
+                  marginBottom: "8px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <strong style={{ fontSize: "0.86rem" }}>
+                  League Roster ({detail.league.memberUids.length}/{detail.league.maxMembers ?? 12})
+                </strong>
+                {isCommissioner ? (
+                  <span className="small muted">
+                    Mid-season drops convert future open matchups cleanly to League Median
+                  </span>
+                ) : null}
+              </div>
+              <div className="roster-manage-list">
+                {detail.league.memberUids.map((uid) => {
+                  const prof = detail.league.memberProfiles[uid];
+                  const memberPrefs = detail.league.memberPreferences?.[uid];
+                  const isLeagueComm = uid === detail.league.commissionerUid;
+                  return (
+                    <div key={uid} className="roster-manage-row">
+                      <div
+                        style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}
+                      >
+                        <TeamShield userId={uid} displayName={prof?.displayName ?? uid} size="sm" />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: "0.86rem" }}>
+                            {prof?.displayName ?? uid}
+                          </div>
+                          <div className="small muted tabular">
+                            {isLeagueComm ? "Commissioner" : "Manager"}
+                            {memberPrefs?.timeZone ? ` · ${memberPrefs.timeZone}` : ""}
+                            {memberPrefs?.dayResetHour
+                              ? ` · Reset ${memberPrefs.dayResetHour}:00`
+                              : ""}
+                          </div>
+                        </div>
+                      </div>
+                      {isCommissioner && !isLeagueComm ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={busy}
+                          onClick={() => {
+                            setConfirmDropUid(uid);
+                            setDropReason("");
+                          }}
+                        >
+                          <UserMinus size={14} aria-hidden="true" />
+                          Drop
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {confirmDropUid ? (
+                <div
+                  className="alert-banner alert-error"
+                  style={{ marginTop: "10px", marginBottom: 0 }}
+                >
+                  <div style={{ flex: "1 1 240px" }}>
+                    <div className="small" style={{ marginBottom: "6px" }}>
+                      <strong>
+                        Drop{" "}
+                        {detail.league.memberProfiles[confirmDropUid]?.displayName ??
+                          confirmDropUid}{" "}
+                        from {detail.league.name}?
+                      </strong>{" "}
+                      Future unfinalized matchups convert to League Median; historical weeks stay
+                      intact.
+                    </div>
+                    <input
+                      type="text"
+                      className="input"
+                      maxLength={80}
+                      placeholder="Optional note (e.g. Busy summer)"
+                      value={dropReason}
+                      onChange={(e) => setDropReason(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: "flex", gap: "6px" }}>
+                    <button
+                      type="button"
+                      className="btn btn-red btn-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        const target = confirmDropUid;
+                        const reasonText = dropReason.trim();
+                        void onDropMember(target, reasonText || undefined).then((ok) => {
+                          if (ok) {
+                            setConfirmDropUid(null);
+                            setDropReason("");
+                          }
+                        });
+                      }}
+                    >
+                      Confirm Drop
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setConfirmDropUid(null);
+                        setDropReason("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {Object.values(detail.league.departedMembers ?? {}).length > 0 ? (
+                <div style={{ marginTop: "8px", display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                  {Object.values(detail.league.departedMembers ?? {}).map((dep) => (
+                    <span key={dep.uid} className="stamp stamp-upcoming tabular">
+                      {dep.displayName} · Departed Wk {dep.departedFromWeek}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
 
             {(() => {
               const isMultiActiveReal =

@@ -2,20 +2,39 @@ import type { ParsedHealthImportBatch } from "@fantasy-fitness/connectors/import
 import {
   localDateTimeToUtcIso,
   type MetricCategory,
+  type ScoringPresetId,
   type ScoringRuleset,
 } from "@fantasy-fitness/scoring-engine";
 import { onAuthStateChanged } from "firebase/auth";
-import { Award, LogIn, LogOut, RotateCcw, Shield, Ticket, Trophy, Watch } from "lucide-react";
+import {
+  Award,
+  Check,
+  Copy,
+  LogIn,
+  LogOut,
+  RotateCcw,
+  Shield,
+  Ticket,
+  Trophy,
+  Watch,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllyAndSyncView } from "./components/AllyAndSyncView.js";
 import { LeaguesView } from "./components/LeaguesView.js";
 import { MatchupView } from "./components/MatchupView.js";
+import { PrivacyModal } from "./components/PrivacyModal.js";
 import { ScoreboardTicker } from "./components/ScoreboardTicker.js";
 import { StandingsView } from "./components/StandingsView.js";
 import {
   createPrivateLeague,
   deleteLeague,
+  deleteLeagueMessage,
+  disconnectOAuthProvider,
+  dropLeagueMember,
+  exchangeOAuthCallback,
+  fetchIrPreview,
   fetchLeagueDetail,
+  fetchOAuthConnections,
   fetchPublicConfig,
   fetchStandings,
   fetchWeekMatchups,
@@ -24,20 +43,27 @@ import {
   joinPrivateLeague,
   leaveLeague,
   listInvites,
+  listLeagueMessages,
   listMyLeagues,
   listSyncTokens,
   lockLeagueSchedule,
   mintInvite,
   mintSyncToken,
+  postLeagueMessage,
   previewLeagueInvite,
   publishNextRuleset,
+  purgeAllMyHealthData,
   revokeInvite,
   revokeSyncToken,
   saveAllyPick,
   simulateDemoLeague,
+  startOAuthConnection,
+  syncOAuthProvider,
   testIngestToken,
+  toggleLeagueMessageReaction,
   triggerIrPass,
   updateLeagueSettings,
+  updateMemberSelfPreferences,
   updateMyTeamName,
 } from "./lib/api.js";
 import {
@@ -46,13 +72,18 @@ import {
   applyDemoWatchSim,
   DEMO_USER_ID,
   type DemoState,
+  deleteDemoMessage,
+  getDemoIrPreview,
   getDemoLeagueDetail,
   getDemoMatchups,
+  getDemoMessages,
   getDemoStandings,
   loadDemoState,
+  postDemoMessage,
   publishDemoRuleset,
   resetDemoState,
   saveDemoAllyPick,
+  toggleDemoMessageReaction,
 } from "./lib/demo-engine.js";
 import {
   type AuthSession,
@@ -62,15 +93,26 @@ import {
   signInWithGoogle,
   signOutGoogle,
 } from "./lib/firebase.js";
-import { buildJoinShareUrl, extractJoinCodeFromSearch } from "./lib/mvp-helpers.js";
+import {
+  buildJoinShareUrl,
+  extractJoinCodeFromSearch,
+  formatCalendarDate,
+  isInAppWebView,
+} from "./lib/mvp-helpers.js";
 import type {
+  AllowedMessageReaction,
   AppTab,
   IngestTokenSummary,
   InvitePreviewResponse,
   InviteSummary,
+  IrPreviewResponse,
   LeagueDetailResponse,
+  LeagueMessageRecord,
   LeagueRecord,
   MatchupsResponse,
+  MemberPreferencesPatch,
+  OAuthConnectionSummary,
+  OAuthProvider,
   PersonalSnapshotEntry,
   PersonalWorkoutEntry,
   PublicServerConfig,
@@ -117,6 +159,7 @@ const CATEGORY_DISPLAY_NAMES: Record<MetricCategory, string> = {
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("matchup");
   const [serverConfig, setServerConfig] = useState<PublicServerConfig | null>(null);
+  const [authSettled, setAuthSettled] = useState<boolean>(false);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [demoState, setDemoState] = useState<DemoState>(() => loadDemoState());
   const [demoOptIn, setDemoOptIn] = useState<boolean>(false);
@@ -132,6 +175,14 @@ export function App() {
   const [liveStandings, setLiveStandings] = useState<StandingsResponse | null>(null);
   const [liveInvites, setLiveInvites] = useState<InviteSummary[]>([]);
   const [liveTokens, setLiveTokens] = useState<IngestTokenSummary[]>([]);
+  const [oauthAvailable, setOauthAvailable] = useState<{ strava: boolean; fitbit: boolean }>({
+    strava: false,
+    fitbit: false,
+  });
+  const [oauthConnections, setOauthConnections] = useState<OAuthConnectionSummary[]>([]);
+  const [liveChatMessages, setLiveChatMessages] = useState<LeagueMessageRecord[]>([]);
+  const [chatLoading, setChatLoading] = useState<boolean>(false);
+  const [chatWeekFilter, setChatWeekFilter] = useState<"week" | "all">("week");
   const [liveAllyPicks, setLiveAllyPicks] = useState<
     Record<string, { targetUserId: string; metricCategory: MetricCategory }>
   >({});
@@ -147,6 +198,8 @@ export function App() {
   const [invitePreviewLoading, setInvitePreviewLoading] = useState<boolean>(false);
   const [pendingJoinTeamName, setPendingJoinTeamName] = useState<string>("");
   const [launchpadJoinCode, setLaunchpadJoinCode] = useState<string>("");
+  const [privacyModalOpen, setPrivacyModalOpen] = useState<boolean>(false);
+  const [webViewCopied, setWebViewCopied] = useState<boolean>(false);
 
   const [freshInviteCode, setFreshInviteCode] = useState<string | null>(null);
   const [freshTokenSecret, setFreshTokenSecret] = useState<string | null>(null);
@@ -159,6 +212,9 @@ export function App() {
   sessionRef.current = session;
   const includeProvisionalRef = useRef<boolean>(includeProvisional);
   includeProvisionalRef.current = includeProvisional;
+  const mainRef = useRef<HTMLElement>(null);
+  const lastFocusedTabRef = useRef<AppTab>("matchup");
+  const oauthHandledRef = useRef<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -167,6 +223,7 @@ export function App() {
       .then((cfg) => {
         if (!active) return;
         setServerConfig(cfg);
+        setOauthAvailable(cfg.features.oauth ?? { strava: false, fitbit: false });
         if (cfg.authEnabled && cfg.firebase) {
           const auth = getFirebaseAuth(cfg.firebase);
           void consumeGoogleRedirectResult(cfg.firebase)
@@ -185,6 +242,7 @@ export function App() {
             if (!active) return;
             if (!fbUser) {
               setSession(null);
+              setAuthSettled(true);
               return;
             }
             setSession({
@@ -192,7 +250,10 @@ export function App() {
               displayName: fbUser.displayName?.trim() || "Manager",
               getToken: (forceRefresh?: boolean) => fbUser.getIdToken(forceRefresh),
             });
+            setAuthSettled(true);
           });
+        } else {
+          setAuthSettled(true);
         }
       })
       .catch(() => {
@@ -200,8 +261,15 @@ export function App() {
           setServerConfig({
             authEnabled: false,
             firebase: null,
-            features: { demoMode: true, appleWatchShortcuts: true },
+            features: {
+              demoMode: true,
+              appleWatchShortcuts: true,
+              appleShortcutUrl: null,
+              oauth: { strava: false, fitbit: false },
+            },
           });
+          setOauthAvailable({ strava: false, fitbit: false });
+          setAuthSettled(true);
         }
       });
     return () => {
@@ -209,6 +277,17 @@ export function App() {
       unsubscribeAuth?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (lastFocusedTabRef.current === activeTab) {
+      return;
+    }
+    lastFocusedTabRef.current = activeTab;
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+    mainRef.current?.focus({ preventScroll: true });
+  }, [activeTab]);
 
   useEffect(() => {
     if (!pendingJoinCode) {
@@ -264,6 +343,31 @@ export function App() {
     setMetricsRange(res.from && res.to ? { from: res.from, to: res.to } : null);
   }, []);
 
+  const loadLeagueChat = useCallback(async (token: string, leagueId: string) => {
+    setChatLoading(true);
+    try {
+      const res = await listLeagueMessages(token, leagueId, { limit: 60 });
+      const ordered = [...res.messages].sort((a, b) =>
+        a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0,
+      );
+      setLiveChatMessages(ordered);
+    } catch {
+      setLiveChatMessages([]);
+    } finally {
+      setChatLoading(false);
+    }
+  }, []);
+
+  const loadOAuthState = useCallback(async (token: string) => {
+    try {
+      const res = await fetchOAuthConnections(token);
+      setOauthAvailable(res.available);
+      setOauthConnections(res.connections);
+    } catch {
+      // Preserve last known OAuth configuration on transient read error.
+    }
+  }, []);
+
   const refreshLiveWorkspace = useCallback(
     async (
       currentSession: AuthSession,
@@ -275,6 +379,7 @@ export function App() {
       const [leaguesRes, tokensRes] = await Promise.all([
         listMyLeagues(token),
         listSyncTokens(token),
+        loadOAuthState(token),
       ]);
       if (sessionRef.current?.uid !== currentSession.uid) {
         return;
@@ -294,6 +399,7 @@ export function App() {
         setLiveMatchups(null);
         setLiveStandings(null);
         setLiveInvites([]);
+        setLiveChatMessages([]);
         setActiveLeagueId("lg_demo");
         await loadPersonalMetricsWindow(token, fallbackTz);
         return;
@@ -305,6 +411,8 @@ export function App() {
         return;
       }
       setLiveDetail(detail);
+      const mySyncTimeZone =
+        detail.league.memberPreferences?.[currentSession.uid]?.timeZone ?? detail.league.timezone;
       const wk =
         targetWeek ??
         Math.max(1, Math.min(detail.league.totalWeeks, detail.currentWeekNumber || 1));
@@ -320,7 +428,8 @@ export function App() {
         openWk !== undefined && openWk !== wk
           ? fetchWeekMatchups(token, chosenId, openWk)
           : Promise.resolve(null),
-        loadPersonalMetricsWindow(token, detail.league.timezone),
+        loadPersonalMetricsWindow(token, mySyncTimeZone),
+        loadLeagueChat(token, chosenId),
       ]);
       if (sessionRef.current?.uid !== currentSession.uid) {
         return;
@@ -342,7 +451,7 @@ export function App() {
         setLiveInvites([]);
       }
     },
-    [recordMatchupPick, loadPersonalMetricsWindow],
+    [recordMatchupPick, loadPersonalMetricsWindow, loadLeagueChat, loadOAuthState],
   );
 
   const sessionUid = session?.uid ?? null;
@@ -358,6 +467,9 @@ export function App() {
       setLiveStandings(null);
       setLiveInvites([]);
       setLiveTokens([]);
+      setOauthConnections([]);
+      setLiveChatMessages([]);
+      setChatLoading(false);
       setLiveAllyPicks({});
       setPersonalMetrics([]);
       setPersonalWorkouts([]);
@@ -380,6 +492,56 @@ export function App() {
         setWorkspaceLoading(false);
       });
   }, [sessionUid, refreshLiveWorkspace]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || window.location.pathname !== "/oauth/callback") {
+      return;
+    }
+    if (!authSettled || oauthHandledRef.current) {
+      return;
+    }
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get("code");
+    const state = url.searchParams.get("state");
+    const oauthError = url.searchParams.get("error");
+    oauthHandledRef.current = true;
+    window.history.replaceState({}, "", "/");
+    setActiveTab("ally-sync");
+
+    if (oauthError) {
+      setBannerError("Watch connection was canceled or denied. You can retry anytime.");
+      return;
+    }
+    if (!code || !state) {
+      return;
+    }
+    if (!session) {
+      setBannerError("Please sign in with Google first, then reconnect your watch app.");
+      return;
+    }
+
+    const tz =
+      typeof Intl !== "undefined"
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+        : "America/Los_Angeles";
+    setBusy(true);
+    void session
+      .getToken()
+      .then((token) => exchangeOAuthCallback(token, { code, state, timeZone: tz }))
+      .then(async (result) => {
+        await refreshLiveWorkspace(session);
+        const label = result.connection.provider === "strava" ? "Strava" : "Fitbit";
+        setBannerSuccess(
+          `Connected ${label}! Imported ${result.snapshotsUpserted} day(s) and ${result.workoutsUpserted} workout(s).`,
+        );
+      })
+      .catch((err: unknown) => {
+        setBannerError(err instanceof Error ? err.message : "Could not complete watch OAuth sync.");
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  }, [authSettled, session, refreshLiveWorkspace]);
 
   const demoDetail = getDemoLeagueDetail(demoState);
   const effectiveDetail = isLiveAuthenticated && liveDetail ? liveDetail : demoDetail;
@@ -562,18 +724,21 @@ export function App() {
     vo2Max?: number | undefined;
     restingHr?: number | undefined;
     clearManualWorkoutDates?: string[] | undefined;
-  }) {
+  }): Promise<boolean> {
     clearAlerts();
     setBusy(true);
     try {
       const saveLiveAccount = session !== null && (!demoOptIn || activeLeagueId !== "lg_demo");
       if (saveLiveAccount && session) {
         const token = await session.getToken();
+        const myPrefs = effectiveDetail.league.memberPreferences?.[currentUserId];
         const tz = isLiveAuthenticated
-          ? effectiveDetail.league.timezone
+          ? (myPrefs?.timeZone ?? effectiveDetail.league.timezone)
           : typeof Intl !== "undefined"
             ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
             : "America/Los_Angeles";
+        const resetHour = isLiveAuthenticated ? (myPrefs?.dayResetHour ?? 0) : 0;
+        const safeWorkoutHour = Math.min(23, Math.max(12, resetHour + 1));
         const durationSec = Math.round(payload.workoutMinutes * 60);
         const clearDates =
           payload.clearManualWorkoutDates && payload.clearManualWorkoutDates.length > 0
@@ -594,7 +759,7 @@ export function App() {
                   {
                     externalId: `manual-${payload.localDate}`,
                     type: "Manual Activity",
-                    startedAt: localDateTimeToUtcIso(payload.localDate, 12, 0, 0, tz),
+                    startedAt: localDateTimeToUtcIso(payload.localDate, safeWorkoutHour, 0, 0, tz),
                     durationSec,
                   },
                 ],
@@ -611,8 +776,10 @@ export function App() {
         setDemoState(next);
       }
       setBannerSuccess(`Logged metrics for ${payload.localDate}. Box score & ledger updated.`);
+      return true;
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to submit metrics.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -637,7 +804,7 @@ export function App() {
     }
   }
 
-  async function handleTriggerIrPass(weekNumber: number) {
+  async function handleTriggerIrPass(weekNumber: number): Promise<boolean> {
     clearAlerts();
     setBusy(true);
     try {
@@ -649,8 +816,10 @@ export function App() {
         setDemoState(applyDemoIrPass(demoState, weekNumber));
       }
       setBannerSuccess(`Applied IR Pass (70% trailing average floor) to Week ${weekNumber}.`);
+      return true;
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Unable to apply IR Pass.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -685,6 +854,10 @@ export function App() {
     statCorrectionHours: number;
     irPassesPerSeason: number;
     useLeagueMedian: boolean;
+    scoringPreset?: ScoringPresetId | undefined;
+    maxMembers?: number | undefined;
+    consolationBracketName?: string | undefined;
+    autoRolloverAllyFlex?: boolean | undefined;
   }): Promise<boolean> {
     if (!session) {
       void handleSignIn();
@@ -787,6 +960,57 @@ export function App() {
     }
   }
 
+  async function handleUpdateMemberPrefs(patch: MemberPreferencesPatch): Promise<boolean> {
+    if (!session || !isLiveAuthenticated) {
+      return false;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      await updateMemberSelfPreferences(token, activeLeagueId, patch);
+      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+      setBannerSuccess("Saved personal timezone and shift cutoff.");
+      return true;
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : "Failed to update personal schedule preferences.",
+      );
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDropMember(targetUid: string, reason?: string): Promise<boolean> {
+    if (!session || !isLiveAuthenticated) {
+      return false;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      const res = await dropLeagueMember(
+        token,
+        activeLeagueId,
+        targetUid,
+        reason ? { reason } : {},
+      );
+      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+      setBannerSuccess(
+        res.preSeasonRemoved
+          ? "Removed manager cleanly from pre-season roster."
+          : `Dropped manager from Week ${res.fromWeekNumber} forward; open matchups converted to League Median.`,
+      );
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to drop manager.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleUpdateLeagueSettings(
     payload: UpdateLeagueSettingsPayload,
   ): Promise<boolean> {
@@ -799,7 +1023,7 @@ export function App() {
       const token = await session.getToken();
       await updateLeagueSettings(token, activeLeagueId, payload);
       await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
-      setBannerSuccess("Saved pre-season league settings.");
+      setBannerSuccess("Saved league settings.");
       return true;
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to update league settings.");
@@ -936,16 +1160,24 @@ export function App() {
     }
   }
 
-  async function handlePublishRuleset(effectiveFromWeek: number, patch: Partial<ScoringRuleset>) {
+  async function handlePublishRuleset(
+    effectiveFromWeek: number,
+    patch: Partial<ScoringRuleset>,
+    presetId?: ScoringPresetId | undefined,
+  ) {
     clearAlerts();
     setBusy(true);
     try {
       if (isLiveAuthenticated && session) {
         const token = await session.getToken();
-        await publishNextRuleset(token, activeLeagueId, { effectiveFromWeek, ruleset: patch });
+        await publishNextRuleset(token, activeLeagueId, {
+          effectiveFromWeek,
+          ruleset: patch,
+          ...(presetId ? { presetId } : {}),
+        });
         await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
       } else {
-        setDemoState(publishDemoRuleset(demoState, effectiveFromWeek, patch));
+        setDemoState(publishDemoRuleset(demoState, effectiveFromWeek, patch, presetId));
       }
       setBannerSuccess(`Published scoring ruleset starting Week ${effectiveFromWeek}.`);
     } catch (err) {
@@ -1028,8 +1260,9 @@ export function App() {
 
       if (saveLiveAccount && session) {
         const token = await session.getToken();
+        const myPrefs = effectiveDetail.league.memberPreferences?.[currentUserId];
         const tz = isLiveAuthenticated
-          ? effectiveDetail.league.timezone
+          ? (myPrefs?.timeZone ?? effectiveDetail.league.timezone)
           : typeof Intl !== "undefined"
             ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
             : "America/Los_Angeles";
@@ -1090,14 +1323,199 @@ export function App() {
     setBusy(true);
     try {
       const token = await session.getToken();
+      const myPrefs = effectiveDetail.league.memberPreferences?.[currentUserId];
       const tz = isLiveAuthenticated
-        ? effectiveDetail.league.timezone
+        ? (myPrefs?.timeZone ?? effectiveDetail.league.timezone)
         : typeof Intl !== "undefined"
           ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
           : "America/Los_Angeles";
       await loadPersonalMetricsWindow(token, tz);
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to refresh personal metrics.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLoadIrPreview(weekNumber: number): Promise<IrPreviewResponse> {
+    if (isLiveAuthenticated && session) {
+      const token = await session.getToken();
+      return fetchIrPreview(token, activeLeagueId, weekNumber);
+    }
+    return getDemoIrPreview(demoState, weekNumber);
+  }
+
+  function handleRefreshChat() {
+    if (!isLiveAuthenticated || !session) {
+      return;
+    }
+    void session
+      .getToken()
+      .then((token) => loadLeagueChat(token, activeLeagueId))
+      .catch(() => undefined);
+  }
+
+  async function handlePostChatMessage(body: string, weekNumber?: number): Promise<boolean> {
+    clearAlerts();
+    setBusy(true);
+    try {
+      if (isLiveAuthenticated && session) {
+        const token = await session.getToken();
+        const res = await postLeagueMessage(token, activeLeagueId, {
+          body,
+          ...(weekNumber !== undefined ? { weekNumber } : {}),
+        });
+        setLiveChatMessages((prev) => [
+          res.message,
+          ...prev.filter((m) => m.messageId !== res.message.messageId),
+        ]);
+      } else {
+        setDemoState(postDemoMessage(demoState, body, weekNumber));
+      }
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not post Locker Room message.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleChatReaction(
+    messageId: string,
+    emoji: AllowedMessageReaction,
+  ): Promise<void> {
+    clearAlerts();
+    setBusy(true);
+    try {
+      if (isLiveAuthenticated && session) {
+        const token = await session.getToken();
+        const res = await toggleLeagueMessageReaction(token, activeLeagueId, messageId, emoji);
+        setLiveChatMessages((prev) =>
+          prev.map((m) => (m.messageId === messageId ? res.message : m)),
+        );
+      } else {
+        setDemoState(toggleDemoMessageReaction(demoState, messageId, emoji));
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not update reaction.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteChatMessage(messageId: string): Promise<void> {
+    clearAlerts();
+    setBusy(true);
+    try {
+      if (isLiveAuthenticated && session) {
+        const token = await session.getToken();
+        await deleteLeagueMessage(token, activeLeagueId, messageId);
+        setLiveChatMessages((prev) => prev.filter((m) => m.messageId !== messageId));
+      } else {
+        setDemoState(deleteDemoMessage(demoState, messageId));
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not delete message.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStartOAuthConnect(provider: OAuthProvider): Promise<void> {
+    if (!session) {
+      void handleSignIn();
+      return;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      const started = await startOAuthConnection(token, provider);
+      if (typeof window !== "undefined") {
+        window.location.assign(started.authorizeUrl);
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : `Could not connect ${provider}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncOAuthProvider(provider: OAuthProvider): Promise<void> {
+    if (!session) {
+      return;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      const myPrefs = effectiveDetail.league.memberPreferences?.[currentUserId];
+      const tz = isLiveAuthenticated
+        ? (myPrefs?.timeZone ?? effectiveDetail.league.timezone)
+        : typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+          : "America/Los_Angeles";
+      const synced = await syncOAuthProvider(token, provider, tz);
+      if (isLiveAuthenticated) {
+        await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+      } else {
+        await Promise.all([loadOAuthState(token), loadPersonalMetricsWindow(token, tz)]);
+      }
+      const label = provider === "strava" ? "Strava" : "Fitbit";
+      setBannerSuccess(
+        `Synced ${label}: ${synced.snapshotsUpserted} day(s) and ${synced.workoutsUpserted} workout(s).`,
+      );
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : `Failed to sync ${provider}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDisconnectOAuthProvider(provider: OAuthProvider): Promise<void> {
+    if (!session) {
+      return;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      await disconnectOAuthProvider(token, provider);
+      await loadOAuthState(token);
+      setBannerSuccess(`Disconnected ${provider === "strava" ? "Strava" : "Fitbit"}.`);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : `Failed to disconnect ${provider}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePurgeAllData(): Promise<boolean> {
+    if (!session) {
+      return false;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      await purgeAllMyHealthData(token);
+      setPersonalMetrics([]);
+      setPersonalWorkouts([]);
+      setLiveTokens([]);
+      setFreshTokenSecret(null);
+      setOauthConnections([]);
+      setMetricsRange(null);
+      if (isLiveAuthenticated) {
+        await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+      }
+      setBannerSuccess(
+        "All personal health data, watch links, and sync tokens have been permanently deleted.",
+      );
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to purge health data.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1120,6 +1538,9 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <header className="top-header">
         <div className="header-inner">
           <div className="brand-group">
@@ -1235,7 +1656,7 @@ export function App() {
         />
       ) : null}
 
-      <main className="main-container">
+      <main id="main-content" ref={mainRef} tabIndex={-1} className="main-container">
         {bannerError ? (
           <div className="alert-banner alert-error" role="alert">
             <span>{bannerError}</span>
@@ -1255,6 +1676,33 @@ export function App() {
         {bannerSuccess ? (
           <div className="alert-banner alert-success" role="status">
             <span>{bannerSuccess}</span>
+          </div>
+        ) : null}
+
+        {!session && typeof navigator !== "undefined" && isInAppWebView(navigator.userAgent) ? (
+          <div className="webview-banner" role="note">
+            <span className="small">
+              Opening from an in-app browser? Google Sign-In works best in Safari or Chrome — copy
+              this link and open outside this app.
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  void navigator.clipboard?.writeText(window.location.href).catch(() => undefined);
+                }
+                setWebViewCopied(true);
+                setTimeout(() => setWebViewCopied(false), 2200);
+              }}
+            >
+              {webViewCopied ? (
+                <Check size={14} aria-hidden="true" />
+              ) : (
+                <Copy size={14} aria-hidden="true" />
+              )}
+              {webViewCopied ? "Copied Link" : "Copy Link"}
+            </button>
           </div>
         ) : null}
 
@@ -1325,7 +1773,9 @@ export function App() {
                       <div className="ticket-spec-tile">
                         <div className="ticket-spec-k">Kickoff</div>
                         <div className="ticket-spec-v tabular">
-                          {invitePreview.seasonStartDate ?? "Upcoming Monday"}
+                          {invitePreview.seasonStartDate
+                            ? formatCalendarDate(invitePreview.seasonStartDate)
+                            : "Upcoming Monday"}
                         </div>
                       </div>
                     </div>
@@ -1500,12 +1950,21 @@ export function App() {
             isDemoSession={!isLiveAuthenticated}
             freshInviteCode={freshInviteCode}
             inviteCount={liveInvites.filter((inv) => !inv.revokedAt).length}
+            onLoadIrPreview={handleLoadIrPreview}
             onTriggerIrPass={handleTriggerIrPass}
             onJumpToAllyTab={() => setActiveTab("ally-sync")}
             onJumpToLeaguesTab={() => setActiveTab("leagues")}
             onUpdateMyTeamName={handleUpdateMyTeamName}
             onMintAndCopyInvite={handleMintAndCopyInvite}
             onLockSchedule={handleLockSchedule}
+            chatMessages={isLiveAuthenticated ? liveChatMessages : getDemoMessages(demoState)}
+            chatLoading={chatLoading}
+            chatWeekFilter={chatWeekFilter}
+            onChangeChatWeekFilter={setChatWeekFilter}
+            onRefreshChat={handleRefreshChat}
+            onPostChatMessage={handlePostChatMessage}
+            onToggleChatReaction={handleToggleChatReaction}
+            onDeleteChatMessage={handleDeleteChatMessage}
             busy={busy}
           />
         ) : null}
@@ -1518,17 +1977,25 @@ export function App() {
             selectedWeek={selectedWeek}
             currentUserId={currentUserId}
             isDemoSession={!session}
+            isSignedInAccount={session !== null}
             inZeroLeagueLaunchpad={showZeroLeagueLaunchpad}
             savedAllyPicksByWeek={savedAllyPicksByWeek}
             playoffMatchups={effectiveStandings.playoffBracket?.matchups}
             onLoadWeekPicks={handleLoadWeekPicks}
             tokens={liveTokens}
             freshTokenSecret={freshTokenSecret}
+            oauthAvailable={oauthAvailable}
+            oauthConnections={oauthConnections}
+            appleShortcutUrl={serverConfig?.features.appleShortcutUrl ?? null}
             personalMetrics={personalMetrics}
             personalWorkouts={personalWorkouts}
             metricsRange={metricsRange}
             onRefreshPersonalMetrics={handleRefreshPersonalMetrics}
             onJumpToLeaguesTab={() => setActiveTab("leagues")}
+            onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
+            onStartOAuthConnect={handleStartOAuthConnect}
+            onSyncOAuthProvider={handleSyncOAuthProvider}
+            onDisconnectOAuthProvider={handleDisconnectOAuthProvider}
             onSaveAllyPick={handleSaveAllyPick}
             onSubmitManualMetrics={handleSubmitManualMetrics}
             onSimulateWatchSync={handleSimulateWatchSync}
@@ -1548,6 +2015,7 @@ export function App() {
             onToggleProvisional={(next) => void handleToggleProvisional(next)}
             currentUserId={currentUserId}
             useLeagueMedian={effectiveDetail.league.useLeagueMedian}
+            consolationBracketName={effectiveDetail.league.consolationBracketName}
           />
         ) : null}
 
@@ -1568,7 +2036,9 @@ export function App() {
             onRevokeInvite={handleRevokeInvite}
             onPublishRuleset={handlePublishRuleset}
             onUpdateMyTeamName={handleUpdateMyTeamName}
+            onUpdateMemberPrefs={handleUpdateMemberPrefs}
             onUpdateLeagueSettings={handleUpdateLeagueSettings}
+            onDropMember={handleDropMember}
             onLockSchedule={handleLockSchedule}
             onLeaveLeague={handleLeaveLeague}
             onDeleteLeague={handleDeleteLeague}
@@ -1577,6 +2047,22 @@ export function App() {
           />
         ) : null}
       </main>
+
+      <footer className="app-footer">
+        <div className="app-footer-inner">
+          <span className="small muted">
+            Fantasy Fitness · Private wearable matchups · Only aggregated weekly points are shared
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setPrivacyModalOpen(true)}
+          >
+            <Shield size={14} aria-hidden="true" />
+            Privacy &amp; Data Control
+          </button>
+        </div>
+      </footer>
 
       <nav className="mobile-bottom-nav" aria-label="Mobile bottom navigation">
         {TABS.map((t) => {
@@ -1602,6 +2088,22 @@ export function App() {
           );
         })}
       </nav>
+
+      <PrivacyModal
+        isOpen={privacyModalOpen}
+        onClose={() => setPrivacyModalOpen(false)}
+        isSignedIn={session !== null}
+        onPurgeAllData={handlePurgeAllData}
+        onResetDemo={() => {
+          handleResetDemo();
+          setPrivacyModalOpen(false);
+        }}
+        onRequireSignIn={() => {
+          setPrivacyModalOpen(false);
+          void handleSignIn();
+        }}
+        busy={busy}
+      />
     </div>
   );
 }

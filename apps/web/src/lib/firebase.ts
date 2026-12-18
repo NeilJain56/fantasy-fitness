@@ -105,14 +105,6 @@ export async function signInWithGoogle(config: PublicFirebaseConfig): Promise<Au
   }
 }
 
-export async function signInWithGooglePopup(config: PublicFirebaseConfig): Promise<AuthSession> {
-  const session = await signInWithGoogle(config);
-  if (!session) {
-    throw new Error("Redirecting for Google Sign-In.");
-  }
-  return session;
-}
-
 export async function signOutGoogle(config: PublicFirebaseConfig): Promise<void> {
   const auth = getFirebaseAuth(config);
   await signOut(auth);

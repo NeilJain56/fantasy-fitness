@@ -3202,32 +3202,39 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       expect(jr.status).toBe(200);
     }
 
-    const ingestSteps = async (tok: string, localDate: string, steps: number) => {
+    const ingestMetrics = async (
+      tok: string,
+      localDate: string,
+      metrics: { steps: number; sleepMinutes?: number; activeMinutes?: number },
+    ) => {
       const r = await fetch(`${baseUrl}/api/ingest/metrics`, {
         method: "POST",
         headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
-        body: JSON.stringify({ localDate, steps }),
+        body: JSON.stringify({ localDate, ...metrics }),
       });
       expect(r.status).toBe(200);
     };
 
-    // Regular season Weeks 1 & 2: Alice (#1) and Bob (#2) secure Championship BYEs into Week 4 SF
-    const week1Steps: [string, number][] = [
-      ["tok-alice", 20000],
-      ["tok-bob", 19000],
-      ["tok-carol", 16000],
-      ["tok-dave", 14000],
-      ["tok-eve", 10000],
-      ["tok-u1", 8000],
-      ["tok-u2", 4000],
-      ["tok-u3", 2000],
+    // Regular season Weeks 1 & 2: u-alice dominates cleanly for #1 seed (33 pts/wk); all others have distinct step scores below 16k cap
+    const weekRegularMetrics: [
+      string,
+      { steps: number; sleepMinutes?: number; activeMinutes?: number },
+    ][] = [
+      ["tok-alice", { steps: 16000, sleepMinutes: 450, activeMinutes: 60 }],
+      ["tok-bob", { steps: 15000 }],
+      ["tok-carol", { steps: 13000 }],
+      ["tok-dave", { steps: 11000 }],
+      ["tok-eve", { steps: 9000 }],
+      ["tok-u1", { steps: 7000 }],
+      ["tok-u2", { steps: 5000 }],
+      ["tok-u3", { steps: 3000 }],
     ];
     setNow("2026-04-08T12:00:00.000Z");
-    for (const [tok, s] of week1Steps) await ingestSteps(tok, "2026-04-07", s);
+    for (const [tok, m] of weekRegularMetrics) await ingestMetrics(tok, "2026-04-07", m);
     setNow("2026-04-15T12:00:00.000Z");
-    for (const [tok, s] of week1Steps) await ingestSteps(tok, "2026-04-14", s);
+    for (const [tok, m] of weekRegularMetrics) await ingestMetrics(tok, "2026-04-14", m);
 
-    // Advance into Week 3 QF (live), confirm Bob holds a Week 4 BYE, then drop Bob effective Week 4
+    // Advance into Week 3 QF (live), confirm u-alice holds #1 BYE and a non-commissioner holds #2 BYE, then drop #2 BYE effective Week 4
     setNow("2026-04-21T12:00:00.000Z");
     const preByeDrop = (await (
       await fetch(`${baseUrl}/api/leagues/${league.leagueId}/standings`, {
@@ -3239,6 +3246,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         matchups: {
           weekNumber: number;
           bracket: string;
+          homeSeed?: number | null;
           homeUserId: string | null;
           awayUserId: string | null;
           byeUserId?: string | null;
@@ -3246,20 +3254,30 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       } | null;
     };
     expect(preByeDrop.playoffBracket?.playoffTeams).toBe(6);
-    const bobSfPre = preByeDrop.playoffBracket?.matchups.find(
-      (m) => m.weekNumber === 4 && (m.homeUserId === "u-bob" || m.byeUserId === "u-bob"),
+    const sf1Pre = preByeDrop.playoffBracket?.matchups.find(
+      (m) => m.weekNumber === 4 && m.homeSeed === 1,
     );
-    expect(bobSfPre).toBeDefined();
-    expect(bobSfPre?.awayUserId).toBeNull();
+    expect(sf1Pre?.byeUserId).toBe("u-alice");
+    const sf2Pre = preByeDrop.playoffBracket?.matchups.find(
+      (m) => m.weekNumber === 4 && m.homeSeed === 2,
+    );
+    expect(sf2Pre).toBeDefined();
+    expect(sf2Pre?.awayUserId).toBeNull();
+    const droppedByeUid = sf2Pre?.byeUserId ?? "";
+    expect(droppedByeUid).toBeTruthy();
+    expect(droppedByeUid).not.toBe("u-alice");
 
-    const dropBobRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/members/u-bob/drop`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ fromWeekNumber: 4, reason: "Out before SF" }),
-    });
-    expect(dropBobRes.status).toBe(200);
+    const dropByeRes = await fetch(
+      `${baseUrl}/api/leagues/${league.leagueId}/members/${encodeURIComponent(droppedByeUid)}/drop`,
+      {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ fromWeekNumber: 4, reason: "Out before SF" }),
+      },
+    );
+    expect(dropByeRes.status).toBe(200);
 
-    // While QF Week 3 is still live, Week 4 SF MUST NOT pair departed u-bob vs LEAGUE_MEDIAN
+    // While QF Week 3 is still live, Week 4 SF MUST NOT pair departed #2 seed vs LEAGUE_MEDIAN
     const liveQfStandings = (await (
       await fetch(`${baseUrl}/api/leagues/${league.leagueId}/standings`, {
         headers: { authorization: "Bearer tok-alice" },
@@ -3269,7 +3287,9 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       liveQfStandings.playoffBracket?.matchups.some(
         (m) =>
           m.weekNumber === 4 &&
-          (m.homeUserId === "u-bob" || m.awayUserId === "u-bob" || m.byeUserId === "u-bob"),
+          (m.homeUserId === droppedByeUid ||
+            m.awayUserId === droppedByeUid ||
+            m.byeUserId === droppedByeUid),
       ),
     ).toBe(false);
 
@@ -3279,17 +3299,39 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       })
     ).json()) as { matchups: { home: { userId: string }; away: { userId: string } }[] };
     expect(
-      w4WhileLiveQf.matchups.some((m) => m.home.userId === "u-bob" || m.away.userId === "u-bob"),
+      w4WhileLiveQf.matchups.some(
+        (m) => m.home.userId === droppedByeUid || m.away.userId === droppedByeUid,
+      ),
     ).toBe(false);
 
-    // Finalize Week 3 QFs -> QF winner advances to Week 4 SF and faces LEAGUE_MEDIAN
-    setNow("2026-04-21T12:00:00.000Z");
-    await ingestSteps("tok-carol", "2026-04-21", 16000);
-    await ingestSteps("tok-dave", "2026-04-21", 15000);
-    await ingestSteps("tok-eve", "2026-04-21", 8000);
-    await ingestSteps("tok-u1", "2026-04-21", 6000);
+    const uidToTok: Record<string, string> = {
+      "u-alice": "tok-alice",
+      "u-bob": "tok-bob",
+      "u-carol": "tok-carol",
+      "u-dave": "tok-dave",
+      "u-eve": "tok-eve",
+      u1: "tok-u1",
+      u2: "tok-u2",
+      u3: "tok-u3",
+    };
 
-    // Determine actual Week 4 SF opponents so Alice and 4 bystanders score 20k steps (Median = 15) while medianChallenger & aliceSemiOpp score 0
+    // Finalize Week 3 QFs deterministically so each QF homeUserId advances cleanly to Week 4 SF
+    setNow("2026-04-21T12:00:00.000Z");
+    const qfMatchups =
+      preByeDrop.playoffBracket?.matchups.filter(
+        (m) => m.weekNumber === 3 && m.bracket === "championship",
+      ) ?? [];
+    expect(qfMatchups).toHaveLength(2);
+    for (const qf of qfMatchups) {
+      if (qf.homeUserId && uidToTok[qf.homeUserId]) {
+        await ingestMetrics(uidToTok[qf.homeUserId] as string, "2026-04-21", { steps: 14000 });
+      }
+      if (qf.awayUserId && uidToTok[qf.awayUserId]) {
+        await ingestMetrics(uidToTok[qf.awayUserId] as string, "2026-04-21", { steps: 4000 });
+      }
+    }
+
+    // Determine actual Week 4 SF opponents so Alice and 4 bystanders score 16k steps (Median = 13) while medianChallenger & aliceSemiOpp score 0
     setNow("2026-04-28T12:00:00.000Z");
     const w4BeforeIngest = (await (
       await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/4/matchups`, {
@@ -3307,18 +3349,9 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         ? aliceSemiMatch.away.userId
         : aliceSemiMatch?.home.userId;
 
-    const uidToTok: Record<string, string> = {
-      "u-alice": "tok-alice",
-      "u-carol": "tok-carol",
-      "u-dave": "tok-dave",
-      "u-eve": "tok-eve",
-      u1: "tok-u1",
-      u2: "tok-u2",
-      u3: "tok-u3",
-    };
     for (const [uid, tok] of Object.entries(uidToTok)) {
-      if (uid === medianChallenger || uid === aliceSemiOpp) continue;
-      await ingestSteps(tok, "2026-04-28", 20000);
+      if (uid === droppedByeUid || uid === medianChallenger || uid === aliceSemiOpp) continue;
+      await ingestMetrics(tok, "2026-04-28", { steps: 16000 });
     }
 
     const w4ActiveSf = (await (
