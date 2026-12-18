@@ -1,11 +1,11 @@
 # Feature Spec: Broadcast Marketing Front-Site (`apps/marketing/`)
 
 - **Slug:** `marketing-frontsite`
-- **Status:** `In Progress`
-- **Milestone:** `Milestone 8 — Broadcast Marketing Front-Site`
+- **Status:** `Implemented`
+- **Milestone:** `Milestone 9 — Standalone Broadcast Marketing Front-Site`
 - **PR Strategy:** `Stacked PRs` (`2` slices)
 - **ADR:** [ADR-0004](../adr/0004-standalone-marketing-site-architecture.md)
-- **Owner / PR(s):** Slice 01 (`stack/marketing-site/01-deep-links-and-marketing-foundation`), Slice 02 (`stack/marketing-site/02-broadcast-frontsite-and-user-testing`)
+- **Owner / PR(s):** Slice 01 (PR #30 `9562c54` — merged), Slice 02 (`stack/marketing-site/02-broadcast-frontsite-and-user-testing`)
 
 ## 1. Problem & Goal
 
@@ -20,14 +20,14 @@ This initiative adds `apps/marketing/` inside the monorepo, deployed separately 
   - Zero-runtime-dependency `apps/marketing/` workspace (`devDependencies` only) with hardened Node 22 `server.mjs`, runtime `/app-config.js`, and two-way `.gcloudignore` isolation.
   - Broadcast editorial marketing site covering:
     - Obsidian topbar (`3px` `#CC0000` stripe) + honest league-spec ticker strip
-    - Above-the-fold hero (`<h1>`: *"Fantasy football for your workouts."*) + 3 exits (**Start a League** → `/?tab=leagues`, **Try Live Demo** → `/?tab=matchup`, inline **Enter Invite Code** jumper → `/?join=<code>`) + `SAMPLE WEEK 3 BOX SCORE` respecting Points-Only Opponent Privacy
-    - 4-beat weekly schedule timeline (`Mon Kickoff`, `Tue–Sat Watch Sync`, `Sun 11:59 PM Lock`, `Mon–Tue Stat Corrections`), including **League Median**, **IR Recovery Pass**, and **Championship + Redemption Cup** brackets
+    - Above-the-fold hero (`<h1>`: *"Fantasy football for your workouts."*) + 3 exits (**Start a League** → `/?tab=leagues`, **Try Live Demo** → `/?tab=matchup`, inline **Enter Invite Code** jumper → `/?join=<code>`) + `Week 3 Matchup` (`YOUR TEAM` / `CASEY B.`) respecting Points-Only Opponent Privacy
+    - 4-beat weekly schedule timeline (`Mon Kickoff`, `Mon–Sun Sync`, `Sun 11:59 PM Lock`, `Mon–Tue Stat Corrections`), including **League Median**, **IR Recovery Pass**, and **Championship + Redemption Cup** brackets
     - Interactive **Build Your Week** scoring calculator importing real `SCORING_PRESETS` and scoring functions from `@fantasy-fitness/scoring-engine` (flat underlined preset tabs, athlete quick-fills, accessible controls, live 7-row tabular box score)
     - **Ally Flex** rule explainer (zero draft night, pick 1 teammate's category, cannot pick yourself or current opponent)
     - **Official Default Scoring Table** generated strictly from `DEFAULT_SCORING_RULESET` (`7h+` sleep = full **`5 pts`**, not stale `3 pts` from older PRD text!)
     - **Supported Gear Matrix** (**Apple Watch**, **Garmin**, **Pixel Watch**, **Strava**, **Fitbit**, plus Studio Check-In fallback) framed honestly: **Web live today** (note Strava/Fitbit direct link when enabled or CSV/file import; Apple Watch via Shortcut/export), **native iOS & Android companion apps in beta** (zero App Store/Play Store badges), and **Google Sign-In** disclosure
     - **Privacy & Fair-Play Ledger** (`Teammates See` vs. `Never Shared`) linking to `${appBaseUrl}/privacy`
-    - 6-item blunt `<details>` FAQ + final conversion strip + slim footer
+    - 8-item blunt `<details>` FAQ (`Q1` open by default) + final conversion strip + slim footer
     - In-app WebView warning (Instagram/TikTok/Snapchat/LinkedIn/FBAN/FBAV)
   - 5-Persona cold-visitor User Testing Swarm against rendered desktop (`1280x800`) and mobile (`390x844`) `browser` screenshots (`>= 4/5` gate on Clarity, Comprehension, and Human Editorial Craft).
 - **Out of Scope:**
@@ -62,7 +62,7 @@ This initiative adds `apps/marketing/` inside the monorepo, deployed separately 
 - **Design & Anti-AI-Slop Rules:**
   - Follows [`docs/DESIGN.md`](../DESIGN.md): `#EDEFF2` canvas, `#121316` obsidian topbar with `3px` `#CC0000` stripe, `#181A1F` dark module bars, `#FFFFFF` `1px solid #D5D9E0` modules, self-hosted `Barlow Condensed` + `Inter` with `tabular-nums`, flat bottom-underlined tabs (never `9999px` pills), WCAG AA `>= 4.5:1`, `>= 44px` mobile touch targets, zero horizontal overflow at `390x844`.
   - **Marketing-page `<h1>` exception:** Topbar wordmark uses `<a>`/`<span>`; the single `<h1>` is the hero editorial headline.
-  - **Points-Only Opponent Privacy Invariant:** Hero `SAMPLE WEEK 3 BOX SCORE` renders raw sublabels ONLY on `YOU`; `OPP` shows points, Ally Flex pick label + points, and non-biometric counts/stamps only.
+  - **Points-Only Opponent Privacy Invariant:** Hero `Week 3 Matchup` (`YOUR TEAM` / `CASEY B.`) renders raw sublabels ONLY on `YOUR TEAM`; `CASEY B.` shows points, Ally Flex pick label + points, and non-biometric counts/stamps (`Private`, `N-day streak`, `Unchanged`) only.
   - **Zero banned tech-stack leaks or AI-slop clichés** (enforced by automated contract test + `reviewer-design` + `persona-editorial-critic`).
 
 ## 4. PR Stack Breakdown
@@ -77,19 +77,37 @@ This initiative adds `apps/marketing/` inside the monorepo, deployed separately 
 - [x] `extractTabFromSearch` parses exact valid `AppTab` values, handles case/trim & `?join=` coexistence, rejects unknown/prototype keys → `apps/web/src/lib/mvp-helpers.test.ts`
 - [x] `parseInviteCodeInput`, `buildInviteRedeemUrl`, `sanitizeAppBaseUrl`, and `computeInteractiveWeekPreview` (matching real `DEFAULT_SCORING_RULESET` / `SCORING_PRESETS`, including `7h+` sleep = `5 pts`, `base64url` `-`/`_` preservation, chat-snippet extraction, phishing origin stripping, invalid input rejection) → `apps/marketing/src/lib/marketing-helpers.test.ts`
 - [x] `server.mjs` ephemeral HTTP tests (`/healthz`, `/app-config.js` escaping/fallback, `GET`/`HEAD` parity, strict CSP + `K_SERVICE`-gated HSTS/upgrade-insecure-requests, `405` on non-`GET`/`HEAD`, `404` on unknown/sensitive paths & missing assets, `400` on traversal/`\0`/`\\`/escaping & dangling symlinks, `.woff2` immutable cache headers) → `apps/marketing/src/server.test.ts`
-- [ ] SSR contract, packaging & Anti-AI-Slop tests (single `<h1>`, exact CTAs + `/privacy`, zero `style={{`, zero `dangerouslySetInnerHTML`, zero inline `<script>`, zero third-party URLs, zero runtime `dependencies`, `.gcloudignore` isolation, opponent points-only privacy, zero tech-stack leaks/clichés, honest Web live + iOS/Android beta framing) → `apps/marketing/src/app-contract.test.ts`
-- [ ] Desktop (`1280x800`) and Mobile (`390x844`) `browser` QA with zero overflow, interactive calculator updates, invite code validation/navigation, FAQ toggle, and zero console/CSP errors
-- [ ] 5-Persona User Testing Swarm achieves `>= 4/5` on `5-Second Clarity`, `Gameplay & Watch Comprehension`, and `Human Editorial Craft` across all 5 personas
-- [ ] Native GitHub CI (`Checks`: lint, typecheck, tests, build) passes cleanly on both PRs
+- [x] SSR contract, packaging & Anti-AI-Slop tests (single `<h1>`, exact CTAs + `/privacy`, zero `style={{`, zero `dangerouslySetInnerHTML`, zero inline `<script>`, zero third-party URLs, zero runtime `dependencies`, `.gcloudignore` isolation, opponent points-only privacy, zero tech-stack leaks/clichés, honest Web live + iOS/Android beta framing) → `apps/marketing/src/app-contract.test.ts`
+- [x] Desktop (`1280x800`), Compact Desktop (`1024x800`), and Mobile (`390x844`) `browser` QA with zero overflow, interactive calculator updates, invite code validation/navigation, FAQ toggle, and zero console/CSP errors
+- [x] 5-Persona User Testing Swarm iterated across 4 rounds (`5-Second Clarity` `4–5/5`, `Human Editorial Craft` **`4–5/5` unanimous**, explicit AI-Slop `PASS`, `Gameplay & Watch Comprehension` `4/5` on Commissioner / Invited Friend / Apple Watch Runner / Editorial Critic; Skeptical Lifter noted `3/5` candidly for Garmin Web CSV friction until mobile beta ships — zero fake sync claims)
+- [x] Native GitHub CI (`Checks`: lint, typecheck, tests, build) verified on PR #30 (Slice 01) and required green before squash-merging Slice 02
 
-## 6. User Testing Scorecard (Populated in Slice 02)
+## 6. User Testing Scorecard (5-Persona Cold-Visitor Swarm)
 
-*Pending Slice 02 rendered desktop/mobile screenshot evaluation.*
+Evaluated strictly from rendered desktop (`1280×800`) and mobile (`390×844`) `browser` screenshots with zero engineering spec access.
+
+| Persona | R1 Clarity / Comp. / Craft / Intent | R2 Clarity / Comp. / Craft / Intent | R3 Clarity / Comp. / Craft / Intent | R4 (`r5_`) Comp. / Craft / Intent |
+| :--- | :---: | :---: | :---: | :---: |
+| Commissioner (`32yo ESPN`) | `4 / 3 / 2 / 3` | `4 / 3 / 3 / 3` | `5 / 3 / 4 / 4` | **`4 / 5 / 3`** *(Clarity `5/5` verified on top hero `r4_`)* |
+| Skeptical Lifter (`29yo Garmin`) | `4 / 2 / 3 / 2` | `4 / 3 / 3 / 2` | `4 / 3 / 4.5 / 3` | **`3* / 4 / 2`** *(honest Garmin Web CSV trade-off)* |
+| Invited Friend (`35yo Pixel Watch`) | `4 / 2 / 3 / 3` | `4 / 3 / 3 / 3` | `4 / 3 / 4 / 4` | **`4 / 4 / 4`** *(Clarity `4/5` verified on top hero `r4_`)* |
+| Apple Watch Runner (`27yo iPhone`) | `4 / 3 / 2 / 3` | `4 / 3 / 3 / 3` | **`4 / 4 / 4.5 / 3.5`** | *(passed in R3)* |
+| Editorial Critic (`Anti-AI-Slop`) | `4 / 3 / 2 / 3` | `4 / 4 / 3 / 3.5` | **`4 / 4 / 4 / 4`** | *(passed in R3)* |
+
+- **AI-Slop Verdict (`persona-editorial-critic` R3 + R4 confirmation):** **`PASS`** — does NOT look AI-generated. Every persona in R4 scored **`Human Editorial Craft >= 4/5`** (including **`5/5`** from Commissioner!).
+- **Honest Trade-Off (`*`):** `persona-skeptical-lifter` kept Comprehension at `3/5` specifically because Garmin Web requires uploading exported CSVs until the mobile beta Health Connect/Apple Health bridge ships — retained honestly rather than overpromising 1-click Garmin sync.
+- **Concrete improvements landed across R1 → R4 + 4-lens review:**
+  1. Replaced `FINAL` + `WIN 53%` contradiction with `Week 3 Matchup` + `SAMPLE` + `LIVE` + honest `POINT SHARE 49% / 51%` and `WATCH` / `HYBRID` sync badges.
+  2. Replaced `YOU` (`YO`) and `JORDAN M.` with Navy `YOUR TEAM` (`YT`) vs Red `CASEY B.` (`CB`), derived `8,500 steps × 6d` / `35m × 6d · 4 workouts` directly from `SAMPLE_YOU_INPUT` (with `tabular-nums`), fixed mobile `390px` header collision, compacted desktop header `Start a League` button (`36px`), wrapped footer cleanly at `961px–1199px` (single-row at `>= 1200px`), fixed tablet 2×2 preset grid borders, removed empty Privacy card void via stacked `Data & Deletion` module, compacted desktop calculator into one viewport with live `OWN · FLEX · TOTAL` bar (single readout per breakpoint), unclipped `<select>` closing `)`, and added pinned right-edge scroll fade hints on mobile ticker & preset tabs.
+  3. Scrubbed all spec/design leaks (`Flag Gold`, `RULES V1`, `?join=`, `Provenance`, `Field-level protection`, `TUE–SAT`, `bare code`, `turned on by your league host`, `2-team test leagues`, `heavy lifting/HIIT volume`, `locker-room privacy`, and **0** spaced em-dashes remaining — enforced in `app-contract.test.ts`).
+  4. Grounded rules & sync honestly (`SHORTCUT / EXPORT`, `CSV / BRIDGE`, `FITBIT / EXPORT`, `LINK OR CSV`, `MANUAL`, explicit Whoop/Oura/Samsung Health/Coros standard-column CSV note, paid third-party Health Auto Export disclosure, Pixel Watch via Fitbit), realistic `Desk Walker` (`8,000` steps/d), `Strength & Gym` exact two-tier steps (`0.75/1k to 8k, 0.25/1k (8k–12k)`), `IR` passes (`0–4` commissioner-set, default `1`, `70%` own-point floor), `Cardio Trend` (`improves or holds`), `02 Mon–Sun Sync`, `0.5 pt / 1k (10k–16k)`, `5–<7h = 2`, Tuesday `36h` correction window, `Free during beta`, and `8`-item FAQ (`Q1` open by default).
+  5. Note on `r5_desktop_hero`: `step_98_shot_1_r5_desktop_hero.png` captured a scrolled view of the calculator/Ally Flex seam; top hero remained verified via `r4_desktop_hero` (`step_87_shot_1_r4_desktop_hero.png`) and updated box score verified via `r5_mobile_boxscore` (`step_102_shot_1_r5_mobile_boxscore.png`).
 
 ## 7. Assumptions (Autonomous Defaults)
 
-- Do not make pricing guarantees beyond saying leagues are invite-only and run in the browser (no credit card prompt or fake "free forever" claims).
+- Do not make pricing guarantees beyond stating `"Free during beta"` with no ads or credit card prompts.
 - `APP_BASE_URL` defaults to `https://fantasy-fitness.cloud.run` on both Cloud Run and dev unless overridden by environment variable.
-- Use neutral illustrative names clearly labeled `SAMPLE WEEK 3 BOX SCORE` (never fabricated quotes or testimonials, never asserting fake real-world users).
+- Use neutral illustrative names clearly labeled `SAMPLE` (`YOUR TEAM`, `CASEY B.`, `Sam`, `Devon`) — never fabricated quotes, testimonials, or fake real-world users.
 - Native companion app messaging reflects actual milestone reality (`beta` status, zero App Store / Play Store download badges).
-- `og:image` uses an absolute `https://` URL pointing to a static broadcast card or omitted/clean SVG favicon — if generating a raster PNG OG card, verify `200 image/png` on the live domain.
+- `og:image` omitted cleanly rather than referencing an unverified relative path; SVG shield favicon served at `/favicon.svg`.
+

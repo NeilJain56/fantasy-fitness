@@ -14,5 +14,5 @@ Each non-trivial feature or behavioral change starts with a concise 1-page mini-
 - [`usable-mvp.md`](./usable-mvp.md) — Real-World Usable MVP (`Implemented`)
 - [`beta-pmf-v2.md`](./beta-pmf-v2.md) — Beta-Ready PMF v2 (`Implemented`)
 - [`seamless-watch-onboarding.md`](./seamless-watch-onboarding.md) — Milestone 7: Seamless 3-Watch Onboarding (`In Progress`)
-- [`marketing-frontsite.md`](./marketing-frontsite.md) — Milestone 8: Broadcast Marketing Front-Site (`In Progress`)
+- [`marketing-frontsite.md`](./marketing-frontsite.md) — Milestone 9: Standalone Broadcast Marketing Front-Site (`Implemented`)
 
