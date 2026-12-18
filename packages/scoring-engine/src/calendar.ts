@@ -138,6 +138,28 @@ export function getLocalDateInTimeZone(isoTimestamp: string, timeZone: string): 
   return `${y}-${m}-${d}`;
 }
 
+export function assertValidDayResetHour(dayResetHour: number): number {
+  if (!Number.isInteger(dayResetHour) || dayResetHour < 0 || dayResetHour > 12) {
+    throw new RangeError(`dayResetHour must be an integer between 0 and 12, got ${dayResetHour}.`);
+  }
+  return dayResetHour;
+}
+
+export function getShiftedLocalDateInTimeZone(
+  isoTimestamp: string,
+  timeZone: string,
+  dayResetHour = 0,
+): string {
+  const reset = assertValidDayResetHour(dayResetHour);
+  const ms = Date.parse(isoTimestamp);
+  if (!Number.isFinite(ms)) {
+    throw new RangeError(`Invalid ISO timestamp "${isoTimestamp}".`);
+  }
+  const parts = getZonedDateParts(ms, timeZone);
+  const localDate = `${String(parts.year).padStart(4, "0")}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  return parts.hour < reset ? addCalendarDays(localDate, -1) : localDate;
+}
+
 export function localDateTimeToUtcIso(
   localDate: string,
   hour: number,
@@ -278,6 +300,47 @@ export function buildSeasonWeeks(input: BuildSeasonWeeksInput): WeekWindow[] {
   }
 
   return weeks;
+}
+
+export function buildMemberWeekWindow(
+  leagueWeekWindow: WeekWindow,
+  memberTimeZone: string,
+  dayResetHour = 0,
+): WeekWindow {
+  const resetHour = assertValidDayResetHour(dayResetHour);
+  if (!isValidTimeZone(memberTimeZone)) {
+    throw new RangeError(`Invalid IANA timezone: "${memberTimeZone}".`);
+  }
+  const leagueEndMs = Date.parse(leagueWeekWindow.windowEndUtc);
+  const leagueCorrMs = Date.parse(leagueWeekWindow.statCorrectionEndsAtUtc);
+  const corrDeltaMs =
+    Number.isFinite(leagueEndMs) && Number.isFinite(leagueCorrMs)
+      ? Math.max(0, leagueCorrMs - leagueEndMs)
+      : 36 * MS_PER_HOUR;
+
+  const nextMondayLocalDate = addCalendarDays(leagueWeekWindow.startLocalDate, 7);
+  const windowStartUtc = localDateTimeToUtcIso(
+    leagueWeekWindow.startLocalDate,
+    resetHour,
+    0,
+    0,
+    memberTimeZone,
+  );
+  const windowEndUtc = localDateTimeToUtcIso(nextMondayLocalDate, resetHour, 0, 0, memberTimeZone);
+  const startMs = Date.parse(windowStartUtc);
+  const endMs = Date.parse(windowEndUtc);
+
+  return {
+    weekNumber: leagueWeekWindow.weekNumber,
+    startLocalDate: leagueWeekWindow.startLocalDate,
+    endLocalDate: leagueWeekWindow.endLocalDate,
+    localDates: [...leagueWeekWindow.localDates],
+    windowStartUtc,
+    windowEndUtc,
+    allyPickLockUtc: leagueWeekWindow.allyPickLockUtc,
+    statCorrectionEndsAtUtc: new Date(endMs + corrDeltaMs).toISOString(),
+    durationHours: Math.round(((endMs - startMs) / MS_PER_HOUR) * 100) / 100,
+  };
 }
 
 export function getMatchupWindowStatus(window: WeekWindow, nowUtcIso: string): MatchupWindowStatus {

@@ -1,11 +1,21 @@
-import { getLocalDateInTimeZone, isTimestampInWeek, isValidLocalDate } from "./calendar.js";
+import {
+  addCalendarDays,
+  buildMemberWeekWindow,
+  getLocalDateInTimeZone,
+  getShiftedLocalDateInTimeZone,
+  isTimestampInWeek,
+  isValidLocalDate,
+} from "./calendar.js";
 import {
   type CardioBaseline,
+  type DailyMetricField,
   type DailyMetricSnapshot,
   type DailyScoreBreakdown,
   DEFAULT_SCORING_RULESET,
   type Provenance,
   type ScoringRuleset,
+  type SyncTrustSummary,
+  type SyncTrustTier,
   type WeeklyUserScoreBreakdown,
   type WeekWindow,
   type WorkoutEvent,
@@ -50,25 +60,6 @@ function assertValidProvenance(
 
 function isSimulatorEntry(source: string, provenance: Provenance): boolean {
   return provenance === "simulator" || source === "simulator";
-}
-
-function isHigherPrioritySource(
-  candidateProvenance: Provenance,
-  candidateSource: string,
-  candidateTieKey: string,
-  existingProvenance: Provenance,
-  existingSource: string,
-  existingTieKey: string,
-): boolean {
-  const incomingRank = PROVENANCE_PRECEDENCE[candidateProvenance];
-  const existingRank = PROVENANCE_PRECEDENCE[existingProvenance];
-  if (incomingRank !== existingRank) {
-    return incomingRank > existingRank;
-  }
-  if (candidateSource !== existingSource) {
-    return candidateSource < existingSource;
-  }
-  return candidateTieKey < existingTieKey;
 }
 
 export function validateScoringRuleset(ruleset: ScoringRuleset): void {
@@ -147,10 +138,143 @@ export interface ResolveSnapshotsInput {
   isDemoLeague?: boolean | undefined;
 }
 
-export function resolveDailySnapshotsForWeek(input: ResolveSnapshotsInput): DailyMetricSnapshot[] {
+export interface MergedDailySnapshotRecord {
+  snapshot: DailyMetricSnapshot;
+  fieldProvenance: Partial<Record<DailyMetricField, Provenance>>;
+  manualPatchedFields: DailyMetricField[];
+  manualWorkoutBlocked: boolean;
+  hasAutoWorkoutSnapshot: boolean;
+  workoutOwnerSource: string;
+  contributingSource: string | null;
+  contributingProvenance: Provenance | null;
+  presentProvenances: Set<Provenance>;
+}
+
+function compareCandidatesDescending(a: DailyMetricSnapshot, b: DailyMetricSnapshot): number {
+  const rankDiff = PROVENANCE_PRECEDENCE[b.provenance] - PROVENANCE_PRECEDENCE[a.provenance];
+  if (rankDiff !== 0) {
+    return rankDiff;
+  }
+  if (a.source !== b.source) {
+    return a.source < b.source ? -1 : 1;
+  }
+  if (a.idempotencyKey !== b.idempotencyKey) {
+    return a.idempotencyKey < b.idempotencyKey ? -1 : 1;
+  }
+  return 0;
+}
+
+function mergeCandidatesForLocalDate(
+  candidates: readonly DailyMetricSnapshot[],
+): MergedDailySnapshotRecord {
+  const sorted = [...candidates].sort(compareCandidatesDescending);
+  const primary = sorted[0] as DailyMetricSnapshot;
+
+  const pickPositiveNumericField = (
+    field: "steps" | "sleepMinutes" | "zone2Minutes" | "activeMinutes",
+  ): { value: number; winner: DailyMetricSnapshot | undefined } => {
+    const winner = sorted.find((cand) => cand[field] > 0);
+    return winner ? { value: winner[field], winner } : { value: 0, winner: undefined };
+  };
+
+  const stepsPick = pickPositiveNumericField("steps");
+  const sleepPick = pickPositiveNumericField("sleepMinutes");
+  const zone2Pick = pickPositiveNumericField("zone2Minutes");
+  const activePick = pickPositiveNumericField("activeMinutes");
+
+  const vo2Winner = sorted.find((cand) => cand.vo2Max !== undefined);
+  const hrWinner = sorted.find((cand) => cand.restingHr !== undefined);
+
+  // Only automated Watch/OAuth sources owning activeMinutes > 0 or workoutCount > 0 lock out manual workout overrides.
+  const autoOwner = sorted.find(
+    (cand) =>
+      (cand.provenance === "oauth" || cand.provenance === "shortcut") &&
+      (cand.activeMinutes > 0 || cand.workoutCount > 0),
+  );
+  const manualWorkoutBlocked = autoOwner !== undefined;
+  const hasAutoWorkoutSnapshot = autoOwner !== undefined && autoOwner.workoutCount > 0;
+
+  let workoutCount = primary.workoutCount;
+  let workoutWinner: DailyMetricSnapshot | undefined =
+    primary.workoutCount > 0 ? primary : undefined;
+  let workoutOwnerSource = primary.source;
+  if (autoOwner) {
+    workoutCount = autoOwner.workoutCount;
+    workoutWinner = autoOwner.workoutCount > 0 ? autoOwner : undefined;
+    workoutOwnerSource = autoOwner.source;
+  } else {
+    const foundWorkout = sorted.find((cand) => cand.workoutCount > 0);
+    if (foundWorkout) {
+      workoutCount = foundWorkout.workoutCount;
+      workoutWinner = foundWorkout;
+      workoutOwnerSource = foundWorkout.source;
+    } else {
+      workoutCount = 0;
+    }
+  }
+
+  const fieldProvenance: Partial<Record<DailyMetricField, Provenance>> = {};
+  if (stepsPick.winner) fieldProvenance.steps = stepsPick.winner.provenance;
+  if (sleepPick.winner) fieldProvenance.sleepMinutes = sleepPick.winner.provenance;
+  if (zone2Pick.winner) fieldProvenance.zone2Minutes = zone2Pick.winner.provenance;
+  if (activePick.winner) fieldProvenance.activeMinutes = activePick.winner.provenance;
+  if (workoutWinner) fieldProvenance.workoutCount = workoutWinner.provenance;
+  if (vo2Winner) fieldProvenance.vo2Max = vo2Winner.provenance;
+  if (hrWinner) fieldProvenance.restingHr = hrWinner.provenance;
+
+  const manualPatchedFields = (Object.keys(fieldProvenance) as DailyMetricField[]).filter(
+    (field) => fieldProvenance[field] === "manual",
+  );
+  const contributingCandidates = [
+    stepsPick.winner,
+    sleepPick.winner,
+    zone2Pick.winner,
+    activePick.winner,
+    workoutWinner,
+    vo2Winner,
+    hrWinner,
+  ].filter((c): c is DailyMetricSnapshot => c !== undefined);
+  contributingCandidates.sort(compareCandidatesDescending);
+  const topContributor = contributingCandidates[0];
+
+  const presentProvenances = new Set<Provenance>(
+    Object.values(fieldProvenance).filter((p): p is Provenance => p !== undefined),
+  );
+
+  const snapshot: DailyMetricSnapshot = {
+    idempotencyKey: primary.idempotencyKey,
+    userId: primary.userId,
+    source: primary.source,
+    localDate: primary.localDate,
+    steps: stepsPick.value,
+    sleepMinutes: sleepPick.value,
+    zone2Minutes: zone2Pick.value,
+    activeMinutes: activePick.value,
+    workoutCount,
+    provenance: primary.provenance,
+    ...(vo2Winner?.vo2Max !== undefined ? { vo2Max: vo2Winner.vo2Max } : {}),
+    ...(hrWinner?.restingHr !== undefined ? { restingHr: hrWinner.restingHr } : {}),
+  };
+
+  return {
+    snapshot,
+    fieldProvenance,
+    manualPatchedFields,
+    manualWorkoutBlocked,
+    hasAutoWorkoutSnapshot,
+    workoutOwnerSource,
+    contributingSource: topContributor?.source ?? null,
+    contributingProvenance: topContributor?.provenance ?? null,
+    presentProvenances,
+  };
+}
+
+export function mergeDailySnapshotsForWeek(
+  input: ResolveSnapshotsInput,
+): MergedDailySnapshotRecord[] {
   const isDemoLeague = input.isDemoLeague ?? false;
   const weekDates = new Set(input.window.localDates);
-  const chosenByDate = new Map<string, DailyMetricSnapshot>();
+  const candidatesByDate = new Map<string, DailyMetricSnapshot[]>();
 
   for (const snapshot of input.snapshots) {
     if (snapshot.userId !== input.userId) {
@@ -163,31 +287,92 @@ export function resolveDailySnapshotsForWeek(input: ResolveSnapshotsInput): Dail
     if (!isDemoLeague && isSimulatorEntry(snapshot.source, snapshot.provenance)) {
       continue;
     }
-
-    const existing = chosenByDate.get(snapshot.localDate);
-    if (
-      !existing ||
-      isHigherPrioritySource(
-        snapshot.provenance,
-        snapshot.source,
-        snapshot.idempotencyKey,
-        existing.provenance,
-        existing.source,
-        existing.idempotencyKey,
-      )
-    ) {
-      chosenByDate.set(snapshot.localDate, snapshot);
-    }
+    const existingList = candidatesByDate.get(snapshot.localDate) ?? [];
+    existingList.push(snapshot);
+    candidatesByDate.set(snapshot.localDate, existingList);
   }
 
-  const resolved: DailyMetricSnapshot[] = [];
+  const resolved: MergedDailySnapshotRecord[] = [];
   for (const localDate of input.window.localDates) {
-    const snap = chosenByDate.get(localDate);
-    if (snap) {
-      resolved.push(snap);
+    const candidates = candidatesByDate.get(localDate);
+    if (candidates && candidates.length > 0) {
+      resolved.push(mergeCandidatesForLocalDate(candidates));
     }
   }
   return resolved;
+}
+
+export function resolveDailySnapshotsForWeek(input: ResolveSnapshotsInput): DailyMetricSnapshot[] {
+  return mergeDailySnapshotsForWeek(input).map((entry) => entry.snapshot);
+}
+
+export interface ComputeTrailingBaselineInput {
+  userId: string;
+  currentWeekStartLocalDate: string;
+  snapshots: readonly DailyMetricSnapshot[];
+  lookbackDays?: number | undefined;
+  isDemoLeague?: boolean | undefined;
+}
+
+export function computeTrailingCardioBaseline(
+  input: ComputeTrailingBaselineInput,
+): CardioBaseline | undefined {
+  if (!isValidLocalDate(input.currentWeekStartLocalDate)) {
+    throw new RangeError(
+      `Invalid currentWeekStartLocalDate "${input.currentWeekStartLocalDate}". Expected YYYY-MM-DD.`,
+    );
+  }
+  const lookbackDays = input.lookbackDays ?? 28;
+  if (!Number.isInteger(lookbackDays) || lookbackDays < 1 || lookbackDays > 90) {
+    throw new RangeError(`lookbackDays must be an integer between 1 and 90, got ${lookbackDays}.`);
+  }
+  const startLocalDate = addCalendarDays(input.currentWeekStartLocalDate, -lookbackDays);
+  const localDates: string[] = [];
+  for (let i = 0; i < lookbackDays; i++) {
+    localDates.push(addCalendarDays(startLocalDate, i));
+  }
+
+  const pseudoWindow: WeekWindow = {
+    weekNumber: 1,
+    startLocalDate,
+    endLocalDate: addCalendarDays(input.currentWeekStartLocalDate, -1),
+    localDates,
+    windowStartUtc: `${startLocalDate}T00:00:00.000Z`,
+    windowEndUtc: `${input.currentWeekStartLocalDate}T00:00:00.000Z`,
+    allyPickLockUtc: `${startLocalDate}T00:00:00.000Z`,
+    statCorrectionEndsAtUtc: `${input.currentWeekStartLocalDate}T00:00:00.000Z`,
+    durationHours: lookbackDays * 24,
+  };
+
+  const resolved = resolveDailySnapshotsForWeek({
+    userId: input.userId,
+    window: pseudoWindow,
+    snapshots: input.snapshots,
+    isDemoLeague: input.isDemoLeague,
+  });
+
+  let vo2Sum = 0;
+  let vo2Count = 0;
+  let hrSum = 0;
+  let hrCount = 0;
+  for (const snap of resolved) {
+    if (snap.vo2Max !== undefined) {
+      vo2Sum += snap.vo2Max;
+      vo2Count += 1;
+    }
+    if (snap.restingHr !== undefined) {
+      hrSum += snap.restingHr;
+      hrCount += 1;
+    }
+  }
+
+  if (vo2Count === 0 && hrCount === 0) {
+    return undefined;
+  }
+  return {
+    ...(vo2Count > 0 ? { avgVo2Max: Math.round((vo2Sum / vo2Count) * 100) / 100 } : {}),
+    ...(hrCount > 0 ? { avgRestingHr: Math.round((hrSum / hrCount) * 100) / 100 } : {}),
+  };
 }
 
 export function scoreDailySteps(
@@ -342,6 +527,8 @@ export interface ScoreUserWeekInput {
   userId: string;
   window: WeekWindow;
   timeZone: string;
+  memberTimeZone?: string | undefined;
+  dayResetHour?: number | undefined;
   snapshots: readonly DailyMetricSnapshot[];
   workouts?: readonly WorkoutEvent[] | undefined;
   baseline?: CardioBaseline | undefined;
@@ -354,21 +541,32 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
   const isDemoLeague = input.isDemoLeague ?? false;
   validateScoringRuleset(ruleset);
 
-  const resolvedSnapshots = resolveDailySnapshotsForWeek({
+  const effectiveTz = input.memberTimeZone ?? input.timeZone;
+  const effectiveResetHour = input.dayResetHour ?? 0;
+  const hasPersonalClock = input.memberTimeZone !== undefined || input.dayResetHour !== undefined;
+  const effectiveWindow = hasPersonalClock
+    ? buildMemberWeekWindow(input.window, effectiveTz, effectiveResetHour)
+    : input.window;
+
+  const mergedRecords = mergeDailySnapshotsForWeek({
     userId: input.userId,
-    window: input.window,
+    window: effectiveWindow,
     snapshots: input.snapshots,
     isDemoLeague,
   });
 
-  const snapshotByDate = new Map<string, DailyMetricSnapshot>();
-  for (const snap of resolvedSnapshots) {
-    snapshotByDate.set(snap.localDate, snap);
+  const mergedByDate = new Map<string, MergedDailySnapshotRecord>();
+  const resolvedSnapshots: DailyMetricSnapshot[] = [];
+  for (const record of mergedRecords) {
+    mergedByDate.set(record.snapshot.localDate, record);
+    resolvedSnapshots.push(record.snapshot);
   }
 
   const seenWorkoutKeys = new Set<string>();
   const seenExternalWorkouts = new Set<string>();
   const workoutsByDate = new Map<string, WorkoutEvent[]>();
+  const oauthWorkoutsByDate = new Map<string, WorkoutEvent[]>();
+  const autoWorkoutDates = new Set<string>();
   const minDurationSec = ruleset.workoutBonusMinMinutes * 60;
 
   for (const workout of input.workouts ?? []) {
@@ -387,16 +585,28 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
     ) {
       continue;
     }
-    if (!isTimestampInWeek(workout.startedAt, input.window)) {
+    if (!isTimestampInWeek(workout.startedAt, effectiveWindow)) {
       continue;
     }
     seenWorkoutKeys.add(workout.idempotencyKey);
     seenExternalWorkouts.add(compositeExternalKey);
 
+    const localDate = hasPersonalClock
+      ? getShiftedLocalDateInTimeZone(workout.startedAt, effectiveTz, effectiveResetHour)
+      : getLocalDateInTimeZone(workout.startedAt, input.timeZone);
+
+    if (workout.provenance === "oauth" || workout.provenance === "shortcut") {
+      autoWorkoutDates.add(localDate);
+    }
+    if (workout.provenance === "oauth") {
+      const oauthList = oauthWorkoutsByDate.get(localDate) ?? [];
+      oauthList.push(workout);
+      oauthWorkoutsByDate.set(localDate, oauthList);
+    }
+
     if (workout.durationSec < minDurationSec) {
       continue;
     }
-    const localDate = getLocalDateInTimeZone(workout.startedAt, input.timeZone);
     const list = workoutsByDate.get(localDate) ?? [];
     list.push(workout);
     workoutsByDate.set(localDate, list);
@@ -408,41 +618,109 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
   let zone2MinutesTotal = 0;
   let activeCategoryTotal = 0;
 
-  for (const localDate of input.window.localDates) {
-    const snap = snapshotByDate.get(localDate);
-    const dayWorkouts = workoutsByDate.get(localDate) ?? [];
+  let oauthDays = 0;
+  let watchDays = 0;
+  let manualDays = 0;
+  let patchedDays = 0;
+  let simulatorDays = 0;
+  let scoredDays = 0;
+  let anyShortcutUsed = false;
 
-    // Enforce single-source precedence across daily snapshots and workout events per localDate.
-    let winningRank = snap ? PROVENANCE_PRECEDENCE[snap.provenance] : -1;
-    let winningSource = snap ? snap.source : "";
+  for (const localDate of effectiveWindow.localDates) {
+    const mergedRecord = mergedByDate.get(localDate);
+    const snap = mergedRecord?.snapshot;
+    const rawDayWorkouts = workoutsByDate.get(localDate) ?? [];
+    const manualWorkoutBlocked =
+      (mergedRecord?.manualWorkoutBlocked ?? false) || autoWorkoutDates.has(localDate);
+    const dayWorkouts = manualWorkoutBlocked
+      ? rawDayWorkouts.filter((w) => w.provenance !== "manual")
+      : rawDayWorkouts;
+
+    // Enforce provenance precedence across workout events without letting workoutCount=0 snapshots drop another provider's workouts.
+    const hasAutoWorkoutSnap = mergedRecord?.hasAutoWorkoutSnapshot ?? false;
+    const snapWorkoutProv =
+      mergedRecord?.fieldProvenance.workoutCount ??
+      mergedRecord?.fieldProvenance.activeMinutes ??
+      snap?.provenance;
+    let winningRank =
+      hasAutoWorkoutSnap && snapWorkoutProv ? PROVENANCE_PRECEDENCE[snapWorkoutProv] : -1;
+    let winningSource = hasAutoWorkoutSnap ? (mergedRecord?.workoutOwnerSource ?? "") : "";
     for (const w of dayWorkouts) {
       const rank = PROVENANCE_PRECEDENCE[w.provenance];
       if (rank > winningRank || (rank === winningRank && winningSource === "")) {
         winningRank = rank;
         winningSource = w.source;
-      } else if (rank === winningRank && !snap && w.source < winningSource) {
+      } else if (rank === winningRank && winningSource !== w.source && w.source < winningSource) {
         winningSource = w.source;
       }
     }
 
-    const qualifyingEventsForDay = dayWorkouts.filter(
+    const winningEvents = dayWorkouts.filter(
       (w) => PROVENANCE_PRECEDENCE[w.provenance] === winningRank && w.source === winningSource,
-    ).length;
+    );
+    const qualifyingEventsForDay = winningEvents.length;
+
+    const fieldProvenance: Partial<Record<DailyMetricField, Provenance>> = {
+      ...(mergedRecord?.fieldProvenance ?? {}),
+    };
 
     const steps = snap?.steps ?? 0;
     const sleepMinutes = snap?.sleepMinutes ?? 0;
-    const zone2Minutes = snap?.zone2Minutes ?? 0;
-    const activeMinutes = snap?.activeMinutes ?? 0;
-    const qualifyingWorkoutCount = Math.max(snap?.workoutCount ?? 0, qualifyingEventsForDay);
+    let zone2Minutes = snap?.zone2Minutes ?? 0;
+    let activeMinutes = snap?.activeMinutes ?? 0;
+
+    let baseSnapWorkoutCount = snap?.workoutCount ?? 0;
+    if (manualWorkoutBlocked && fieldProvenance.workoutCount === "manual") {
+      baseSnapWorkoutCount = 0;
+      delete fieldProvenance.workoutCount;
+    }
+    const baseWorkoutRank =
+      baseSnapWorkoutCount > 0 && fieldProvenance.workoutCount
+        ? PROVENANCE_PRECEDENCE[fieldProvenance.workoutCount]
+        : -1;
+
+    let qualifyingWorkoutCount = baseSnapWorkoutCount;
+    if (qualifyingEventsForDay > 0 && winningEvents[0]) {
+      const eventRank = PROVENANCE_PRECEDENCE[winningEvents[0].provenance];
+      if (eventRank > baseWorkoutRank || qualifyingEventsForDay > baseSnapWorkoutCount) {
+        qualifyingWorkoutCount = qualifyingEventsForDay;
+        fieldProvenance.workoutCount = winningEvents[0].provenance;
+      }
+    }
+
+    // Credit OAuth workout duration / Zone 2 unless an OAuth snapshot already owns that field.
+    const oauthWorkouts = oauthWorkoutsByDate.get(localDate) ?? [];
+    if (oauthWorkouts.length > 0) {
+      const derivedOauthMins = Math.round(
+        oauthWorkouts.reduce((sum, w) => sum + w.durationSec, 0) / 60,
+      );
+      const derivedOauthZone2 = oauthWorkouts.reduce((sum, w) => sum + (w.zone2Minutes ?? 0), 0);
+      if (
+        derivedOauthMins > 0 &&
+        (activeMinutes === 0 || fieldProvenance.activeMinutes !== "oauth")
+      ) {
+        activeMinutes = derivedOauthMins;
+        fieldProvenance.activeMinutes = "oauth";
+      }
+      if (
+        derivedOauthZone2 > 0 &&
+        (zone2Minutes === 0 || fieldProvenance.zone2Minutes !== "oauth")
+      ) {
+        zone2Minutes = derivedOauthZone2;
+        fieldProvenance.zone2Minutes = "oauth";
+      }
+    }
+
+    const manualPatchedFields = (Object.keys(fieldProvenance) as DailyMetricField[]).filter(
+      (field) => fieldProvenance[field] === "manual",
+    );
 
     const stepsPoints = scoreDailySteps(steps, ruleset);
     const sleepPoints = scoreDailySleep(sleepMinutes, ruleset);
     const activeRes = scoreDailyActiveAndWorkouts(activeMinutes, qualifyingWorkoutCount, ruleset);
 
     const isConsistencyDay =
-      snap !== undefined &&
-      (snap.activeMinutes >= ruleset.consistencyMinActiveMinutes ||
-        snap.steps >= ruleset.consistencyMinSteps);
+      activeMinutes >= ruleset.consistencyMinActiveMinutes || steps >= ruleset.consistencyMinSteps;
 
     const dailyTotalPoints = roundPoints(stepsPoints + sleepPoints + activeRes.totalPoints);
 
@@ -451,10 +729,60 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
     zone2MinutesTotal += zone2Minutes;
     activeCategoryTotal += activeRes.totalPoints;
 
+    const hasCardioMetric = snap?.vo2Max !== undefined || snap?.restingHr !== undefined;
+    const dayHasData =
+      steps > 0 ||
+      sleepMinutes > 0 ||
+      zone2Minutes > 0 ||
+      activeMinutes > 0 ||
+      qualifyingWorkoutCount > 0 ||
+      hasCardioMetric;
+    if (dayHasData) {
+      scoredDays += 1;
+      const provenancesPresent = new Set<Provenance>(
+        Object.values(fieldProvenance).filter((p): p is Provenance => p !== undefined),
+      );
+      for (const w of winningEvents) {
+        provenancesPresent.add(w.provenance);
+      }
+      for (const w of oauthWorkouts) {
+        provenancesPresent.add(w.provenance);
+      }
+      const hasOauth = provenancesPresent.has("oauth");
+      const hasShortcut = provenancesPresent.has("shortcut");
+      const hasManual = manualPatchedFields.length > 0 || provenancesPresent.has("manual");
+      const hasSim = provenancesPresent.has("simulator");
+      if (hasShortcut) {
+        anyShortcutUsed = true;
+      }
+
+      if ((hasOauth || hasShortcut || hasSim) && hasManual) {
+        patchedDays += 1;
+      } else if (hasOauth && !hasSim) {
+        oauthDays += 1;
+      } else if (hasOauth && hasSim) {
+        patchedDays += 1;
+      } else if (hasShortcut && !hasSim) {
+        watchDays += 1;
+      } else if (hasShortcut && hasSim) {
+        patchedDays += 1;
+      } else if (hasSim) {
+        simulatorDays += 1;
+      } else if (hasManual) {
+        manualDays += 1;
+      }
+    }
+
+    const daySource = mergedRecord?.contributingSource ?? oauthWorkouts[0]?.source ?? null;
+    const dayPrimaryProvenance: Provenance | null =
+      mergedRecord?.contributingProvenance ?? oauthWorkouts[0]?.provenance ?? null;
+
     dailyBreakdowns.push({
       localDate,
-      source: snap?.source ?? null,
-      provenance: snap?.provenance ?? null,
+      source: daySource,
+      provenance: dayPrimaryProvenance,
+      ...(Object.keys(fieldProvenance).length > 0 ? { fieldProvenance } : {}),
+      ...(manualPatchedFields.length > 0 ? { manualPatchedFields } : {}),
       steps,
       sleepMinutes,
       zone2Minutes,
@@ -469,8 +797,42 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
     });
   }
 
+  const tier: SyncTrustTier =
+    scoredDays === 0
+      ? "no_data"
+      : patchedDays > 0 || manualDays > 0 || (simulatorDays > 0 && oauthDays + watchDays > 0)
+        ? patchedDays === 0 && oauthDays === 0 && watchDays === 0 && simulatorDays === 0
+          ? "manual_only"
+          : "hybrid"
+        : simulatorDays > 0
+          ? "manual_only"
+          : oauthDays > 0 && watchDays === 0 && !anyShortcutUsed
+            ? "verified_oauth"
+            : "watch_synced";
+
+  const syncTrust: SyncTrustSummary = {
+    oauthDays,
+    watchDays,
+    manualDays,
+    patchedDays,
+    simulatorDays,
+    scoredDays,
+    tier,
+  };
+
+  // Consistency check reads merged daily totals (preserving consistencyMinActiveMinutes/Steps)
+  let consistencyStreakDays = 0;
+  for (const day of dailyBreakdowns) {
+    if (day.isConsistencyDay) {
+      consistencyStreakDays += 1;
+    }
+  }
+  const consistencyBonusPoints =
+    consistencyStreakDays >= ruleset.consistencyDaysThreshold
+      ? roundPoints(ruleset.consistencyWeeklyBonus)
+      : 0;
+
   const zone2CategoryPoints = scoreWeeklyZone2(zone2MinutesTotal, ruleset);
-  const consistency = scoreWeeklyConsistency(resolvedSnapshots, ruleset);
   const cardioTrendPoints = scoreWeeklyCardioTrend(resolvedSnapshots, input.baseline, ruleset);
 
   const categories = {
@@ -485,7 +847,7 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
       categories.sleep +
       categories.zone2Minutes +
       categories.activeMinutes +
-      consistency.bonusPoints +
+      consistencyBonusPoints +
       cardioTrendPoints,
   );
 
@@ -495,10 +857,11 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
     rulesetVersion: ruleset.version,
     dailyBreakdowns,
     categories,
-    consistencyStreakDays: consistency.streakDays,
-    consistencyBonusPoints: consistency.bonusPoints,
+    consistencyStreakDays,
+    consistencyBonusPoints,
     cardioTrendPoints,
     ownTotalPoints,
     resolvedDayCount: resolvedSnapshots.length,
+    syncTrust,
   };
 }

@@ -657,3 +657,94 @@ export function advancePlayoffRound(
     matchups: updatedMatchups,
   };
 }
+
+export function replaceDepartedMemberInSchedule(
+  schedule: readonly ScheduledWeek[],
+  departedUserId: string,
+  fromWeekNumber: number,
+  replacementUserId?: string | null,
+): ScheduledWeek[] {
+  if (typeof departedUserId !== "string" || departedUserId.trim().length === 0) {
+    throw new RangeError("departedUserId must be a non-empty string.");
+  }
+  if (departedUserId === LEAGUE_MEDIAN_OPPONENT_ID || departedUserId === BYE_SENTINEL) {
+    throw new RangeError(`Cannot remove reserved sentinel "${departedUserId}".`);
+  }
+  if (!Number.isInteger(fromWeekNumber) || fromWeekNumber < 1) {
+    throw new RangeError(`fromWeekNumber must be a positive integer, got ${fromWeekNumber}.`);
+  }
+
+  let normalizedReplacement: string = LEAGUE_MEDIAN_OPPONENT_ID;
+  if (replacementUserId !== undefined && replacementUserId !== null) {
+    if (typeof replacementUserId !== "string") {
+      throw new RangeError("replacementUserId must be a string when provided.");
+    }
+    const trimmed = replacementUserId.trim();
+    if (trimmed.length > 0) {
+      if (trimmed === BYE_SENTINEL) {
+        throw new RangeError(`replacementUserId cannot be reserved "${BYE_SENTINEL}".`);
+      }
+      if (trimmed === departedUserId) {
+        throw new RangeError("replacementUserId cannot equal departedUserId.");
+      }
+      normalizedReplacement = trimmed;
+    }
+  }
+
+  if (normalizedReplacement !== LEAGUE_MEDIAN_OPPONENT_ID) {
+    for (const week of schedule) {
+      if (week.weekNumber < fromWeekNumber) {
+        continue;
+      }
+      for (const matchup of week.matchups) {
+        if (
+          matchup.homeUserId === normalizedReplacement ||
+          matchup.awayUserId === normalizedReplacement
+        ) {
+          throw new RangeError(
+            `Replacement user "${normalizedReplacement}" is already scheduled in week ${week.weekNumber}.`,
+          );
+        }
+      }
+    }
+  }
+
+  return schedule.map((week) => {
+    if (week.weekNumber < fromWeekNumber) {
+      return {
+        weekNumber: week.weekNumber,
+        matchups: week.matchups.map((m) => ({ ...m })),
+      };
+    }
+
+    const updatedMatchups: ScheduledMatchup[] = [];
+    for (const matchup of week.matchups) {
+      let homeUserId =
+        matchup.homeUserId === departedUserId ? normalizedReplacement : matchup.homeUserId;
+      let awayUserId =
+        matchup.awayUserId === departedUserId ? normalizedReplacement : matchup.awayUserId;
+
+      // Drop degenerate pairs (e.g., two removed teams colliding vs LEAGUE_MEDIAN).
+      if (homeUserId === awayUserId) {
+        continue;
+      }
+
+      // scoreWeeklyMatchup requires the human manager on homeUserId and LEAGUE_MEDIAN on awayUserId.
+      if (homeUserId === LEAGUE_MEDIAN_OPPONENT_ID) {
+        homeUserId = awayUserId;
+        awayUserId = LEAGUE_MEDIAN_OPPONENT_ID;
+      }
+
+      updatedMatchups.push({
+        weekNumber: matchup.weekNumber,
+        homeUserId,
+        awayUserId,
+      });
+    }
+
+    return {
+      weekNumber: week.weekNumber,
+      matchups: updatedMatchups,
+    };
+  });
+}

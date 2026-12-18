@@ -1,6 +1,7 @@
 import {
   type AllyFlexPick,
   type AllyFlexValidationResult,
+  LEAGUE_MEDIAN_OPPONENT_ID,
   METRIC_CATEGORIES,
   type MetricCategory,
 } from "./types.js";
@@ -81,4 +82,83 @@ export function validateAllyFlexPick(input: ValidateAllyFlexInput): AllyFlexVali
     metricCategory: input.metricCategory,
   };
   return { ok: true, pick };
+}
+
+export interface PriorAllyFlexPickRecord {
+  weekNumber: number;
+  targetUserId: string;
+  metricCategory: MetricCategory;
+}
+
+export interface ResolveEffectiveAllyPickInput {
+  pickerId: string;
+  weekNumber: number;
+  opponentUserId: string | null;
+  leagueMemberIds: readonly string[];
+  explicitPick: AllyFlexPick | null | undefined;
+  priorPicks: readonly PriorAllyFlexPickRecord[];
+  isWeekLocked: boolean;
+  autoRollover: boolean;
+}
+
+export interface EffectiveAllyPickOutcome {
+  pick: AllyFlexPick | null;
+  isAutoRolledOver: boolean;
+}
+
+export function resolveEffectiveAllyPickForWeek(
+  input: ResolveEffectiveAllyPickInput,
+): EffectiveAllyPickOutcome {
+  if (input.explicitPick) {
+    return { pick: input.explicitPick, isAutoRolledOver: false };
+  }
+  if (!input.isWeekLocked || !input.autoRollover) {
+    return { pick: null, isAutoRolledOver: false };
+  }
+  if (!Number.isInteger(input.weekNumber) || input.weekNumber < 1) {
+    return { pick: null, isAutoRolledOver: false };
+  }
+
+  const members = new Set(input.leagueMemberIds.filter((uid) => uid !== LEAGUE_MEDIAN_OPPONENT_ID));
+  if (!members.has(input.pickerId) || members.size <= 2) {
+    return { pick: null, isAutoRolledOver: false };
+  }
+
+  const eligibleTargets = [...members].filter(
+    (uid) => uid !== input.pickerId && uid !== input.opponentUserId,
+  );
+  if (eligibleTargets.length === 0) {
+    return { pick: null, isAutoRolledOver: false };
+  }
+
+  const orderedPrior = [...input.priorPicks]
+    .filter((p) => p.weekNumber < input.weekNumber && ALLOWED_METRICS.has(p.metricCategory))
+    .sort((a, b) => {
+      if (b.weekNumber !== a.weekNumber) {
+        return b.weekNumber - a.weekNumber;
+      }
+      return a.targetUserId < b.targetUserId ? -1 : a.targetUserId > b.targetUserId ? 1 : 0;
+    });
+
+  const mostRecent = orderedPrior[0];
+  if (!mostRecent) {
+    return { pick: null, isAutoRolledOver: false };
+  }
+
+  const targetUserId = eligibleTargets.includes(mostRecent.targetUserId)
+    ? mostRecent.targetUserId
+    : [...eligibleTargets].sort()[0];
+  if (!targetUserId) {
+    return { pick: null, isAutoRolledOver: false };
+  }
+
+  return {
+    pick: {
+      pickerId: input.pickerId,
+      targetUserId,
+      opponentUserId: input.opponentUserId,
+      metricCategory: mostRecent.metricCategory,
+    },
+    isAutoRolledOver: true,
+  };
 }

@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 4 — Broadcast Design Team & Official Fantasy Football UI (`done` — `PR #17` merged `e5bd146`, `feat/fantasy-football-ui-revamp` ready for merge & live redeploy)
-- **Latest Production Release:** Fantasy Fitness v1 MVP (`PR #15` `62e1635`, `PR #16` `d03e486`, `PR #17` `e5bd146`) on `main` + live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`)
+- **Active Milestone:** Milestone 6 — Beta-Ready PMF v2 Upgrade (`in progress` — Slice 01/04 `stack/beta-pmf/01-scoring-v2-merge-and-integrity`)
+- **Latest Production Release:** Fantasy Fitness Real-World Usable MVP (`PR #19`–`#21`, `3e213a0`) on `main` + live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`)
 
 ---
 

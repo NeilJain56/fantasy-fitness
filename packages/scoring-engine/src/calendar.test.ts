@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   addCalendarDays,
+  buildMemberWeekWindow,
   buildSeasonWeeks,
   getLocalDateInTimeZone,
   getMatchupWindowStatus,
   getMondayOnOrBefore,
+  getShiftedLocalDateInTimeZone,
   isLocalDateInWeek,
   isTimestampInWeek,
   isValidLocalDate,
@@ -157,5 +159,48 @@ describe("DST-safe IANA timezone season weeks", () => {
     expect(() =>
       isTimestampInWeek("2026-04-10T00:00:00.000Z", { ...week1, windowEndUtc: "bad" }),
     ).toThrow(RangeError);
+  });
+
+  it("shifts night-shift local dates and personal Mon-Sun week windows safely", () => {
+    // 2026-04-07T08:00:00Z = 01:00 AM America/Phoenix on Apr 7 -> w/ dayResetHour=8, belongs to 2026-04-06
+    expect(getShiftedLocalDateInTimeZone("2026-04-07T08:00:00.000Z", "America/Phoenix", 8)).toBe(
+      "2026-04-06",
+    );
+    expect(getShiftedLocalDateInTimeZone("2026-04-07T15:00:00.000Z", "America/Phoenix", 8)).toBe(
+      "2026-04-07",
+    );
+    expect(() => getShiftedLocalDateInTimeZone("2026-04-07T15:00:00.000Z", "UTC", 13)).toThrow(
+      RangeError,
+    );
+
+    const [laWeek] = buildSeasonWeeks({
+      seasonStartDate: "2026-04-06",
+      totalWeeks: 1,
+      timeZone: "America/Los_Angeles",
+      statCorrectionHours: 24,
+    });
+    expect(laWeek).toBeDefined();
+    if (!laWeek) return;
+
+    const tokyoWindow = buildMemberWeekWindow(laWeek, "Asia/Tokyo", 0);
+    expect(tokyoWindow.windowStartUtc).toBe("2026-04-05T15:00:00.000Z");
+    expect(tokyoWindow.allyPickLockUtc).toBe(laWeek.allyPickLockUtc);
+    expect(tokyoWindow.durationHours).toBe(168);
+
+    // Night-shift buildMemberWeekWindow with dayResetHour=8 in America/Phoenix (UTC-7)
+    const phoenixShiftWindow = buildMemberWeekWindow(laWeek, "America/Phoenix", 8);
+    expect(phoenixShiftWindow.windowStartUtc).toBe("2026-04-06T15:00:00.000Z"); // Apr 6 08:00 AM MST
+    expect(phoenixShiftWindow.windowEndUtc).toBe("2026-04-13T15:00:00.000Z"); // Apr 13 08:00 AM MST
+    expect(phoenixShiftWindow.statCorrectionEndsAtUtc).toBe("2026-04-14T15:00:00.000Z");
+
+    // DST transition days with dayResetHour=8 must compare wall-clock hour, never UTC-hour subtraction:
+    // Spring Forward 2026-03-08 08:30 EDT = 2026-03-08T12:30:00Z -> must stay on 2026-03-08!
+    expect(getShiftedLocalDateInTimeZone("2026-03-08T12:30:00.000Z", "America/New_York", 8)).toBe(
+      "2026-03-08",
+    );
+    // Fall Back 2026-11-01 07:30 EST = 2026-11-01T12:30:00Z -> pre-8am wall clock shifts to 2026-10-31!
+    expect(getShiftedLocalDateInTimeZone("2026-11-01T12:30:00.000Z", "America/New_York", 8)).toBe(
+      "2026-10-31",
+    );
   });
 });

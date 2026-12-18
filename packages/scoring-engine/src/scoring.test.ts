@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSeasonWeeks,
+  computeTrailingCardioBaseline,
   type DailyMetricSnapshot,
   DEFAULT_SCORING_RULESET,
+  mergeDailySnapshotsForWeek,
   type Provenance,
   resolveDailySnapshotsForWeek,
+  SCORING_PRESETS,
   scoreDailyActiveAndWorkouts,
   scoreDailySleep,
   scoreDailySteps,
@@ -42,7 +45,7 @@ describe("universal scoring curves & bounds", () => {
     expect(scoreDailySteps(35000)).toBe(13);
   });
 
-  it("scores contiguous sleep bell curve boundaries without gaps", () => {
+  it("scores contiguous sleep curve (full 5 pts for >=7h without >9h recovery penalty) and supports custom caps", () => {
     expect(scoreDailySleep(0)).toBe(0);
     expect(scoreDailySleep(299)).toBe(0);
     expect(scoreDailySleep(300)).toBe(2);
@@ -50,8 +53,9 @@ describe("universal scoring curves & bounds", () => {
     expect(scoreDailySleep(420)).toBe(5);
     expect(scoreDailySleep(480)).toBe(5);
     expect(scoreDailySleep(540)).toBe(5);
-    expect(scoreDailySleep(541)).toBe(3);
-    expect(scoreDailySleep(720)).toBe(3);
+    expect(scoreDailySleep(541)).toBe(5);
+    expect(scoreDailySleep(720)).toBe(5);
+    expect(scoreDailySleep(541, { ...DEFAULT_SCORING_RULESET, sleepOverMaxPoints: 3 })).toBe(3);
   });
 
   it("scores weekly Zone 2 minutes with 180 min/wk cap (27 pts max)", () => {
@@ -377,5 +381,519 @@ describe("source precedence, simulator isolation & workout deduplication", () =>
     // Monday active (10) + Tuesday (6) + Sunday (3) = 19 pts
     expect(breakdown.categories.activeMinutes).toBe(19);
     expect(breakdown.ownTotalPoints).toBe(10 + 5 + 6 + 19);
+  });
+});
+
+describe("Beta PMF v2: field-level merge, presets, SyncTrustSummary, OAuth workout credit & 28d baseline", () => {
+  const [week1] = buildSeasonWeeks({
+    seasonStartDate: "2026-04-06",
+    totalWeeks: 1,
+    timeZone: "UTC",
+  });
+
+  it("merges Strava oauth workouts/Z2 + Apple Watch shortcut steps/sleep while allowing manual 0m gap-fills without overwriting automated fields", () => {
+    if (!week1) throw new Error("week1 missing");
+
+    const stravaSnap = makeSnapshot({
+      idempotencyKey: "strava-mon",
+      source: "strava",
+      provenance: "oauth",
+      localDate: "2026-04-06",
+      steps: 0,
+      sleepMinutes: 0,
+      zone2Minutes: 45,
+      activeMinutes: 60,
+      workoutCount: 1,
+    });
+    const watchSnap = makeSnapshot({
+      idempotencyKey: "watch-mon",
+      source: "apple_shortcut",
+      provenance: "shortcut",
+      localDate: "2026-04-06",
+      steps: 10000,
+      sleepMinutes: 450,
+      zone2Minutes: 0,
+      activeMinutes: 25,
+      workoutCount: 1,
+    });
+    // Tuesday: watch synced steps & sleep (activeMinutes: 0, zone2Minutes: 0) + manual patched Zone 2 & lifting workout
+    const watchTue = makeSnapshot({
+      idempotencyKey: "watch-tue",
+      source: "health_auto_export",
+      provenance: "shortcut",
+      localDate: "2026-04-07",
+      steps: 8000,
+      sleepMinutes: 440,
+      zone2Minutes: 0,
+      activeMinutes: 0,
+      workoutCount: 0,
+    });
+    const manualTuePatch = makeSnapshot({
+      idempotencyKey: "man-tue",
+      source: "manual",
+      provenance: "manual",
+      localDate: "2026-04-07",
+      steps: 25000, // Blocked from overwriting watchTue 8000!
+      sleepMinutes: 0,
+      zone2Minutes: 30, // Gap-filled!
+      activeMinutes: 50, // Gap-filled!
+      workoutCount: 1, // Gap-filled because watchTue had 0 active/workouts!
+    });
+
+    const merged = mergeDailySnapshotsForWeek({
+      userId: "u-alice",
+      window: week1,
+      snapshots: [manualTuePatch, stravaSnap, watchSnap, watchTue],
+    });
+    expect(merged).toHaveLength(2);
+    expect(merged[0]?.snapshot.steps).toBe(10000);
+    expect(merged[0]?.snapshot.sleepMinutes).toBe(450);
+    expect(merged[0]?.snapshot.zone2Minutes).toBe(45);
+    expect(merged[0]?.snapshot.activeMinutes).toBe(60);
+
+    expect(merged[1]?.snapshot.steps).toBe(8000); // NOT 25000!
+    expect(merged[1]?.snapshot.zone2Minutes).toBe(30);
+    expect(merged[1]?.snapshot.activeMinutes).toBe(50);
+    expect(merged[1]?.manualPatchedFields).toEqual([
+      "zone2Minutes",
+      "activeMinutes",
+      "workoutCount",
+    ]);
+
+    // Wednesday: OAuth workout-only event (e.g. Strava ride) credits activeMinutes & zone2Minutes automatically
+    const stravaWedWorkout: WorkoutEvent = {
+      idempotencyKey: "w-strava-wed",
+      userId: "u-alice",
+      source: "strava",
+      externalId: "strava-99",
+      type: "ride",
+      startedAt: "2026-04-08T14:00:00.000Z",
+      durationSec: 3600,
+      zone2Minutes: 40,
+      provenance: "oauth",
+    };
+
+    const weekScore = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [manualTuePatch, stravaSnap, watchSnap, watchTue],
+      workouts: [stravaWedWorkout],
+    });
+
+    expect(weekScore.dailyBreakdowns[2]?.source).toBe("strava");
+    expect(weekScore.dailyBreakdowns[2]?.activeMinutes).toBe(60);
+    expect(weekScore.dailyBreakdowns[2]?.zone2Minutes).toBe(40);
+    expect(weekScore.dailyBreakdowns[1]?.manualPatchedFields).toContain("zone2Minutes");
+    expect(weekScore.syncTrust).toEqual({
+      oauthDays: 2, // Mon (oauth+shortcut, 0 manual) & Wed (oauth)
+      watchDays: 0,
+      manualDays: 0,
+      patchedDays: 1, // Tue patched manually
+      simulatorDays: 0,
+      scoredDays: 3,
+      tier: "hybrid",
+    });
+
+    const autoOnlyScore = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [stravaSnap, watchSnap],
+      workouts: [stravaWedWorkout],
+    });
+    expect(autoOnlyScore.syncTrust?.tier).toBe("watch_synced");
+
+    const pureOauthScore = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [stravaSnap],
+      workouts: [stravaWedWorkout],
+    });
+    expect(pureOauthScore.syncTrust?.tier).toBe("verified_oauth");
+
+    // Manual vo2Max/restingHr gap-fill MUST downgrade verified_oauth -> hybrid (anti-sandbagging invariant)
+    const manualCardioPatch = makeSnapshot({
+      idempotencyKey: "man-vo2",
+      source: "manual",
+      provenance: "manual",
+      localDate: "2026-04-06",
+      steps: 0,
+      sleepMinutes: 0,
+      zone2Minutes: 0,
+      activeMinutes: 0,
+      workoutCount: 0,
+      vo2Max: 52,
+      restingHr: 48,
+    });
+    const cardioHybrid = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [stravaSnap, manualCardioPatch],
+    });
+    expect(cardioHybrid.syncTrust?.tier).toBe("hybrid");
+    expect(cardioHybrid.dailyBreakdowns[0]?.manualPatchedFields).toEqual(["vo2Max", "restingHr"]);
+
+    // Pure shortcut -> watch_synced (watchDays: 1); hybrid with separate manual day -> hybrid; manual-only -> manual_only; no-data / all-zero -> no_data
+    const watchOnly = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [watchSnap],
+    });
+    expect(watchOnly.syncTrust).toEqual({
+      oauthDays: 0,
+      watchDays: 1,
+      manualDays: 0,
+      patchedDays: 0,
+      simulatorDays: 0,
+      scoredDays: 1,
+      tier: "watch_synced",
+    });
+
+    const manualWed = makeSnapshot({
+      idempotencyKey: "man-wed",
+      source: "manual",
+      provenance: "manual",
+      localDate: "2026-04-08",
+      steps: 7000,
+      sleepMinutes: 420,
+      zone2Minutes: 0,
+      activeMinutes: 30,
+      workoutCount: 1,
+    });
+    expect(
+      scoreUserWeek({ userId: "u-alice", window: week1, timeZone: "UTC", snapshots: [manualWed] })
+        .syncTrust?.tier,
+    ).toBe("manual_only");
+    expect(
+      scoreUserWeek({
+        userId: "u-alice",
+        window: week1,
+        timeZone: "UTC",
+        snapshots: [watchSnap, manualWed],
+      }).syncTrust?.tier,
+    ).toBe("hybrid");
+
+    const allZeroOauth = makeSnapshot({
+      idempotencyKey: "zero-oauth",
+      source: "strava",
+      provenance: "oauth",
+      localDate: "2026-04-09",
+      steps: 0,
+      sleepMinutes: 0,
+      zone2Minutes: 0,
+      activeMinutes: 0,
+      workoutCount: 0,
+    });
+    const zeroScore = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [allZeroOauth],
+    });
+    expect(zeroScore.syncTrust?.tier).toBe("no_data");
+    expect(zeroScore.syncTrust?.scoredDays).toBe(0);
+    // All-zero oauth snapshot on Wednesday does NOT pollute manual-only Wednesday into hybrid
+    expect(
+      scoreUserWeek({
+        userId: "u-alice",
+        window: week1,
+        timeZone: "UTC",
+        snapshots: [{ ...allZeroOauth, localDate: "2026-04-08" }, manualWed],
+      }).syncTrust?.tier,
+    ).toBe("manual_only");
+  });
+
+  it("blocks manual workout/active stacking on OAuth/shortcut workout days without double-counting OAuth snapshots, and allows multi-provider OAuth workouts", () => {
+    if (!week1) throw new Error("week1 missing");
+
+    // 1. OAuth WorkoutEvent overrides manual activeMinutes/zone2Minutes/workoutCount even when manual logged huge numbers
+    const manualInflated = makeSnapshot({
+      idempotencyKey: "man-thu",
+      source: "manual",
+      provenance: "manual",
+      localDate: "2026-04-09",
+      steps: 0,
+      sleepMinutes: 0,
+      activeMinutes: 120,
+      zone2Minutes: 90,
+      workoutCount: 3,
+    });
+    const stravaThuWorkout: WorkoutEvent = {
+      idempotencyKey: "w-strava-thu",
+      userId: "u-alice",
+      source: "strava",
+      externalId: "strava-thu",
+      type: "run",
+      startedAt: "2026-04-09T12:00:00.000Z",
+      durationSec: 1800, // 30 mins
+      zone2Minutes: 20,
+      provenance: "oauth",
+    };
+    const overrideRes = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [manualInflated],
+      workouts: [stravaThuWorkout],
+      ruleset: { ...DEFAULT_SCORING_RULESET, workoutBonusDailyCap: 3 },
+    });
+    expect(overrideRes.dailyBreakdowns[3]?.activeMinutes).toBe(30);
+    expect(overrideRes.dailyBreakdowns[3]?.zone2Minutes).toBe(20);
+    expect(overrideRes.dailyBreakdowns[3]?.qualifyingWorkoutCount).toBe(1);
+    expect(overrideRes.syncTrust?.tier).toBe("verified_oauth");
+
+    // 2. Multi-provider OAuth: Fitbit oauth snapshot (workoutCount: 0) + Strava oauth WorkoutEvent MUST count Strava's workout!
+    const fitbitFri = makeSnapshot({
+      idempotencyKey: "fitbit-fri",
+      source: "fitbit",
+      provenance: "oauth",
+      localDate: "2026-04-10",
+      steps: 10000,
+      sleepMinutes: 450,
+      zone2Minutes: 25,
+      activeMinutes: 40,
+      workoutCount: 0,
+    });
+    const stravaFriWorkout: WorkoutEvent = {
+      idempotencyKey: "w-strava-fri",
+      userId: "u-alice",
+      source: "strava",
+      externalId: "strava-fri",
+      type: "ride",
+      startedAt: "2026-04-10T15:00:00.000Z",
+      durationSec: 2400, // must NOT double-count fitbit's already oauth activeMinutes: 40!
+      zone2Minutes: 20,
+      provenance: "oauth",
+    };
+    // 3. Shortcut snapshot (activeMinutes: 40, workoutCount: 0) blocks manual snapshot workoutCount: 2
+    const shortcutSat = makeSnapshot({
+      idempotencyKey: "sc-sat",
+      source: "apple_shortcut",
+      provenance: "shortcut",
+      localDate: "2026-04-11",
+      steps: 8000,
+      sleepMinutes: 450,
+      zone2Minutes: 10,
+      activeMinutes: 40,
+      workoutCount: 0,
+    });
+    const manualSat = makeSnapshot({
+      idempotencyKey: "man-sat",
+      source: "manual",
+      provenance: "manual",
+      localDate: "2026-04-11",
+      workoutCount: 2,
+    });
+
+    const multiRes = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [fitbitFri, shortcutSat, manualSat],
+      workouts: [stravaFriWorkout],
+    });
+    expect(multiRes.dailyBreakdowns[4]?.activeMinutes).toBe(40); // Non-stacking oauth!
+    expect(multiRes.dailyBreakdowns[4]?.zone2Minutes).toBe(25);
+    expect(multiRes.dailyBreakdowns[4]?.qualifyingWorkoutCount).toBe(1); // Strava workout counted!
+    expect(multiRes.dailyBreakdowns[5]?.qualifyingWorkoutCount).toBe(0); // Manual blocked!
+  });
+
+  it("validates all 4 SCORING_PRESETS and boosts strength, endurance & casual profiles under tailored presets", () => {
+    for (const preset of Object.values(SCORING_PRESETS)) {
+      expect(() => validateScoringRuleset(preset.ruleset)).not.toThrow();
+    }
+    if (!week1) throw new Error("week1 missing");
+
+    const lifterSnaps = week1.localDates.slice(0, 4).map((localDate, idx) =>
+      makeSnapshot({
+        idempotencyKey: `lift-${idx}`,
+        localDate,
+        steps: 5500,
+        sleepMinutes: 460,
+        zone2Minutes: 10,
+        activeMinutes: 75,
+        workoutCount: 2,
+      }),
+    );
+    expect(
+      scoreUserWeek({
+        userId: "u-alice",
+        window: week1,
+        timeZone: "UTC",
+        snapshots: lifterSnaps,
+        ruleset: SCORING_PRESETS.strength.ruleset,
+      }).ownTotalPoints,
+    ).toBeGreaterThan(
+      scoreUserWeek({
+        userId: "u-alice",
+        window: week1,
+        timeZone: "UTC",
+        snapshots: lifterSnaps,
+        ruleset: SCORING_PRESETS.balanced.ruleset,
+      }).ownTotalPoints + 40,
+    );
+
+    const enduranceSnaps = week1.localDates.slice(0, 6).map((localDate, idx) =>
+      makeSnapshot({
+        idempotencyKey: `end-${idx}`,
+        localDate,
+        steps: 9000,
+        sleepMinutes: 460,
+        zone2Minutes: 55, // 330m/wk beats balanced 180m cap
+        activeMinutes: 110, // > 60m cap
+        workoutCount: 2,
+      }),
+    );
+    expect(
+      scoreUserWeek({
+        userId: "u-alice",
+        window: week1,
+        timeZone: "UTC",
+        snapshots: enduranceSnaps,
+        ruleset: SCORING_PRESETS.endurance.ruleset,
+      }).ownTotalPoints,
+    ).toBeGreaterThan(
+      scoreUserWeek({
+        userId: "u-alice",
+        window: week1,
+        timeZone: "UTC",
+        snapshots: enduranceSnaps,
+        ruleset: SCORING_PRESETS.balanced.ruleset,
+      }).ownTotalPoints + 50,
+    );
+
+    const casualSnaps = week1.localDates.slice(0, 4).map((localDate, idx) =>
+      makeSnapshot({
+        idempotencyKey: `cas-${idx}`,
+        localDate,
+        steps: 7000,
+        sleepMinutes: 365, // 6h05m -> full 5 pts in casual vs 2 pts in balanced
+        zone2Minutes: 0,
+        activeMinutes: 20,
+        workoutCount: 1, // 6 pts in casual vs 3 pts + 4-day streak +10!
+      }),
+    );
+    expect(
+      scoreUserWeek({
+        userId: "u-alice",
+        window: week1,
+        timeZone: "UTC",
+        snapshots: casualSnaps,
+        ruleset: SCORING_PRESETS.casual.ruleset,
+      }).ownTotalPoints,
+    ).toBeGreaterThan(
+      scoreUserWeek({
+        userId: "u-alice",
+        window: week1,
+        timeZone: "UTC",
+        snapshots: casualSnaps,
+        ruleset: SCORING_PRESETS.balanced.ruleset,
+      }).ownTotalPoints + 30,
+    );
+  });
+
+  it("computes trailing 28-day CardioBaseline honoring exact inclusive/exclusive calendar boundaries", () => {
+    // currentWeekStartLocalDate = 2026-04-06 -> 28d inclusive window is [2026-03-09 .. 2026-04-05]
+    const exactInLower = makeSnapshot({
+      idempotencyKey: "in-lower",
+      localDate: "2026-03-09",
+      vo2Max: 44,
+      restingHr: 60,
+    });
+    const exactInUpper = makeSnapshot({
+      idempotencyKey: "in-upper",
+      localDate: "2026-04-05",
+      vo2Max: 48,
+      restingHr: 56,
+    });
+    const exactOutLower = makeSnapshot({
+      idempotencyKey: "out-lower",
+      localDate: "2026-03-08",
+      vo2Max: 20,
+      restingHr: 95,
+    });
+    const currentWeekSnap = makeSnapshot({
+      idempotencyKey: "curr",
+      localDate: "2026-04-06",
+      vo2Max: 90,
+      restingHr: 35,
+    });
+
+    const baseline = computeTrailingCardioBaseline({
+      userId: "u-alice",
+      currentWeekStartLocalDate: "2026-04-06",
+      snapshots: [exactInLower, exactInUpper, exactOutLower, currentWeekSnap],
+    });
+    expect(baseline).toEqual({ avgVo2Max: 46, avgRestingHr: 58 });
+
+    expect(
+      computeTrailingCardioBaseline({
+        userId: "u-alice",
+        currentWeekStartLocalDate: "2026-04-06",
+        snapshots: [currentWeekSnap, exactOutLower],
+      }),
+    ).toBeUndefined();
+
+    expect(() =>
+      computeTrailingCardioBaseline({
+        userId: "u-alice",
+        currentWeekStartLocalDate: "2026-04-06",
+        snapshots: [],
+        lookbackDays: 0,
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it("enforces dayResetHour=8 across week start and end boundaries", () => {
+    if (!week1) throw new Error("week1 missing");
+    // In America/Phoenix (UTC-7), week starts 2026-04-06 08:00 local = 2026-04-06T15:00:00Z,
+    // and ends 2026-04-13 08:00 local = 2026-04-13T15:00:00Z.
+    const preStartMon3Am: WorkoutEvent = {
+      idempotencyKey: "ns-pre",
+      userId: "u-alice",
+      source: "apple_shortcut",
+      externalId: "ns-pre",
+      type: "run",
+      startedAt: "2026-04-06T10:00:00.000Z", // 03:00 AM Apr 6 -> belongs to prior week!
+      durationSec: 1800,
+      provenance: "shortcut",
+    };
+    const sunShiftPostMidnight3Am: WorkoutEvent = {
+      idempotencyKey: "ns-sun",
+      userId: "u-alice",
+      source: "apple_shortcut",
+      externalId: "ns-sun",
+      type: "run",
+      startedAt: "2026-04-13T10:00:00.000Z", // 03:00 AM Apr 13 -> belongs to Sunday 2026-04-12 shift!
+      durationSec: 1800,
+      provenance: "shortcut",
+    };
+    const midWeekTue1Am: WorkoutEvent = {
+      idempotencyKey: "ns-1",
+      userId: "u-alice",
+      source: "apple_shortcut",
+      externalId: "ns-run-1",
+      type: "run",
+      startedAt: "2026-04-07T08:00:00.000Z", // 01:00 AM Apr 7 -> Monday 2026-04-06 shift!
+      durationSec: 1800,
+      provenance: "shortcut",
+    };
+    const res = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      memberTimeZone: "America/Phoenix",
+      dayResetHour: 8,
+      snapshots: [],
+      workouts: [preStartMon3Am, midWeekTue1Am, sunShiftPostMidnight3Am],
+    });
+    expect(res.dailyBreakdowns[0]?.qualifyingWorkoutCount).toBe(1); // Only Tue 1 AM, NOT Mon 3 AM preStart!
+    expect(res.dailyBreakdowns[1]?.qualifyingWorkoutCount).toBe(0);
+    expect(res.dailyBreakdowns[6]?.localDate).toBe("2026-04-12");
+    expect(res.dailyBreakdowns[6]?.qualifyingWorkoutCount).toBe(1); // Sunday night shift!
   });
 });
