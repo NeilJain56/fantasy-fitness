@@ -87,10 +87,10 @@ export function LeaguesView({
 
   const [joinCode, setJoinCode] = useState<string>("");
   const [leagueName, setLeagueName] = useState<string>("");
-  const [timezone, setTimezone] = useState<string>(tzOptions[0]?.value ?? "America/Los_Angeles");
+  const [timezone, setTimezone] = useState<string>(detectedTimeZone);
   const [customTimezone, setCustomTimezone] = useState<string>("");
   const [seasonStartDate, setSeasonStartDate] = useState<string>(() =>
-    getDefaultSeasonStartMonday(tzOptions[0]?.value ?? "America/Los_Angeles"),
+    getDefaultSeasonStartMonday(detectedTimeZone),
   );
   const [totalWeeks, setTotalWeeks] = useState<string>("16");
   const [regularSeasonWeeks, setRegularSeasonWeeks] = useState<string>("13");

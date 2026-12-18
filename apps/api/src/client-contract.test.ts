@@ -283,13 +283,13 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
     });
     expect(testRes.status).toBe(200);
     const testBody = (await testRes.json()) as Record<string, unknown>;
-    expect(testBody).toMatchObject({
+    expect(testBody).toEqual({
       ok: true,
       authKind: "ingest_token",
       userId: "u-alice",
       tokenId: syncTok.tokenId,
+      verifiedAt: expect.any(String),
     });
-    expect(typeof testBody.verifiedAt).toBe("string");
 
     const haeRes = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
       method: "POST",
@@ -381,10 +381,12 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
     const myMetrics = (await myMetricsRes.json()) as {
       window: { localDates: string[] };
       snapshots: { localDate: string; provenance: string }[];
-      workouts: { externalId: string }[];
+      workouts: { externalId: string; provenance: string }[];
     };
     expect(myMetrics.window.localDates).toHaveLength(7);
     expect(myMetrics.snapshots.some((s) => s.localDate === "2026-12-17")).toBe(true);
     expect(myMetrics.snapshots.some((s) => s.localDate === "2026-12-16")).toBe(true);
+    expect(myMetrics.workouts.some((w) => w.externalId === "manual-2026-12-16")).toBe(false);
+    expect(myMetrics.workouts.some((w) => w.provenance === "shortcut")).toBe(true);
   });
 });

@@ -1079,6 +1079,10 @@ table.data-table tfoot td {
   font-weight: 800;
 }
 
+.modal-sheet table.data-table td {
+  white-space: normal;
+}
+
 table.data-table tbody tr:nth-child(even) td {
   background: var(--bg-zebra);
 }
@@ -1111,6 +1115,19 @@ table.data-table tr.row-playoff td:first-child {
 
 table.data-table tbody tr.row-clickable:hover td {
   background: var(--navy-tint);
+}
+
+.ledger-load-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  font: inherit;
+  font-weight: 700;
+  color: var(--navy);
+  cursor: pointer;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .around-row {
@@ -1672,6 +1689,19 @@ table.data-table tbody tr.row-clickable:hover td {
   gap: 10px;
   font-size: 0.78rem;
   color: var(--ink-secondary);
+}
+
+.watch-tab:focus-visible,
+.subtab-btn:focus-visible,
+.ledger-card:focus-visible,
+.ledger-load-btn:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+
+.watch-tab[aria-selected="true"]:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .danger-zone {

@@ -29,6 +29,7 @@ import {
   formatLockCountdown,
   getTodayLocalDate,
   hoursMinutesToSleepMinutes,
+  resolvePersonalLedgerRows,
   sleepMinutesToHoursMinutes,
 } from "../lib/mvp-helpers.js";
 import type {
@@ -46,6 +47,7 @@ interface AllyAndSyncViewProps {
   selectedWeek: number;
   currentUserId: string;
   isDemoSession: boolean;
+  inZeroLeagueLaunchpad?: boolean | undefined;
   savedAllyPicksByWeek: Record<number, { targetUserId: string; metricCategory: MetricCategory }>;
   playoffMatchups?: readonly PlayoffSeedMatchup[] | undefined;
   onLoadWeekPicks?: (week: number) => void;
@@ -55,6 +57,7 @@ interface AllyAndSyncViewProps {
   personalWorkouts: PersonalWorkoutEntry[];
   metricsRange: { from: string; to: string } | null;
   onRefreshPersonalMetrics: () => Promise<void>;
+  onJumpToLeaguesTab?: (() => void) | undefined;
   onSaveAllyPick: (
     weekNumber: number,
     targetUserId: string,
@@ -98,6 +101,7 @@ export function AllyAndSyncView({
   selectedWeek,
   currentUserId,
   isDemoSession,
+  inZeroLeagueLaunchpad = false,
   savedAllyPicksByWeek,
   playoffMatchups,
   onLoadWeekPicks,
@@ -107,6 +111,7 @@ export function AllyAndSyncView({
   personalWorkouts,
   metricsRange,
   onRefreshPersonalMetrics,
+  onJumpToLeaguesTab,
   onSaveAllyPick,
   onSubmitManualMetrics,
   onSimulateWatchSync,
@@ -234,15 +239,37 @@ export function AllyAndSyncView({
   const [importError, setImportError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  useEffect(() => {
-    setLocalDate(getTodayLocalDate(detail.league.timezone));
-  }, [detail.league.timezone]);
+  const activeTokenCount = tokens.filter((t) => !t.revokedAt).length;
 
   useEffect(() => {
-    if (freshTokenSecret) {
+    const browserTz =
+      typeof Intl !== "undefined"
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+        : "America/Los_Angeles";
+    setLocalDate(getTodayLocalDate(inZeroLeagueLaunchpad ? browserTz : detail.league.timezone));
+  }, [detail.league.timezone, inZeroLeagueLaunchpad]);
+
+  useEffect(() => {
+    if (freshTokenSecret && !isDemoSession) {
       setTestTokenInput(freshTokenSecret);
+      setTestResult(null);
+      return;
     }
-  }, [freshTokenSecret]);
+    setTestTokenInput("");
+    setTestResult(null);
+    setImportResult(null);
+    setImportFileName(null);
+    setImportError(null);
+  }, [freshTokenSecret, isDemoSession]);
+
+  useEffect(() => {
+    if (activeTokenCount === 0) {
+      setTestResult(null);
+      if (!freshTokenSecret) {
+        setTestTokenInput("");
+      }
+    }
+  }, [activeTokenCount, freshTokenSecret]);
 
   const parsedSleepParts = sleepMinutesToHoursMinutes(Number(sleepMinutes) || 0);
 
@@ -283,190 +310,224 @@ export function AllyAndSyncView({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-      <section className="module">
-        <div className="module-bar">
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+      {inZeroLeagueLaunchpad ? (
+        <section className="module" aria-label="Ally Flex launchpad notice">
+          <div className="module-bar">
             <h2 className="module-bar-title">
               <span className="slot-tag is-flex" style={{ minWidth: "40px" }}>
                 FLEX
               </span>
               Weekly Ally Flex Slot
             </h2>
-            {activeWindow
-              ? (() => {
-                  const countdown = formatLockCountdown(activeWindow.allyPickLockUtc);
-                  return (
-                    <span
-                      className={
-                        countdown.locked
-                          ? "stamp stamp-dark tabular"
-                          : "stamp stamp-correcting tabular"
-                      }
-                      title={`Lock deadline: ${formatLocalDateTime(activeWindow.allyPickLockUtc)}`}
-                    >
-                      {countdown.locked ? "Locked" : countdown.label}
-                    </span>
-                  );
-                })()
-              : null}
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            <label
-              htmlFor="ally-week-select"
-              className="module-bar-sub"
-              style={{ color: "#E5E7EB" }}
-            >
-              Target Week
-            </label>
-            <select
-              id="ally-week-select"
-              className="input"
-              style={{ width: "auto", minWidth: "155px" }}
-              value={pickWeek}
-              onChange={(e) => {
-                setPickWeek(Number(e.target.value));
-              }}
-            >
-              {detail.weeks.map((w) => {
-                const locked = Date.now() >= Date.parse(w.allyPickLockUtc);
-                return (
-                  <option key={w.weekNumber} value={w.weekNumber}>
-                    Week {w.weekNumber} {locked ? "(Locked)" : "(Open)"}
-                  </option>
-                );
-              })}
-            </select>
+          <div
+            className="module-body"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <span className="small muted">
+              Create or join a private league first to draft a weekly Ally Flex slot from a
+              non-opponent manager. You can set up automatic Watch Sync and log metrics to your
+              account below right now.
+            </span>
+            {onJumpToLeaguesTab ? (
+              <button type="button" className="btn btn-primary btn-sm" onClick={onJumpToLeaguesTab}>
+                Create or Join League
+              </button>
+            ) : null}
           </div>
-        </div>
-
-        <div className="module-subbar">
-          <span>
-            Boost your lineup by claiming one teammate&apos;s metric category for the week. Your
-            current opponent is automatically locked out to prevent manipulation.
-          </span>
-        </div>
-
-        <div className="module-body">
-          {detail.league.memberUids.length <= 2 ? (
-            <div className="alert-banner alert-error">
-              Ally Flex unlocks once your league has 3 or more members so non-opponents are
-              available.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-              {isPickWeekLocked ? (
-                <div className="alert-banner alert-error">
-                  Week {pickWeek} locked at{" "}
-                  {activeWindow?.allyPickLockUtc.slice(0, 16).replace("T", " ")} UTC. Select an
-                  upcoming open week to set your next Ally Flex pick.
-                </div>
-              ) : null}
-
-              <div className="ally-grid">
-                {detail.league.memberUids
-                  .filter((uid) => uid !== currentUserId)
-                  .map((uid) => {
-                    const isOpponent = uid === opponentUid;
-                    const isChosen = selectedAlly === uid && !isOpponent;
-                    const name = detail.league.memberProfiles[uid]?.displayName ?? uid;
+        </section>
+      ) : (
+        <section className="module">
+          <div className="module-bar">
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <h2 className="module-bar-title">
+                <span className="slot-tag is-flex" style={{ minWidth: "40px" }}>
+                  FLEX
+                </span>
+                Weekly Ally Flex Slot
+              </h2>
+              {activeWindow
+                ? (() => {
+                    const countdown = formatLockCountdown(activeWindow.allyPickLockUtc);
                     return (
-                      <button
-                        key={uid}
-                        type="button"
-                        className="ally-card"
-                        aria-pressed={isChosen}
-                        disabled={isOpponent || isPickWeekLocked}
-                        onClick={() => setSelectedAlly(uid)}
+                      <span
+                        className={
+                          countdown.locked
+                            ? "stamp stamp-dark tabular"
+                            : "stamp stamp-correcting tabular"
+                        }
+                        title={`Lock deadline: ${formatLocalDateTime(activeWindow.allyPickLockUtc)}`}
                       >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: "8px",
-                            width: "100%",
-                          }}
-                        >
-                          <span
-                            style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}
-                          >
-                            <TeamShield userId={uid} displayName={name} size="sm" />
-                            <span style={{ fontWeight: 800, fontSize: "0.9rem" }}>{name}</span>
-                          </span>
-                          {isOpponent ? (
-                            <Lock size={15} color="#4B5563" aria-hidden="true" />
-                          ) : isChosen ? (
-                            <span className="stamp stamp-navy">SELECTED</span>
-                          ) : null}
-                        </div>
-                        <span className="small muted">
-                          {isOpponent
-                            ? `Week ${pickWeek} Opponent · Locked`
-                            : isChosen
-                              ? "Claimed for FLEX Slot"
-                              : "Eligible Teammate"}
-                        </span>
-                      </button>
+                        {countdown.locked ? "Locked" : countdown.label}
+                      </span>
                     );
-                  })}
-              </div>
-
-              <div className="grid-2" style={{ alignItems: "end" }}>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="ally-metric-category">
-                    Drafted Metric Category
-                  </label>
-                  <select
-                    id="ally-metric-category"
-                    className="input"
-                    value={selectedMetric}
-                    disabled={isPickWeekLocked}
-                    onChange={(e) => setSelectedMetric(e.target.value as MetricCategory)}
-                  >
-                    {METRIC_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {CATEGORY_LABELS[cat]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ width: "100%" }}
-                    disabled={busy || isPickWeekLocked || !selectedAlly}
-                    onClick={() => void onSaveAllyPick(pickWeek, selectedAlly, selectedMetric)}
-                  >
-                    Save Week {pickWeek} Ally Flex
-                  </button>
-                </div>
-              </div>
-
-              {savedPickForTargetWeek ? (
-                <div className="alert-banner alert-neutral">
-                  <span>
-                    Week {pickWeek} saved claim:{" "}
-                    <strong style={{ color: "var(--ink-primary)" }}>
-                      {detail.league.memberProfiles[savedPickForTargetWeek.targetUserId]
-                        ?.displayName ?? savedPickForTargetWeek.targetUserId}
-                    </strong>{" "}
-                    ({CATEGORY_LABELS[savedPickForTargetWeek.metricCategory]})
-                    {matchupAllyFlex?.valid ? (
-                      <>
-                        {" · "}
-                        <strong style={{ color: "var(--turf-green)" }} className="tabular">
-                          +{matchupAllyFlex.points.toFixed(1)} pts
-                        </strong>
-                      </>
-                    ) : null}
-                  </span>
-                </div>
-              ) : null}
+                  })()
+                : null}
             </div>
-          )}
-        </div>
-      </section>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <label
+                htmlFor="ally-week-select"
+                className="module-bar-sub"
+                style={{ color: "#E5E7EB" }}
+              >
+                Target Week
+              </label>
+              <select
+                id="ally-week-select"
+                className="input"
+                style={{ width: "auto", minWidth: "155px" }}
+                value={pickWeek}
+                onChange={(e) => {
+                  setPickWeek(Number(e.target.value));
+                }}
+              >
+                {detail.weeks.map((w) => {
+                  const locked = Date.now() >= Date.parse(w.allyPickLockUtc);
+                  return (
+                    <option key={w.weekNumber} value={w.weekNumber}>
+                      Week {w.weekNumber} {locked ? "(Locked)" : "(Open)"}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </div>
+
+          <div className="module-subbar">
+            <span>
+              Boost your lineup by claiming one teammate&apos;s metric category for the week. Your
+              current opponent is automatically locked out to prevent manipulation.
+            </span>
+          </div>
+
+          <div className="module-body">
+            {detail.league.memberUids.length <= 2 ? (
+              <div className="alert-banner alert-error">
+                Ally Flex unlocks once your league has 3 or more members so non-opponents are
+                available.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                {isPickWeekLocked ? (
+                  <div className="alert-banner alert-error">
+                    Week {pickWeek} locked at{" "}
+                    {activeWindow?.allyPickLockUtc.slice(0, 16).replace("T", " ")} UTC. Select an
+                    upcoming open week to set your next Ally Flex pick.
+                  </div>
+                ) : null}
+
+                <div className="ally-grid">
+                  {detail.league.memberUids
+                    .filter((uid) => uid !== currentUserId)
+                    .map((uid) => {
+                      const isOpponent = uid === opponentUid;
+                      const isChosen = selectedAlly === uid && !isOpponent;
+                      const name = detail.league.memberProfiles[uid]?.displayName ?? uid;
+                      return (
+                        <button
+                          key={uid}
+                          type="button"
+                          className="ally-card"
+                          aria-pressed={isChosen}
+                          disabled={isOpponent || isPickWeekLocked}
+                          onClick={() => setSelectedAlly(uid)}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: "8px",
+                              width: "100%",
+                            }}
+                          >
+                            <span
+                              style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}
+                            >
+                              <TeamShield userId={uid} displayName={name} size="sm" />
+                              <span style={{ fontWeight: 800, fontSize: "0.9rem" }}>{name}</span>
+                            </span>
+                            {isOpponent ? (
+                              <Lock size={15} color="#4B5563" aria-hidden="true" />
+                            ) : isChosen ? (
+                              <span className="stamp stamp-navy">SELECTED</span>
+                            ) : null}
+                          </div>
+                          <span className="small muted">
+                            {isOpponent
+                              ? `Week ${pickWeek} Opponent · Locked`
+                              : isChosen
+                                ? "Claimed for FLEX Slot"
+                                : "Eligible Teammate"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+
+                <div className="grid-2" style={{ alignItems: "end" }}>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="ally-metric-category">
+                      Drafted Metric Category
+                    </label>
+                    <select
+                      id="ally-metric-category"
+                      className="input"
+                      value={selectedMetric}
+                      disabled={isPickWeekLocked}
+                      onChange={(e) => setSelectedMetric(e.target.value as MetricCategory)}
+                    >
+                      {METRIC_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {CATEGORY_LABELS[cat]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ width: "100%" }}
+                      disabled={busy || isPickWeekLocked || !selectedAlly}
+                      onClick={() => void onSaveAllyPick(pickWeek, selectedAlly, selectedMetric)}
+                    >
+                      Save Week {pickWeek} Ally Flex
+                    </button>
+                  </div>
+                </div>
+
+                {savedPickForTargetWeek ? (
+                  <div className="alert-banner alert-neutral">
+                    <span>
+                      Week {pickWeek} saved claim:{" "}
+                      <strong style={{ color: "var(--ink-primary)" }}>
+                        {detail.league.memberProfiles[savedPickForTargetWeek.targetUserId]
+                          ?.displayName ?? savedPickForTargetWeek.targetUserId}
+                      </strong>{" "}
+                      ({CATEGORY_LABELS[savedPickForTargetWeek.metricCategory]})
+                      {matchupAllyFlex?.valid ? (
+                        <>
+                          {" · "}
+                          <strong style={{ color: "var(--turf-green)" }} className="tabular">
+                            +{matchupAllyFlex.points.toFixed(1)} pts
+                          </strong>
+                        </>
+                      ) : null}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="module" aria-label="Watch sync hub">
         <div className="module-bar">
@@ -483,7 +544,7 @@ export function AllyAndSyncView({
               <span className="stamp stamp-correcting">SETUP NEEDED</span>
             )}
           </div>
-          {detail.league.isDemo ? (
+          {(isDemoSession || detail.league.isDemo) && !inZeroLeagueLaunchpad ? (
             <button
               type="button"
               className="btn btn-turf btn-sm"
@@ -759,7 +820,7 @@ export function AllyAndSyncView({
                         onClick={() =>
                           void handleCopy(
                             "hae-header",
-                            `Bearer ${testTokenInput.trim() || freshTokenSecret || "<your_ff_sync_token>"}`,
+                            `Bearer ${!isDemoSession && freshTokenSecret ? freshTokenSecret : "<paste_ff_sync_token>"}`,
                           )
                         }
                       >
@@ -773,7 +834,9 @@ export function AllyAndSyncView({
                     </div>
                     <pre className="code-block break-token">
                       Authorization: Bearer{" "}
-                      {testTokenInput.trim() || freshTokenSecret || "<paste_ff_sync_token>"}
+                      {!isDemoSession && freshTokenSecret
+                        ? freshTokenSecret
+                        : "<paste_ff_sync_token>"}
                     </pre>
 
                     <ol className="step-list">
@@ -802,8 +865,8 @@ export function AllyAndSyncView({
                       </li>
                       <li>
                         Add <strong>Get Contents of URL</strong> (Method: <code>POST</code>, Header:{" "}
-                        <code>Authorization: Bearer &lt;token&gt;</code>) sending Apple Health data
-                        to:
+                        <code>Authorization: Bearer &lt;paste_ff_sync_token&gt;</code>) sending
+                        Apple Health data to:
                       </li>
                     </ol>
                     <div
@@ -929,23 +992,32 @@ export function AllyAndSyncView({
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      void file.text().then((text) => {
-                        try {
-                          const parsed = parseHealthImportText(text, {
-                            fileName: file.name,
-                            defaultTimeZone: detail.league.timezone,
-                          });
-                          setImportResult(parsed);
-                          setImportFileName(file.name);
-                          setImportError(null);
-                        } catch (err) {
+                      void file
+                        .text()
+                        .then((text) => {
+                          try {
+                            const parsed = parseHealthImportText(text, {
+                              fileName: file.name,
+                              defaultTimeZone: detail.league.timezone,
+                            });
+                            setImportResult(parsed);
+                            setImportFileName(file.name);
+                            setImportError(null);
+                          } catch (err) {
+                            setImportResult(null);
+                            setImportFileName(file.name);
+                            setImportError(
+                              err instanceof Error ? err.message : "Could not parse health file.",
+                            );
+                          }
+                        })
+                        .catch((err: unknown) => {
                           setImportResult(null);
                           setImportFileName(file.name);
                           setImportError(
-                            err instanceof Error ? err.message : "Could not parse health file.",
+                            err instanceof Error ? err.message : "Could not read selected file.",
                           );
-                        }
-                      });
+                        });
                     }}
                   />
                   <button
@@ -1332,7 +1404,7 @@ export function AllyAndSyncView({
               <Activity size={16} aria-hidden="true" />
               7-Day Personal Training Ledger
             </h2>
-            {!isDemoSession ? (
+            {!((isDemoSession || detail.league.isDemo) && !inZeroLeagueLaunchpad) ? (
               <button
                 type="button"
                 className="btn btn-dark btn-sm"
@@ -1355,6 +1427,13 @@ export function AllyAndSyncView({
           </div>
 
           {(() => {
+            const browserTimeZone =
+              typeof Intl !== "undefined"
+                ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+                : "America/Los_Angeles";
+            const ledgerTimeZone = inZeroLeagueLaunchpad ? browserTimeZone : detail.league.timezone;
+            const isDemoLedgerView =
+              (isDemoSession || detail.league.isDemo) && !inZeroLeagueLaunchpad;
             const myMatchupSide = matchupsData.matchups
               .flatMap((m) => [m.home, m.away])
               .find((s) => s.userId === currentUserId);
@@ -1370,28 +1449,27 @@ export function AllyAndSyncView({
               workoutMinutes: d.qualifyingWorkoutCount * 30,
               provenance: d.provenance ?? "empty",
             }));
-            const ledgerRows = (personalMetrics.length > 0 ? personalMetrics : fallbackDemoRows)
-              .slice()
-              .sort((a, b) => (a.localDate < b.localDate ? 1 : a.localDate > b.localDate ? -1 : 0))
-              .slice(0, 7);
-
-            const workoutCountByDate = new Map<string, number>();
-            for (const w of personalWorkouts) {
-              const dt = w.localDate ?? w.startedAt.slice(0, 10);
-              workoutCountByDate.set(dt, (workoutCountByDate.get(dt) ?? 0) + 1);
-            }
             const fallbackWorkoutCountByDate = new Map<string, number>();
             for (const d of myMatchupSide?.ownBreakdown?.dailyBreakdowns ?? []) {
               fallbackWorkoutCountByDate.set(d.localDate, d.qualifyingWorkoutCount);
             }
 
-            const loadDayIntoForm = (row: PersonalSnapshotEntry) => {
+            const ledgerEntries = resolvePersonalLedgerRows({
+              snapshots: isDemoLedgerView ? fallbackDemoRows : personalMetrics,
+              workouts: personalWorkouts,
+              timeZone: ledgerTimeZone,
+              fallbackWorkoutCounts: isDemoLedgerView ? fallbackWorkoutCountByDate : undefined,
+              maxDays: 7,
+            });
+
+            const loadDayIntoForm = (entry: (typeof ledgerEntries)[number]) => {
+              const row = entry.snapshot;
               setLocalDate(row.localDate);
               if (row.steps !== undefined) setSteps(String(row.steps));
               if (row.sleepMinutes !== undefined) setSleepMinutes(String(row.sleepMinutes));
               if (row.zone2Minutes !== undefined) setZone2Minutes(String(row.zone2Minutes));
               if (row.activeMinutes !== undefined) setActiveMinutes(String(row.activeMinutes));
-              if (row.workoutMinutes !== undefined) setWorkoutMinutes(String(row.workoutMinutes));
+              setWorkoutMinutes(String(entry.workoutMinutes));
               setVo2Max(row.vo2Max !== undefined ? String(row.vo2Max) : "");
               setRestingHr(row.restingHr !== undefined ? String(row.restingHr) : "");
             };
@@ -1409,7 +1487,7 @@ export function AllyAndSyncView({
               return { cls: "stamp stamp-upcoming", label: "Empty" };
             };
 
-            if (ledgerRows.length === 0) {
+            if (ledgerEntries.length === 0) {
               return (
                 <div className="module-body">
                   <p className="muted small" style={{ margin: 0 }}>
@@ -1437,19 +1515,21 @@ export function AllyAndSyncView({
                         </tr>
                       </thead>
                       <tbody>
-                        {ledgerRows.map((row) => {
+                        {ledgerEntries.map((entry) => {
+                          const row = entry.snapshot;
                           const badge = provBadge(row.provenance);
-                          const wktCount =
-                            workoutCountByDate.get(row.localDate) ??
-                            fallbackWorkoutCountByDate.get(row.localDate) ??
-                            0;
                           return (
-                            <tr
-                              key={row.localDate}
-                              className="row-clickable"
-                              onClick={() => loadDayIntoForm(row)}
-                            >
-                              <td className="tabular">{row.localDate}</td>
+                            <tr key={row.localDate} className="row-clickable">
+                              <td className="tabular">
+                                <button
+                                  type="button"
+                                  className="ledger-load-btn tabular"
+                                  aria-label={`Load ${row.localDate} metrics into Quick Log`}
+                                  onClick={() => loadDayIntoForm(entry)}
+                                >
+                                  {row.localDate}
+                                </button>
+                              </td>
                               <td>
                                 <span className={badge.cls}>{badge.label}</span>
                               </td>
@@ -1459,7 +1539,7 @@ export function AllyAndSyncView({
                               </td>
                               <td className="num tabular">{row.zone2Minutes ?? 0}m</td>
                               <td className="num tabular">{row.activeMinutes ?? 0}m</td>
-                              <td className="num tabular">{wktCount}</td>
+                              <td className="num tabular">{entry.workoutCount}</td>
                             </tr>
                           );
                         })}
@@ -1469,14 +1549,15 @@ export function AllyAndSyncView({
                 </div>
 
                 <div className="module-body ledger-mobile">
-                  {ledgerRows.map((row) => {
+                  {ledgerEntries.map((entry) => {
+                    const row = entry.snapshot;
                     const badge = provBadge(row.provenance);
                     return (
                       <button
                         key={row.localDate}
                         type="button"
                         className="ledger-card"
-                        onClick={() => loadDayIntoForm(row)}
+                        onClick={() => loadDayIntoForm(entry)}
                       >
                         <div className="ledger-card-top">
                           <strong className="tabular">{row.localDate}</strong>
@@ -1487,6 +1568,7 @@ export function AllyAndSyncView({
                           <span>{formatSleepDuration(row.sleepMinutes ?? 0)} sleep</span>
                           <span>{row.zone2Minutes ?? 0}m Z2</span>
                           <span>{row.activeMinutes ?? 0}m act</span>
+                          <span>{entry.workoutCount} wkts</span>
                         </div>
                       </button>
                     );

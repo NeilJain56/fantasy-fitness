@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { getMyMetrics } from "./api.js";
 import {
   buildAllyHypeMessage,
   buildJoinShareUrl,
@@ -10,6 +11,7 @@ import {
   getTimeZoneOptions,
   getTodayLocalDate,
   hoursMinutesToSleepMinutes,
+  resolvePersonalLedgerRows,
   sleepMinutesToHoursMinutes,
 } from "./mvp-helpers.js";
 
@@ -88,5 +90,68 @@ describe("MVP web helpers", () => {
     const customOpts = getTimeZoneOptions("America/Phoenix");
     expect(customOpts[0]?.value).toBe("America/Phoenix");
     expect(formatLocalDateTime("2026-04-13T12:00:00.000Z", "UTC")).toContain("Apr");
+  });
+
+  it("deduplicates multi-source ledger snapshots by provenance and maps evening workouts in local timezone", () => {
+    const resolved = resolvePersonalLedgerRows({
+      timeZone: "America/Los_Angeles",
+      snapshots: [
+        { userId: "u1", localDate: "2026-12-17", steps: 4200, provenance: "manual" },
+        { userId: "u1", localDate: "2026-12-17", steps: 11200, provenance: "shortcut" },
+        { userId: "u1", localDate: "2026-12-16", steps: 9100, provenance: "manual" },
+        { userId: "u1", localDate: "2026-12-15", steps: 8000, provenance: "manual" },
+        { userId: "u1", localDate: "2026-12-14", steps: 7500, provenance: "manual" },
+        { userId: "u1", localDate: "2026-12-13", steps: 7200, provenance: "manual" },
+        { userId: "u1", localDate: "2026-12-12", steps: 6900, provenance: "manual" },
+        { userId: "u1", localDate: "2026-12-11", steps: 6400, provenance: "manual" },
+        { userId: "u1", localDate: "2026-12-10", steps: 5000, provenance: "manual" },
+      ],
+      workouts: [
+        // 2026-12-17 04:00:00Z is Dec 16 at 8 PM PST in America/Los_Angeles
+        { startedAt: "2026-12-17T04:00:00.000Z", durationSec: 2700 },
+      ],
+      maxDays: 7,
+    });
+
+    expect(resolved).toHaveLength(7);
+    expect(resolved[0]?.snapshot.localDate).toBe("2026-12-17");
+    expect(resolved[0]?.snapshot.provenance).toBe("shortcut");
+    expect(resolved[0]?.snapshot.steps).toBe(11200);
+    expect(resolved[0]?.workoutCount).toBe(0);
+    expect(resolved[0]?.workoutMinutes).toBe(0);
+
+    expect(resolved[1]?.snapshot.localDate).toBe("2026-12-16");
+    expect(resolved[1]?.workoutCount).toBe(1);
+    expect(resolved[1]?.workoutMinutes).toBe(45);
+    expect(resolved[6]?.snapshot.localDate).toBe("2026-12-11");
+  });
+
+  it("maps GET /api/me/metrics timeZone query and window.localDates cleanly to from/to", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          window: {
+            weekNumber: 1,
+            localDates: ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-20"],
+          },
+          snapshots: [],
+          workouts: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    try {
+      const res = await getMyMetrics("tok-test", { timeZone: "America/Los_Angeles" });
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/me/metrics?timeZone=America%2FLos_Angeles",
+        expect.objectContaining({
+          headers: expect.objectContaining({ authorization: "Bearer tok-test" }),
+        }),
+      );
+      expect(res.from).toBe("2026-12-14");
+      expect(res.to).toBe("2026-12-20");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

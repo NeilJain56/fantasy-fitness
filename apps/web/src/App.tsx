@@ -213,6 +213,7 @@ export function App() {
   useEffect(() => {
     if (!pendingJoinCode) {
       setInvitePreview(null);
+      setInvitePreviewLoading(false);
       return;
     }
     let active = true;
@@ -275,6 +276,9 @@ export function App() {
         listMyLeagues(token),
         listSyncTokens(token),
       ]);
+      if (sessionRef.current?.uid !== currentSession.uid) {
+        return;
+      }
       setLiveLeagues(leaguesRes.leagues);
       setLiveTokens(tokensRes.tokens);
 
@@ -297,6 +301,9 @@ export function App() {
 
       setActiveLeagueId(chosenId);
       const detail = await fetchLeagueDetail(token, chosenId);
+      if (sessionRef.current?.uid !== currentSession.uid) {
+        return;
+      }
       setLiveDetail(detail);
       const wk =
         targetWeek ??
@@ -315,6 +322,9 @@ export function App() {
           : Promise.resolve(null),
         loadPersonalMetricsWindow(token, detail.league.timezone),
       ]);
+      if (sessionRef.current?.uid !== currentSession.uid) {
+        return;
+      }
       setLiveMatchups(matchups);
       setLiveStandings(standings);
       recordMatchupPick(chosenId, wk, currentSession.uid, matchups);
@@ -324,6 +334,9 @@ export function App() {
 
       if (detail.league.commissionerUid === currentSession.uid) {
         const inv = await listInvites(token, chosenId);
+        if (sessionRef.current?.uid !== currentSession.uid) {
+          return;
+        }
         setLiveInvites(inv.invites);
       } else {
         setLiveInvites([]);
@@ -436,17 +449,25 @@ export function App() {
 
   async function handleSignOut() {
     clearAlerts();
-    if (serverConfig?.firebase) {
-      await signOutGoogle(serverConfig.firebase);
+    try {
+      if (serverConfig?.firebase) {
+        await signOutGoogle(serverConfig.firebase);
+      }
+    } catch {
+      // Clear local session even if remote revoke/sign-out fails cleanly.
+    } finally {
+      setSession(null);
+      setDemoOptIn(false);
+      setActiveLeagueId("lg_demo");
+      setSelectedWeek(3);
+      setLiveAllyPicks({});
+      setFreshTokenSecret(null);
+      setFreshInviteCode(null);
+      setPendingJoinTeamName("");
+      setLaunchpadJoinCode("");
+      dismissPendingInvite();
+      setBannerSuccess("Signed out. Switched back to Interactive Demo Mode.");
     }
-    setSession(null);
-    setDemoOptIn(false);
-    setActiveLeagueId("lg_demo");
-    setSelectedWeek(3);
-    setLiveAllyPicks({});
-    setFreshTokenSecret(null);
-    setFreshInviteCode(null);
-    setBannerSuccess("Signed out. Switched back to Interactive Demo Mode.");
   }
 
   async function handleSelectWeek(nextWeek: number) {
@@ -827,7 +848,7 @@ export function App() {
       }
       await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
       setBannerSuccess("Invite link ready and copied for your league.");
-      return minted.inviteCode;
+      return shareUrl;
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to mint invite link.");
       return null;
@@ -1065,11 +1086,20 @@ export function App() {
     if (!session) {
       return;
     }
+    clearAlerts();
+    setBusy(true);
     try {
       const token = await session.getToken();
-      await loadPersonalMetricsWindow(token, effectiveDetail.league.timezone);
+      const tz = isLiveAuthenticated
+        ? effectiveDetail.league.timezone
+        : typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+          : "America/Los_Angeles";
+      await loadPersonalMetricsWindow(token, tz);
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to refresh personal metrics.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1482,12 +1512,13 @@ export function App() {
 
         {activeTab === "ally-sync" ? (
           <AllyAndSyncView
-            key={activeLeagueId}
+            key={`${sessionUid ?? "demo"}:${activeLeagueId}`}
             detail={effectiveDetail}
             matchupsData={effectiveMatchups}
             selectedWeek={selectedWeek}
             currentUserId={currentUserId}
             isDemoSession={!session}
+            inZeroLeagueLaunchpad={showZeroLeagueLaunchpad}
             savedAllyPicksByWeek={savedAllyPicksByWeek}
             playoffMatchups={effectiveStandings.playoffBracket?.matchups}
             onLoadWeekPicks={handleLoadWeekPicks}
@@ -1497,6 +1528,7 @@ export function App() {
             personalWorkouts={personalWorkouts}
             metricsRange={metricsRange}
             onRefreshPersonalMetrics={handleRefreshPersonalMetrics}
+            onJumpToLeaguesTab={() => setActiveTab("leagues")}
             onSaveAllyPick={handleSaveAllyPick}
             onSubmitManualMetrics={handleSubmitManualMetrics}
             onSimulateWatchSync={handleSimulateWatchSync}
@@ -1521,7 +1553,7 @@ export function App() {
 
         {activeTab === "leagues" ? (
           <LeaguesView
-            key={activeLeagueId}
+            key={`${sessionUid ?? "demo"}:${activeLeagueId}`}
             leagues={effectiveLeagues}
             activeLeagueId={activeLeagueId}
             detail={effectiveDetail}

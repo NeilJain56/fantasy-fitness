@@ -29,7 +29,7 @@ Maintained by the **Metrics & Workflow Retro Team** ([`metrics-analyst`](../.age
 | 2026-12-18 | PR #18 (`feat/fantasy-football-ui-revamp`) | Single PR | 2 | 2 | Yes | No | Official ESPN Fantasy Football UI revamp (`#EDEFF2` canvas, `#121316` chrome, `#CC0000` accent, self-hosted Barlow Condensed/Inter, `ScoreboardTicker`, `TeamShield`, symmetrical box score); 4-lens review + `browser` QA caught Semifinal `byeUserId` masking, Demo invite guard, light-in-dark focus ring, & font MIME coverage; 85 tests |
 | 2026-12-18 | PR #19 (`stack/usable-mvp/01-connectors-sync`) | Stack 1/3 | 1 | 2 | Yes | No | Health Auto Export (`512 KiB`), CSV/JSON `parseHealthImportText`, `POST /api/ingest/test`, & `clearManualWorkoutDates` (`5559ba8`) |
 | 2026-12-18 | PR #20 (`stack/usable-mvp/02-league-lifecycle`) | Stack 2/3 | 1 | 2 | Yes | No | Public invite preview, `lockedSchedule`, pre-season edit/leave/delete, post-lock `cheeringForMe`, Firestore write guard; 93 tests (`c503d96`) |
-| 2026-12-18 | `stack/usable-mvp/03-web-usable-mvp` | Stack 3/3 | 1 | 1 | Pending | No | Invite ticket, 0-league Launchpad, Pre-Season Lobby, 3-path Watch Sync Hub + live token test + CSV/JSON parser, Sleep `hrs/min`, 7-day ledger, Monday kickoff picker |
+| 2026-12-18 | `stack/usable-mvp/03-web-usable-mvp` | Stack 3/3 | 2 | 2 | Pending | No | Invite ticket, 0-league Launchpad, Pre-Season Lobby, 3-path Watch Sync Hub + live token test + CSV/JSON parser, Sleep `hrs/min`, 7-day ledger, Monday kickoff picker; R2 review hardened token masking/sign-out/Launchpad isolation & ledger dedup; 100 tests |
 
 ---
 

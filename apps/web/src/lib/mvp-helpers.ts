@@ -1,3 +1,5 @@
+import { getLocalDateInTimeZone } from "@fantasy-fitness/scoring-engine";
+
 export interface TimeZoneOption {
   value: string;
   label: string;
@@ -153,4 +155,89 @@ export function buildAllyHypeMessage(params: {
   weekNumber: number;
 }): string {
   return `WEEK ${params.weekNumber} ALLY FLEX (${params.leagueName}): I'm riding with ${params.targetName}'s ${params.metricLabel} this week — bring it home!`;
+}
+
+const LEDGER_PROVENANCE_RANK: Record<string, number> = {
+  oauth: 4,
+  shortcut: 3,
+  manual: 2,
+  simulator: 1,
+};
+
+export interface LedgerSnapshotLike {
+  userId: string;
+  localDate: string;
+  steps?: number | undefined;
+  sleepMinutes?: number | undefined;
+  zone2Minutes?: number | undefined;
+  activeMinutes?: number | undefined;
+  workoutMinutes?: number | undefined;
+  vo2Max?: number | undefined;
+  restingHr?: number | undefined;
+  provenance: string;
+  source?: string | undefined;
+  updatedAt?: string | undefined;
+}
+
+export interface LedgerWorkoutLike {
+  localDate?: string | undefined;
+  startedAt: string;
+  durationSec: number;
+}
+
+export interface ResolvedLedgerRow<T extends LedgerSnapshotLike = LedgerSnapshotLike> {
+  snapshot: T;
+  workoutCount: number;
+  workoutMinutes: number;
+}
+
+export function resolvePersonalLedgerRows<T extends LedgerSnapshotLike>(params: {
+  snapshots: readonly T[];
+  workouts: readonly LedgerWorkoutLike[];
+  timeZone: string;
+  fallbackWorkoutCounts?: ReadonlyMap<string, number> | undefined;
+  maxDays?: number | undefined;
+}): ResolvedLedgerRow<T>[] {
+  const byDate = new Map<string, T>();
+  for (const snap of params.snapshots) {
+    const existing = byDate.get(snap.localDate);
+    if (!existing) {
+      byDate.set(snap.localDate, snap);
+      continue;
+    }
+    const newRank = LEDGER_PROVENANCE_RANK[snap.provenance] ?? 0;
+    const oldRank = LEDGER_PROVENANCE_RANK[existing.provenance] ?? 0;
+    if (
+      newRank > oldRank ||
+      (newRank === oldRank && (snap.updatedAt ?? "") >= (existing.updatedAt ?? ""))
+    ) {
+      byDate.set(snap.localDate, snap);
+    }
+  }
+
+  const workoutCountByDate = new Map<string, number>();
+  const workoutSecondsByDate = new Map<string, number>();
+  for (const w of params.workouts) {
+    const dateKey = w.localDate ?? getLocalDateInTimeZone(w.startedAt, params.timeZone);
+    workoutCountByDate.set(dateKey, (workoutCountByDate.get(dateKey) ?? 0) + 1);
+    workoutSecondsByDate.set(dateKey, (workoutSecondsByDate.get(dateKey) ?? 0) + w.durationSec);
+  }
+
+  const maxDays = params.maxDays ?? 7;
+  return [...byDate.values()]
+    .sort((a, b) => (a.localDate < b.localDate ? 1 : a.localDate > b.localDate ? -1 : 0))
+    .slice(0, maxDays)
+    .map((snapshot) => {
+      const fromWorkoutsCount = workoutCountByDate.get(snapshot.localDate);
+      const fromFallbackCount = params.fallbackWorkoutCounts?.get(snapshot.localDate);
+      const workoutCount = fromWorkoutsCount ?? fromFallbackCount ?? 0;
+      const secs = workoutSecondsByDate.get(snapshot.localDate);
+      const workoutMinutes =
+        secs !== undefined ? Math.round(secs / 60) : (snapshot.workoutMinutes ?? 0);
+      return {
+        snapshot,
+        workoutCount,
+        workoutMinutes,
+      };
+    });
 }
