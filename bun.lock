@@ -19,6 +19,22 @@
         "firebase-admin": "^14.7.0",
       },
     },
+    "apps/marketing": {
+      "name": "@fantasy-fitness/marketing",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@fantasy-fitness/scoring-engine": "workspace:*",
+        "@fontsource/barlow-condensed": "^5.3.1",
+        "@fontsource/inter": "^5.3.2",
+        "@types/react": "^19.3.4",
+        "@types/react-dom": "^19.3.0",
+        "@vitejs/plugin-react": "^6.3.1",
+        "lucide-react": "^1.94.0",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "vite": "^8.4.4",
+      },
+    },
     "apps/web": {
       "name": "@fantasy-fitness/web",
       "version": "0.1.0",
@@ -147,6 +163,8 @@
     "@fantasy-fitness/api": ["@fantasy-fitness/api@workspace:apps/api"],
 
     "@fantasy-fitness/connectors": ["@fantasy-fitness/connectors@workspace:packages/connectors"],
+
+    "@fantasy-fitness/marketing": ["@fantasy-fitness/marketing@workspace:apps/marketing"],
 
     "@fantasy-fitness/scoring-engine": ["@fantasy-fitness/scoring-engine@workspace:packages/scoring-engine"],
 

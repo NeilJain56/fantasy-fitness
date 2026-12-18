@@ -6,6 +6,7 @@ import {
   COMMON_TIMEZONES,
   describeSyncTrust,
   extractJoinCodeFromSearch,
+  extractTabFromSearch,
   formatCalendarDate,
   formatCalendarRange,
   formatIrPassCount,
@@ -226,5 +227,41 @@ describe("MVP web helpers", () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it("extracts allowlisted ?tab= values safely, coexists with ?join=, and rejects unknown/prototype keys", () => {
+    expect(extractTabFromSearch("?tab=matchup")).toBe("matchup");
+    expect(extractTabFromSearch("?tab=ally-sync")).toBe("ally-sync");
+    expect(extractTabFromSearch("?tab=standings")).toBe("standings");
+    expect(extractTabFromSearch("?tab=leagues")).toBe("leagues");
+
+    expect(extractTabFromSearch("?tab=%20LEAGUES%20")).toBe("leagues");
+    expect(extractTabFromSearch("?tab=Ally-Sync")).toBe("ally-sync");
+    expect(extractTabFromSearch("?tab=  Standings  ")).toBe("standings");
+
+    const tabFirst = "?tab=leagues&join=ff_inv_AbC-12_xYz";
+    expect(extractTabFromSearch(tabFirst)).toBe("leagues");
+    expect(extractJoinCodeFromSearch(tabFirst)).toBe("ff_inv_AbC-12_xYz");
+
+    const joinFirst = "?join=ff_inv_AbC-12_xYz&tab=ally-sync";
+    expect(extractTabFromSearch(joinFirst)).toBe("ally-sync");
+    expect(extractJoinCodeFromSearch(joinFirst)).toBe("ff_inv_AbC-12_xYz");
+
+    expect(extractTabFromSearch("")).toBeNull();
+    expect(extractTabFromSearch("?")).toBeNull();
+    expect(extractTabFromSearch("?tab=")).toBeNull();
+    expect(extractTabFromSearch("?tab=%20%20")).toBeNull();
+    expect(extractTabFromSearch("?join=ff_inv_abc")).toBeNull();
+    expect(extractTabFromSearch("?tab=settings")).toBeNull();
+    expect(extractTabFromSearch("?tab=sync")).toBeNull();
+    expect(extractTabFromSearch("?tab=__proto__")).toBeNull();
+    expect(extractTabFromSearch("?tab=constructor")).toBeNull();
+    expect(extractTabFromSearch("?tab=prototype")).toBeNull();
+    expect(extractTabFromSearch("?tab=toString")).toBeNull();
+    expect(extractTabFromSearch("?tab=hasOwnProperty")).toBeNull();
+    expect(extractTabFromSearch("?TAB=leagues")).toBeNull();
+    expect(extractTabFromSearch("?tab=standings&tab=leagues")).toBe("standings");
+    expect(extractTabFromSearch("?tab=invalid&tab=leagues")).toBeNull();
+    expect(extractTabFromSearch("?tab=%E0%A4%A")).toBeNull();
   });
 });

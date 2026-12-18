@@ -10,7 +10,7 @@
 - **Frontend (`apps/web`):** Mobile-first React + Vite PWA with hybrid Capacitor 8 native bridge (`@capacitor/core`, `@capacitor/app`, `@capacitor/browser`, `@capacitor/preferences`, `@capacitor-firebase/authentication`, `@capgo/capacitor-health`) and brand-first 3-Watch onboarding (**Apple Watch**, **Garmin**, **Pixel Watch**).
 - **Mobile Shell (`apps/mobile`):** Isolated Capacitor 8 iOS (Swift Package Manager, `swift-tools-version: 6.1`, `Google`-only trait excluding Facebook SDK, read-only HealthKit entitlements + `PrivacyInfo.xcprivacy`) and Android (`minSdkVersion = 26`, `rgcfaIncludeGoogle = true`, `allowBackup="false"`, strictly 6 read-only Health Connect permissions) packaging project.
 - **Database & Auth:** Firebase Authentication (Google Sign-In + Sign in with Apple on native iOS; `skipNativeAuth: true` so JS SDK owns session state) + named Firestore Enterprise database (Starter Tier) guarded by audited `firestore.rules`.
-- **Tooling & Native CI:** `bun` workspaces (`packages/*`, `apps/api`, `apps/web`) locally + Node 22 runtime, Biome (`lint`), TypeScript (`typecheck`), Vitest (`test`), [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), and [`.github/workflows/mobile-build.yml`](../.github/workflows/mobile-build.yml) (Android debug APK + iOS Simulator unsigned build).
+- **Tooling & Native CI:** `bun` workspaces (`packages/*`, `apps/api`, `apps/web`, `apps/marketing`) locally + Node 22 runtime, Biome (`lint`), TypeScript (`typecheck`), Vitest (`test`), [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), and [`.github/workflows/mobile-build.yml`](../.github/workflows/mobile-build.yml) (Android debug APK + iOS Simulator unsigned build).
 
 ## 2. Repository Layout
 
@@ -25,7 +25,8 @@
 └── apps/
     ├── api/                         # Server-authoritative ingestion, league API, /privacy & scoring runner
     ├── web/                         # ESPN-inspired mobile-first React + Vite PWA & Capacitor bridge
-    └── mobile/                      # Isolated Capacitor 8 iOS (SPM) & Android (Gradle) shell
+    ├── mobile/                      # Isolated Capacitor 8 iOS (SPM) & Android (Gradle) shell
+    └── marketing/                   # Standalone zero-runtime-dep broadcast marketing front-site
 ```
 
 ## 3. Data Model (Flat Top-Level Firestore Collections)
@@ -53,4 +54,5 @@
 
 ## 5. Deployment
 
-- Google Cloud Run (`--no-build`, `node apps/api/dist/server.js` serving API + static built PWA + `/privacy`, `apps/mobile/` excluded via `.gcloudignore`) paired with Firebase Auth + Firestore Enterprise. Native mobile release steps live in [`MOBILE_RELEASE_GUIDE.md`](./MOBILE_RELEASE_GUIDE.md).
+- **Main App (`fantasy-fitness`):** Google Cloud Run (`--no-build`, `node apps/api/dist/server.js` serving API + static built `apps/web/dist` + `/privacy` at `https://fantasy-fitness.cloud.run`, excluding `apps/mobile/` and `apps/marketing/` via root `.gcloudignore`) paired with Firebase Auth + Firestore Enterprise. Native mobile release steps live in [`MOBILE_RELEASE_GUIDE.md`](./MOBILE_RELEASE_GUIDE.md).
+- **Marketing Front-Site (`fantasy-fitness-site`):** Separate Google Cloud Run service (`--source apps/marketing --no-build`, pure Node 22 `node server.mjs` serving `apps/marketing/dist` with zero runtime npm dependencies and runtime `/app-config.js` pointing to `APP_BASE_URL=https://fantasy-fitness.cloud.run`), mapped to `https://join-fantasy-fitness.cloud.run` (fallback `https://get-fantasy-fitness.cloud.run`). All click-throughs are top-level navigations (`/?tab=leagues`, `/?tab=matchup`, `/?join=<code>`); zero cross-origin API calls required.
