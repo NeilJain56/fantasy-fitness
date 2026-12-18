@@ -35,6 +35,18 @@
           "description": "Map of uid to week numbers where IR pass is activated."
         },
         "scheduleSeed": { "type": "number" },
+        "scoringPreset": { "type": "string", "maxLength": 24 },
+        "maxMembers": { "type": "number" },
+        "consolationBracketName": { "type": "string", "maxLength": 64 },
+        "autoRolloverAllyFlex": { "type": "boolean" },
+        "memberPreferences": {
+          "type": "object",
+          "description": "Map of uid to optional personal timeZone and shift dayResetHour (0..12)."
+        },
+        "departedMembers": {
+          "type": "object",
+          "description": "Historical roster metadata for mid-season departed managers preserved for past box scores."
+        },
         "lockedSchedule": {
           "type": "array",
           "description": "Immutable regular-season weekly schedule once roster or Week 1 locks."

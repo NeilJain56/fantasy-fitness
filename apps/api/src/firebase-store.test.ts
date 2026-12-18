@@ -1183,4 +1183,399 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
     await store.deleteLeague("lg-lock-check");
     expect(fake.collections.get("leagueMessages")?.has("msg-1")).toBe(false);
   });
+
+  it("supports range-bounded single-field queries, member preferences, mid-season drops preserving past allyPicks, matchup queries, and leagueMessages CRUD/reactions", async () => {
+    const fake = createFakeFirestore();
+    const queryFilterCounts: number[] = [];
+    const rawCollection = (
+      fake.db as unknown as {
+        collection: (name: string) => Record<string, unknown>;
+      }
+    ).collection.bind(fake.db);
+    (fake.db as unknown as { collection: (name: string) => Record<string, unknown> }).collection = (
+      colName: string,
+    ) => {
+      const col = rawCollection(colName) as {
+        where: (
+          field: string,
+          op: string,
+          val: unknown,
+        ) => {
+          where?: (f: string, o: string, v: unknown) => unknown;
+          get: () => Promise<unknown>;
+        };
+      };
+      return {
+        ...col,
+        where(field: string, op: string, value: unknown) {
+          let count = 1;
+          const inner = col.where(field, op, value);
+          const wrap = (q: typeof inner): typeof inner => ({
+            ...q,
+            where(f2: string, o2: string, v2: unknown) {
+              count += 1;
+              return wrap(
+                (
+                  q as unknown as { where: (a: string, b: string, c: unknown) => typeof inner }
+                ).where(f2, o2, v2),
+              );
+            },
+            async get() {
+              queryFilterCounts.push(count);
+              return q.get();
+            },
+          });
+          return wrap(inner);
+        },
+      };
+    };
+
+    const store = new FirestoreAppStore(
+      { projectId: "proj-test", firestoreDatabaseId: "ff-db" },
+      fake.db,
+    );
+
+    // Date-bounded snapshot & workout queries use single-field Firestore queries only
+    await store.upsertDailySnapshot({
+      idempotencyKey: "1".repeat(64),
+      userId: "u-alice",
+      source: "manual",
+      localDate: "2026-01-15",
+      steps: 2000,
+      sleepMinutes: 400,
+      zone2Minutes: 0,
+      activeMinutes: 10,
+      workoutCount: 0,
+      provenance: "manual",
+    });
+    await store.upsertDailySnapshot({
+      idempotencyKey: "2".repeat(64),
+      userId: "u-alice",
+      source: "manual",
+      localDate: "2026-04-07",
+      steps: 9000,
+      sleepMinutes: 420,
+      zone2Minutes: 20,
+      activeMinutes: 40,
+      workoutCount: 1,
+      provenance: "manual",
+    });
+    await store.upsertWorkout({
+      idempotencyKey: "3".repeat(64),
+      userId: "u-alice",
+      source: "strava",
+      externalId: "old",
+      type: "Run",
+      startedAt: "2026-01-15T12:00:00.000Z",
+      durationSec: 1200,
+      provenance: "oauth",
+    });
+    await store.upsertWorkout({
+      idempotencyKey: "4".repeat(64),
+      userId: "u-alice",
+      source: "strava",
+      externalId: "cur",
+      type: "Run",
+      startedAt: "2026-04-07T12:00:00.000Z",
+      durationSec: 1800,
+      provenance: "oauth",
+    });
+
+    const filteredSnaps = await store.listSnapshotsForUsers(["u-alice"], {
+      minLocalDate: "2026-03-01",
+      maxLocalDate: "2026-04-30",
+    });
+    const filteredWorkouts = await store.listWorkoutsForUsers(["u-alice"], {
+      minStartedAtIso: "2026-03-01T00:00:00.000Z",
+      maxStartedAtIso: "2026-04-30T23:59:59.000Z",
+    });
+    expect(filteredSnaps.map((s) => s.localDate)).toEqual(["2026-04-07"]);
+    expect(filteredWorkouts.map((w) => w.externalId)).toEqual(["cur"]);
+    expect(queryFilterCounts.every((c) => c === 1)).toBe(true);
+
+    // League creation, member preferences, mid-season drop preserving Week 1 allyPicks
+    await store.createLeagueWithRuleset(
+      {
+        leagueId: "lg-s3",
+        name: "Store Slice 3",
+        commissionerUid: "u-alice",
+        memberUids: ["u-alice", "u-bob", "u-carol"],
+        memberProfiles: {
+          "u-alice": { uid: "u-alice", displayName: "Alice" },
+          "u-bob": { uid: "u-bob", displayName: "Bob" },
+          "u-carol": { uid: "u-carol", displayName: "Carol" },
+        },
+        isDemo: false,
+        timezone: "UTC",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 4,
+        regularSeasonWeeks: 2,
+        statCorrectionHours: 24,
+        activeRulesetVersion: 1,
+        useLeagueMedian: true,
+        irPassesPerSeason: 1,
+        irUsageByUser: { "u-bob": [1, 2] },
+        scheduleSeed: 1,
+        scoringPreset: "balanced",
+        maxMembers: 16,
+        consolationBracketName: "Redemption Cup",
+        autoRolloverAllyFlex: true,
+        createdAt: "2026-04-01T00:00:00.000Z",
+        updatedAt: "2026-04-01T00:00:00.000Z",
+      },
+      {
+        rulesetId: "lg-s3_v1",
+        leagueId: "lg-s3",
+        version: 1,
+        effectiveFromWeek: 1,
+        memberUids: ["u-alice", "u-bob", "u-carol"],
+        ruleset: DEFAULT_SCORING_RULESET,
+        createdByUid: "u-alice",
+        createdAt: "2026-04-01T00:00:00.000Z",
+      },
+    );
+
+    const updatedPrefs = await store.updateMemberPreferences(
+      "lg-s3",
+      "u-bob",
+      { timeZone: "America/Phoenix", dayResetHour: 4 },
+      "2026-04-02T00:00:00.000Z",
+    );
+    expect(updatedPrefs?.memberPreferences?.["u-bob"]).toEqual({
+      timeZone: "America/Phoenix",
+      dayResetHour: 4,
+    });
+
+    await store.upsertAllyPick({
+      pickId: "lg-s3_w1_u-carol",
+      leagueId: "lg-s3",
+      weekNumber: 1,
+      pickerId: "u-carol",
+      targetUserId: "u-bob",
+      opponentUserId: "u-alice",
+      metricCategory: "steps",
+      memberUids: ["u-alice", "u-bob", "u-carol"],
+      lockedAt: "2026-04-06T00:00:00.000Z",
+      updatedAt: "2026-04-05T00:00:00.000Z",
+    });
+    await store.upsertAllyPick({
+      pickId: "lg-s3_w2_u-bob",
+      leagueId: "lg-s3",
+      weekNumber: 2,
+      pickerId: "u-bob",
+      targetUserId: "u-carol",
+      opponentUserId: "u-alice",
+      metricCategory: "sleep",
+      memberUids: ["u-alice", "u-bob", "u-carol"],
+      lockedAt: "2026-04-13T00:00:00.000Z",
+      updatedAt: "2026-04-12T00:00:00.000Z",
+    });
+    await store.upsertWeeklyMatchups([
+      {
+        matchupId: "lg-s3_w1_0",
+        leagueId: "lg-s3",
+        weekNumber: 1,
+        memberUids: ["u-alice", "u-bob", "u-carol"],
+        status: "final",
+        homeUserId: "u-alice",
+        awayUserId: "u-bob",
+        homePoints: 20,
+        awayPoints: 25,
+        finalWinnerId: "u-bob",
+        updatedAt: "2026-04-14T00:00:00.000Z",
+      },
+    ]);
+
+    const msgCreated = await store.createLeagueMessage({
+      messageId: "msg-s3-1",
+      leagueId: "lg-s3",
+      memberUids: ["u-alice", "u-bob", "u-carol"],
+      authorUid: "u-carol",
+      authorName: "Carol",
+      weekNumber: 1,
+      body: "Strong start",
+      reactions: {},
+      createdAt: "2026-04-07T00:00:00.000Z",
+    });
+    expect(msgCreated?.messageId).toBe("msg-s3-1");
+
+    const toggledOn = await store.toggleLeagueMessageReaction({
+      leagueId: "lg-s3",
+      messageId: "msg-s3-1",
+      userId: "u-alice",
+      emoji: "🔥",
+    });
+    expect(toggledOn?.reactions["🔥"]).toEqual(["u-alice"]);
+
+    const dropped = await store.dropMemberMidSeason({
+      leagueId: "lg-s3",
+      userId: "u-bob",
+      departedFromWeek: 2,
+      reason: "Schedule conflict",
+      updatedAtIso: "2026-04-14T01:00:00.000Z",
+    });
+    expect(dropped?.memberUids).toEqual(["u-alice", "u-carol"]);
+    expect(dropped?.departedMembers?.["u-bob"]?.displayName).toBe("Bob");
+    expect(dropped?.departedMembers?.["u-bob"]?.departedFromWeek).toBe(2);
+    expect(
+      dropped?.lockedSchedule?.[0]?.matchups.some(
+        (m) => m.homeUserId === "u-bob" || m.awayUserId === "u-bob",
+      ),
+    ).toBe(true);
+    expect(
+      dropped?.lockedSchedule?.[1]?.matchups.some((m) => m.awayUserId === "LEAGUE_MEDIAN"),
+    ).toBe(true);
+    expect(dropped?.irUsageByUser["u-bob"]).toEqual([1]); // Week 1 IR preserved, Week 2 removed
+
+    // Week 1 allyPick targeting u-bob is preserved with u-bob stripped from ACLs; Week 2 pick deleted
+    expect(fake.collections.get("allyPicks")?.has("lg-s3_w1_u-carol")).toBe(true);
+    expect(fake.collections.get("allyPicks")?.get("lg-s3_w1_u-carol")?.memberUids).toEqual([
+      "u-alice",
+      "u-carol",
+    ]);
+    expect(fake.collections.get("allyPicks")?.has("lg-s3_w2_u-bob")).toBe(false);
+    expect(fake.collections.get("leagueMessages")?.get("msg-s3-1")?.memberUids).toEqual([
+      "u-alice",
+      "u-carol",
+    ]);
+
+    // Cross-league toggleLeagueMessageReaction is denied even if caller belongs to another league
+    await store.createLeagueWithRuleset(
+      {
+        leagueId: "lg-other-msg",
+        name: "Other League",
+        commissionerUid: "u-alice",
+        memberUids: ["u-alice", "u-carol"],
+        memberProfiles: {
+          "u-alice": { uid: "u-alice", displayName: "Alice" },
+          "u-carol": { uid: "u-carol", displayName: "Carol" },
+        },
+        isDemo: false,
+        timezone: "UTC",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 4,
+        regularSeasonWeeks: 2,
+        statCorrectionHours: 24,
+        activeRulesetVersion: 1,
+        useLeagueMedian: true,
+        irPassesPerSeason: 1,
+        irUsageByUser: {},
+        scheduleSeed: 2,
+        createdAt: "2026-04-01T00:00:00.000Z",
+        updatedAt: "2026-04-01T00:00:00.000Z",
+      },
+      {
+        rulesetId: "lg-other-msg_v1",
+        leagueId: "lg-other-msg",
+        version: 1,
+        effectiveFromWeek: 1,
+        memberUids: ["u-alice", "u-carol"],
+        ruleset: DEFAULT_SCORING_RULESET,
+        createdByUid: "u-alice",
+        createdAt: "2026-04-01T00:00:00.000Z",
+      },
+    );
+    expect(
+      await store.toggleLeagueMessageReaction({
+        leagueId: "lg-other-msg",
+        messageId: "msg-s3-1",
+        userId: "u-alice",
+        emoji: "🔥",
+      }),
+    ).toBeNull();
+
+    // createNextLeagueRuleset with scoringPreset switches both ruleset & league.scoringPreset
+    const presetOutcome = await store.createNextLeagueRuleset({
+      leagueId: "lg-other-msg",
+      effectiveFromWeek: 2,
+      currentWeekNumber: 1,
+      rulesetPatch: {},
+      scoringPreset: "endurance",
+      createdByUid: "u-alice",
+      createdAt: "2026-04-07T00:00:00.000Z",
+    });
+    expect(presetOutcome.ok).toBe(true);
+    if (presetOutcome.ok) {
+      expect(presetOutcome.record.ruleset.zone2WeeklyCapMinutes).toBe(360);
+    }
+    expect((await store.getLeagueById("lg-other-msg"))?.scoringPreset).toBe("endurance");
+
+    // Dropped member cannot create, list, react to, or delete league messages, and listWeeklyMatchups returns stored rows
+    expect(await store.listWeeklyMatchupsForLeague("lg-s3")).toHaveLength(1);
+    expect(
+      await store.toggleLeagueMessageReaction({
+        leagueId: "lg-s3",
+        messageId: "msg-s3-1",
+        userId: "u-bob",
+        emoji: "👀",
+      }),
+    ).toBeNull();
+    expect(
+      await store.deleteLeagueMessage({
+        leagueId: "lg-s3",
+        messageId: "msg-s3-1",
+        actorUid: "u-bob",
+      }),
+    ).toBe("forbidden");
+    expect(
+      await store.deleteLeagueMessage({
+        leagueId: "lg-s3",
+        messageId: "msg-s3-1",
+        actorUid: "u-carol",
+      }),
+    ).toBe("deleted");
+    expect(await store.listLeagueMessages("lg-s3")).toHaveLength(0);
+
+    // East-timezone member (New York) in a West-timezone league (Los Angeles, statCorrectionHours: 0)
+    // can ingest a Monday 1:00 AM EDT (05:00Z) Week 2 workout once Week 1 LA rawWindow is final (07:00Z)
+    await store.createLeagueWithRuleset(
+      {
+        leagueId: "lg-ny-in-la",
+        name: "NY in LA",
+        commissionerUid: "u-zoe",
+        memberUids: ["u-zoe"],
+        memberProfiles: { "u-zoe": { uid: "u-zoe", displayName: "Zoe" } },
+        memberPreferences: { "u-zoe": { timeZone: "America/New_York" } },
+        isDemo: false,
+        timezone: "America/Los_Angeles",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 4,
+        regularSeasonWeeks: 2,
+        statCorrectionHours: 0,
+        activeRulesetVersion: 1,
+        useLeagueMedian: true,
+        irPassesPerSeason: 1,
+        irUsageByUser: {},
+        scheduleSeed: 1,
+        createdAt: "2026-04-01T00:00:00.000Z",
+        updatedAt: "2026-04-01T00:00:00.000Z",
+      },
+      {
+        rulesetId: "lg-ny-in-la_v1",
+        leagueId: "lg-ny-in-la",
+        version: 1,
+        effectiveFromWeek: 1,
+        memberUids: ["u-zoe"],
+        ruleset: DEFAULT_SCORING_RULESET,
+        createdByUid: "u-zoe",
+        createdAt: "2026-04-01T00:00:00.000Z",
+      },
+    );
+    expect(
+      await store.isIngestTargetLockedForUser(
+        "u-zoe",
+        { localDates: [], workoutTimestamps: ["2026-04-13T05:00:00.000Z"] },
+        "2026-04-13T15:00:00.000Z",
+        { provenance: "manual" },
+      ),
+    ).toBeNull();
+    expect(
+      await store.isIngestTargetLockedForUser(
+        "u-zoe",
+        { localDates: [], workoutTimestamps: ["2026-04-13T03:00:00.000Z"] },
+        "2026-04-13T15:00:00.000Z",
+        { provenance: "manual" },
+      ),
+    ).toBe("FINALIZED_WEEK_LOCKED");
+  });
 });

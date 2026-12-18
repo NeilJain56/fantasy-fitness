@@ -1,4 +1,5 @@
 import {
+  buildMemberWeekWindow,
   buildSeasonWeeks,
   type DailyMetricSnapshot,
   DEFAULT_SCORING_RULESET,
@@ -7,8 +8,11 @@ import {
   isLocalDateInWeek,
   isTimestampInWeek,
   type Provenance,
+  replaceDepartedMemberInSchedule,
+  SCORING_PRESETS,
   type ScoringRuleset,
   validateScoringRuleset,
+  type WeekWindow,
   type WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
 import { type App, getApps, initializeApp } from "firebase-admin/app";
@@ -17,25 +21,32 @@ import { FieldValue, type Firestore, getFirestore } from "firebase-admin/firesto
 import type { AuthenticatedUser, AuthVerifier } from "./auth.js";
 import type { FirebaseAppConfig } from "./firebase-config.js";
 import {
+  type AllowedMessageReaction,
   type AllyPickRecord,
   type ApplyIrOutcome,
   type AppStore,
   type CreateNextRulesetParams,
   type CreateRulesetOutcome,
   type DeleteUserDataResult,
+  type DepartedMemberRecord,
   type IngestLockReason,
   type IngestTargetDates,
   type IngestTokenRecord,
   type JoinInviteOutcome,
   type LeagueInviteRecord,
+  type LeagueMemberPreferences,
+  type LeagueMessageRecord,
   type LeagueRecord,
   type LeagueRulesetRecord,
   type LeagueSettingsPatch,
+  type MemberPreferencesPatch,
   type OAuthConnectionRecord,
   type OAuthProvider,
   type OAuthStateNonceRecord,
   resolveRulesetForWeek,
+  type SnapshotQueryRange,
   type StoredMatchupRecord,
+  type WorkoutQueryRange,
 } from "./store.js";
 
 const FIRESTORE_BATCH_SAFE_LIMIT = 450;
@@ -161,29 +172,55 @@ export class FirestoreAppStore implements AppStore {
     return snap.docs.map((doc) => doc.data() as WorkoutEvent);
   }
 
-  async listSnapshotsForUsers(userIds: readonly string[]): Promise<DailyMetricSnapshot[]> {
+  async listSnapshotsForUsers(
+    userIds: readonly string[],
+    range?: SnapshotQueryRange,
+  ): Promise<DailyMetricSnapshot[]> {
     const unique = [...new Set(userIds)];
     if (unique.length === 0) return [];
     const results: DailyMetricSnapshot[] = [];
     for (let i = 0; i < unique.length; i += 30) {
       const chunk = unique.slice(i, i + 30);
+      // Keep single-field Firestore queries only (zero composite indexes required on Starter Tier).
       const snap = await this.db.collection("dailySnapshots").where("userId", "in", chunk).get();
       for (const doc of snap.docs) {
-        results.push(doc.data() as DailyMetricSnapshot);
+        const data = doc.data() as DailyMetricSnapshot;
+        if (range?.minLocalDate && data.localDate < range.minLocalDate) {
+          continue;
+        }
+        if (range?.maxLocalDate && data.localDate > range.maxLocalDate) {
+          continue;
+        }
+        results.push(data);
       }
     }
     return results;
   }
 
-  async listWorkoutsForUsers(userIds: readonly string[]): Promise<WorkoutEvent[]> {
+  async listWorkoutsForUsers(
+    userIds: readonly string[],
+    range?: WorkoutQueryRange,
+  ): Promise<WorkoutEvent[]> {
     const unique = [...new Set(userIds)];
     if (unique.length === 0) return [];
+    const minMs = range?.minStartedAtIso ? Date.parse(range.minStartedAtIso) : Number.NaN;
+    const maxMs = range?.maxStartedAtIso ? Date.parse(range.maxStartedAtIso) : Number.NaN;
     const results: WorkoutEvent[] = [];
     for (let i = 0; i < unique.length; i += 30) {
       const chunk = unique.slice(i, i + 30);
       const snap = await this.db.collection("workouts").where("userId", "in", chunk).get();
       for (const doc of snap.docs) {
-        results.push(doc.data() as WorkoutEvent);
+        const data = doc.data() as WorkoutEvent;
+        if (Number.isFinite(minMs) || Number.isFinite(maxMs)) {
+          const startedMs = Date.parse(data.startedAt);
+          if (Number.isFinite(minMs) && startedMs < minMs) {
+            continue;
+          }
+          if (Number.isFinite(maxMs) && startedMs > maxMs) {
+            continue;
+          }
+        }
+        results.push(data);
       }
     }
     return results;
@@ -199,30 +236,36 @@ export class FirestoreAppStore implements AppStore {
     const isManual = options?.provenance === "manual";
     let sawManualLock = false;
     for (const league of leagues) {
+      const pref = league.memberPreferences?.[userId];
       const windows = buildSeasonWeeks({
         seasonStartDate: league.seasonStartDate,
         totalWeeks: league.totalWeeks,
         timeZone: league.timezone,
         statCorrectionHours: league.statCorrectionHours,
       });
-      for (const window of windows) {
-        const status = getMatchupWindowStatus(window, nowUtcIso);
-        if (status === "upcoming" || status === "live") {
-          continue;
-        }
-        if (status === "correcting" && !isManual) {
-          continue;
-        }
+      for (const rawWindow of windows) {
+        const memberWindow: WeekWindow =
+          pref && (pref.timeZone !== undefined || pref.dayResetHour !== undefined)
+            ? buildMemberWeekWindow(
+                rawWindow,
+                pref.timeZone ?? league.timezone,
+                pref.dayResetHour ?? 0,
+              )
+            : rawWindow;
+        const rawStatus = getMatchupWindowStatus(rawWindow, nowUtcIso);
+        const memberStatus = getMatchupWindowStatus(memberWindow, nowUtcIso);
         const hitsTarget =
-          target.localDates.some((localDate) => isLocalDateInWeek(localDate, window)) ||
-          target.workoutTimestamps.some((ts) => isTimestampInWeek(ts, window));
+          target.localDates.some((localDate) => isLocalDateInWeek(localDate, memberWindow)) ||
+          target.workoutTimestamps.some((ts) => isTimestampInWeek(ts, memberWindow));
         if (!hitsTarget) {
           continue;
         }
-        if (status === "final") {
+        if (rawStatus === "final") {
           return "FINALIZED_WEEK_LOCKED";
         }
-        sawManualLock = true;
+        if (isManual && (memberStatus === "correcting" || memberStatus === "final")) {
+          sawManualLock = true;
+        }
       }
     }
     return sawManualLock ? "MANUAL_WINDOW_CLOSED" : null;
@@ -310,6 +353,15 @@ export class FirestoreAppStore implements AppStore {
     displayName: string,
     updatedAtIso: string,
   ): Promise<LeagueRecord | null> {
+    return this.updateMemberPreferences(leagueId, userId, { displayName }, updatedAtIso);
+  }
+
+  async updateMemberPreferences(
+    leagueId: string,
+    userId: string,
+    patch: MemberPreferencesPatch,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null> {
     const leagueRef = this.db.collection("leagues").doc(leagueId);
     return this.db.runTransaction<LeagueRecord | null>(async (tx) => {
       const snap = await tx.get(leagueRef);
@@ -320,17 +372,56 @@ export class FirestoreAppStore implements AppStore {
       if (!league.memberUids.includes(userId)) {
         return null;
       }
-      const nextProfiles = {
-        ...league.memberProfiles,
-        [userId]: { uid: userId, displayName },
-      };
-      tx.update(leagueRef, {
-        memberProfiles: nextProfiles,
+
+      const nextProfiles =
+        patch.displayName !== undefined
+          ? {
+              ...league.memberProfiles,
+              [userId]: { uid: userId, displayName: patch.displayName },
+            }
+          : league.memberProfiles;
+
+      let nextMemberPreferences = league.memberPreferences;
+      if (patch.timeZone !== undefined || patch.dayResetHour !== undefined) {
+        const prefsMap: Record<string, LeagueMemberPreferences> = {
+          ...(league.memberPreferences ?? {}),
+        };
+        const current: LeagueMemberPreferences = { ...(prefsMap[userId] ?? {}) };
+        if (patch.timeZone === null) {
+          delete current.timeZone;
+        } else if (patch.timeZone !== undefined) {
+          current.timeZone = patch.timeZone;
+        }
+        if (patch.dayResetHour === null) {
+          delete current.dayResetHour;
+        } else if (patch.dayResetHour !== undefined) {
+          current.dayResetHour = patch.dayResetHour;
+        }
+        if (current.timeZone === undefined && current.dayResetHour === undefined) {
+          delete prefsMap[userId];
+        } else {
+          prefsMap[userId] = stripUndefined({ ...current }) as LeagueMemberPreferences;
+        }
+        nextMemberPreferences = prefsMap;
+      }
+
+      const updatePayload: Record<string, unknown> = {
         updatedAt: updatedAtIso,
-      });
+      };
+      if (patch.displayName !== undefined) {
+        updatePayload.memberProfiles = nextProfiles;
+      }
+      if (nextMemberPreferences !== undefined) {
+        updatePayload.memberPreferences = nextMemberPreferences;
+      }
+      tx.update(leagueRef, updatePayload);
+
       return {
         ...league,
         memberProfiles: nextProfiles,
+        ...(nextMemberPreferences !== undefined
+          ? { memberPreferences: nextMemberPreferences }
+          : {}),
         updatedAt: updatedAtIso,
       };
     });
@@ -395,6 +486,7 @@ export class FirestoreAppStore implements AppStore {
   private async removeMemberAcrossLeagueCollections(
     leagueId: string,
     userId: string,
+    options?: { minAllyWeekToDelete?: number },
   ): Promise<void> {
     const ops: { ref: FirebaseFirestore.DocumentReference; kind: "arrayRemove" | "delete" }[] = [];
     for (const colName of ["rulesets", "weeklyMatchups", "leagueMessages"] as const) {
@@ -406,9 +498,13 @@ export class FirestoreAppStore implements AppStore {
     const pickDocs = await this.db.collection("allyPicks").where("leagueId", "==", leagueId).get();
     for (const doc of pickDocs.docs) {
       const data = doc.data() as AllyPickRecord;
+      const shouldDeletePick =
+        (data.pickerId === userId || data.targetUserId === userId) &&
+        (options?.minAllyWeekToDelete === undefined ||
+          data.weekNumber >= options.minAllyWeekToDelete);
       ops.push({
         ref: doc.ref,
-        kind: data.pickerId === userId || data.targetUserId === userId ? "delete" : "arrayRemove",
+        kind: shouldDeletePick ? "delete" : "arrayRemove",
       });
     }
 
@@ -446,11 +542,16 @@ export class FirestoreAppStore implements AppStore {
       delete nextProfiles[userId];
       const nextIrUsage = { ...league.irUsageByUser };
       delete nextIrUsage[userId];
+      const nextPrefs = league.memberPreferences ? { ...league.memberPreferences } : undefined;
+      if (nextPrefs) {
+        delete nextPrefs[userId];
+      }
 
       tx.update(leagueRef, {
         memberUids: FieldValue.arrayRemove(userId),
         memberProfiles: nextProfiles,
         irUsageByUser: nextIrUsage,
+        ...(nextPrefs ? { memberPreferences: nextPrefs } : {}),
         updatedAt: updatedAtIso,
       });
 
@@ -459,12 +560,104 @@ export class FirestoreAppStore implements AppStore {
         memberUids: nextMembers,
         memberProfiles: nextProfiles,
         irUsageByUser: nextIrUsage,
+        ...(nextPrefs ? { memberPreferences: nextPrefs } : {}),
         updatedAt: updatedAtIso,
       };
     });
 
     if (updatedLeague) {
       await this.removeMemberAcrossLeagueCollections(leagueId, userId);
+    }
+    return updatedLeague;
+  }
+
+  async dropMemberMidSeason(params: {
+    leagueId: string;
+    userId: string;
+    departedFromWeek: number;
+    reason?: string | undefined;
+    updatedAtIso: string;
+  }): Promise<LeagueRecord | null> {
+    const leagueRef = this.db.collection("leagues").doc(params.leagueId);
+    const updatedLeague = await this.db.runTransaction<LeagueRecord | null>(async (tx) => {
+      const snap = await tx.get(leagueRef);
+      if (!snap.exists) {
+        return null;
+      }
+      const league = snap.data() as LeagueRecord;
+      if (!league.memberUids.includes(params.userId) || league.commissionerUid === params.userId) {
+        return null;
+      }
+      const departedDisplayName =
+        league.memberProfiles[params.userId]?.displayName ?? "Former Manager";
+      const baseSchedule =
+        league.lockedSchedule && league.lockedSchedule.length > 0
+          ? league.lockedSchedule
+          : league.memberUids.length >= 2
+            ? generateRegularSeasonSchedule({
+                memberIds: league.memberUids,
+                regularSeasonWeeks: league.regularSeasonWeeks,
+                useLeagueMedian: league.useLeagueMedian,
+                seed: league.scheduleSeed,
+              })
+            : [];
+      const nextLockedSchedule = replaceDepartedMemberInSchedule(
+        baseSchedule,
+        params.userId,
+        params.departedFromWeek,
+      );
+
+      const nextMembers = league.memberUids.filter((id) => id !== params.userId);
+      const nextProfiles = { ...league.memberProfiles };
+      delete nextProfiles[params.userId];
+      const nextIrUsage = { ...league.irUsageByUser };
+      const keptIr = (nextIrUsage[params.userId] ?? []).filter(
+        (wk) => wk < params.departedFromWeek,
+      );
+      if (keptIr.length > 0) {
+        nextIrUsage[params.userId] = keptIr;
+      } else {
+        delete nextIrUsage[params.userId];
+      }
+      const departedEntry = stripUndefined({
+        uid: params.userId,
+        displayName: departedDisplayName,
+        departedAt: params.updatedAtIso,
+        departedFromWeek: params.departedFromWeek,
+        reason: params.reason,
+      }) as unknown as DepartedMemberRecord;
+      const nextDeparted: Record<string, DepartedMemberRecord> = {
+        ...(league.departedMembers ?? {}),
+        [params.userId]: departedEntry,
+      };
+      const scheduleLockedAt = league.scheduleLockedAt ?? params.updatedAtIso;
+
+      tx.update(leagueRef, {
+        memberUids: FieldValue.arrayRemove(params.userId),
+        memberProfiles: nextProfiles,
+        irUsageByUser: nextIrUsage,
+        departedMembers: nextDeparted,
+        lockedSchedule: nextLockedSchedule,
+        scheduleLockedAt,
+        updatedAt: params.updatedAtIso,
+      });
+
+      return {
+        ...league,
+        memberUids: nextMembers,
+        memberProfiles: nextProfiles,
+        irUsageByUser: nextIrUsage,
+        departedMembers: nextDeparted,
+        lockedSchedule: nextLockedSchedule,
+        scheduleLockedAt,
+        updatedAt: params.updatedAtIso,
+      };
+    });
+
+    if (updatedLeague) {
+      await this.removeMemberAcrossLeagueCollections(params.leagueId, params.userId, {
+        minAllyWeekToDelete: params.departedFromWeek,
+      });
     }
     return updatedLeague;
   }
@@ -584,7 +777,6 @@ export class FirestoreAppStore implements AppStore {
     nowUtcIso: string;
     maxMembers?: number;
   }): Promise<JoinInviteOutcome> {
-    const maxMembers = params.maxMembers ?? 12;
     const inviteRef = this.db.collection("leagueInvites").doc(params.tokenHash);
 
     const outcome = await this.db.runTransaction<JoinInviteOutcome>(async (tx) => {
@@ -623,6 +815,7 @@ export class FirestoreAppStore implements AppStore {
           message: "Invite link has reached its maximum uses.",
         };
       }
+      const maxMembers = Math.max(4, Math.min(24, league.maxMembers ?? params.maxMembers ?? 12));
       if (league.memberUids.length >= maxMembers) {
         return {
           ok: false,
@@ -704,9 +897,12 @@ export class FirestoreAppStore implements AppStore {
       );
       const nextVersion = maxVersion + 1;
       const baseRecord = resolveRulesetForWeek(existing, params.effectiveFromWeek);
+      const presetBase = params.scoringPreset
+        ? SCORING_PRESETS[params.scoringPreset].ruleset
+        : undefined;
 
       const mergedRuleset: ScoringRuleset = {
-        ...(baseRecord?.ruleset ?? DEFAULT_SCORING_RULESET),
+        ...(presetBase ?? baseRecord?.ruleset ?? DEFAULT_SCORING_RULESET),
         ...params.rulesetPatch,
         version: nextVersion,
       };
@@ -733,11 +929,15 @@ export class FirestoreAppStore implements AppStore {
 
       const rulesetRef = this.db.collection("rulesets").doc(record.rulesetId);
       tx.create(rulesetRef, stripUndefined({ ...record }));
-      if (nextVersion > league.activeRulesetVersion) {
-        tx.update(leagueRef, {
-          activeRulesetVersion: nextVersion,
-          updatedAt: params.createdAt,
-        });
+      if (nextVersion > league.activeRulesetVersion || params.scoringPreset !== undefined) {
+        tx.update(
+          leagueRef,
+          stripUndefined({
+            activeRulesetVersion: Math.max(nextVersion, league.activeRulesetVersion),
+            scoringPreset: params.scoringPreset,
+            updatedAt: params.createdAt,
+          }),
+        );
       }
 
       return { ok: true, record };
@@ -818,6 +1018,124 @@ export class FirestoreAppStore implements AppStore {
           stripUndefined({ ...m, memberUids: [...liveMembers] }),
         );
       }
+    });
+  }
+
+  async listWeeklyMatchupsForLeague(leagueId: string): Promise<StoredMatchupRecord[]> {
+    const snap = await this.db.collection("weeklyMatchups").where("leagueId", "==", leagueId).get();
+    return snap.docs
+      .map((d) => d.data() as StoredMatchupRecord)
+      .sort((a, b) => a.weekNumber - b.weekNumber || a.matchupId.localeCompare(b.matchupId));
+  }
+
+  async createLeagueMessage(message: LeagueMessageRecord): Promise<LeagueMessageRecord | null> {
+    const leagueRef = this.db.collection("leagues").doc(message.leagueId);
+    const msgRef = this.db.collection("leagueMessages").doc(message.messageId);
+    return this.db.runTransaction<LeagueMessageRecord | null>(async (tx) => {
+      const leagueSnap = await tx.get(leagueRef);
+      if (!leagueSnap.exists) {
+        return null;
+      }
+      const league = leagueSnap.data() as LeagueRecord;
+      if (!league.memberUids.includes(message.authorUid)) {
+        return null;
+      }
+      const saved: LeagueMessageRecord = {
+        ...message,
+        memberUids: [...league.memberUids],
+        reactions: { ...message.reactions },
+      };
+      tx.create(msgRef, stripUndefined({ ...saved }));
+      return saved;
+    });
+  }
+
+  async listLeagueMessages(
+    leagueId: string,
+    options?: { weekNumber?: number | undefined; limit?: number | undefined },
+  ): Promise<LeagueMessageRecord[]> {
+    const limit = Math.max(1, Math.min(100, options?.limit ?? 50));
+    // Single-field query only: sort and filter in memory to avoid Firestore composite indexes.
+    const snap = await this.db.collection("leagueMessages").where("leagueId", "==", leagueId).get();
+    const out = snap.docs
+      .map((d) => d.data() as LeagueMessageRecord)
+      .filter((msg) => options?.weekNumber === undefined || msg.weekNumber === options.weekNumber)
+      .sort(
+        (a, b) => b.createdAt.localeCompare(a.createdAt) || b.messageId.localeCompare(a.messageId),
+      )
+      .slice(0, limit)
+      .reverse();
+    return out;
+  }
+
+  async toggleLeagueMessageReaction(params: {
+    leagueId: string;
+    messageId: string;
+    userId: string;
+    emoji: AllowedMessageReaction;
+  }): Promise<LeagueMessageRecord | null> {
+    const leagueRef = this.db.collection("leagues").doc(params.leagueId);
+    const msgRef = this.db.collection("leagueMessages").doc(params.messageId);
+    return this.db.runTransaction<LeagueMessageRecord | null>(async (tx) => {
+      const [leagueSnap, msgSnap] = await Promise.all([tx.get(leagueRef), tx.get(msgRef)]);
+      if (!leagueSnap.exists || !msgSnap.exists) {
+        return null;
+      }
+      const league = leagueSnap.data() as LeagueRecord;
+      const msg = msgSnap.data() as LeagueMessageRecord;
+      if (msg.leagueId !== params.leagueId || !league.memberUids.includes(params.userId)) {
+        return null;
+      }
+
+      const nextReactions: Record<string, string[]> = {};
+      for (const [k, uids] of Object.entries(msg.reactions ?? {})) {
+        if (Array.isArray(uids)) {
+          nextReactions[k] = [...uids];
+        }
+      }
+      const current = nextReactions[params.emoji] ?? [];
+      const updated = current.includes(params.userId)
+        ? current.filter((uid) => uid !== params.userId)
+        : [...current, params.userId];
+      if (updated.length === 0) {
+        delete nextReactions[params.emoji];
+      } else {
+        nextReactions[params.emoji] = updated;
+      }
+
+      tx.update(msgRef, { reactions: nextReactions });
+      return {
+        ...msg,
+        reactions: nextReactions,
+      };
+    });
+  }
+
+  async deleteLeagueMessage(params: {
+    leagueId: string;
+    messageId: string;
+    actorUid: string;
+  }): Promise<"deleted" | "not_found" | "forbidden"> {
+    const leagueRef = this.db.collection("leagues").doc(params.leagueId);
+    const msgRef = this.db.collection("leagueMessages").doc(params.messageId);
+    return this.db.runTransaction<"deleted" | "not_found" | "forbidden">(async (tx) => {
+      const [leagueSnap, msgSnap] = await Promise.all([tx.get(leagueRef), tx.get(msgRef)]);
+      if (!leagueSnap.exists || !msgSnap.exists) {
+        return "not_found";
+      }
+      const league = leagueSnap.data() as LeagueRecord;
+      const msg = msgSnap.data() as LeagueMessageRecord;
+      if (msg.leagueId !== params.leagueId) {
+        return "not_found";
+      }
+      if (!league.memberUids.includes(params.actorUid)) {
+        return "forbidden";
+      }
+      if (msg.authorUid !== params.actorUid && league.commissionerUid !== params.actorUid) {
+        return "forbidden";
+      }
+      tx.delete(msgRef);
+      return "deleted";
     });
   }
 

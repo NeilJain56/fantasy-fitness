@@ -1515,7 +1515,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       ).status,
     ).toBe(409);
 
-    // Advance into active Week 1 (after allyPickLockUtc): cheeringForMe reveals cheerer and matchup upsert persists.
+    // Advance into active Week 1 (after allyPickLockUtc): cheeringForMe reveals cheerer and live GET skips matchup writes.
     // Submit a pre-lock Week 2 ally pick targeting u-alice to verify weekNumber & targetUserId isolation!
     nowIso = "2026-04-13T12:00:00.000Z";
     const w2ViewForAlice = (await (
@@ -1553,7 +1553,8 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     expect(postLockCheerJson.cheeringForMe).toEqual([
       { pickerId: cheererUid, metricCategory: "steps" },
     ]);
-    expect(upsertMatchupCalls).toBeGreaterThanOrEqual(1);
+    // Slice 03 quota hardening: live Week 1 reads perform zero redundant Firestore matchup writes.
+    expect(upsertMatchupCalls).toBe(0);
 
     // Other members do NOT receive Alice's cheeringForMe, and pre-lock Week 2 hides Week 2 cheeringForMe + peer allyFlex
     const bobW1Cheer = (await (
@@ -1861,5 +1862,1494 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     });
     expect(deletedDemo.status).toBe(200);
     await expect(deletedDemo.json()).resolves.toMatchObject({ ok: true, deleted: true });
+  });
+
+  it("enforces zero write-on-GET quota hardening, IR Sunday lock, own-points trailing avg, Week-1 median fallback, and /ir-preview", async () => {
+    const { store, baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+    let upsertCalls = 0;
+    const origUpsert = store.upsertWeeklyMatchups.bind(store);
+    store.upsertWeeklyMatchups = async (recs) => {
+      upsertCalls += 1;
+      await origUpsert(recs);
+    };
+
+    const createRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Quota & IR Guard",
+        timezone: "UTC",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 4,
+        regularSeasonWeeks: 2,
+        statCorrectionHours: 24,
+        irPassesPerSeason: 2,
+      }),
+    });
+    const { league } = (await createRes.json()) as { league: { leagueId: string } };
+    const inv = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 10 }),
+      })
+    ).json()) as { inviteCode: string };
+    for (const tok of ["tok-bob", "tok-carol", "tok-dave"]) {
+      await fetch(`${baseUrl}/api/leagues/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: inv.inviteCode }),
+      });
+    }
+
+    // Lock Week 1 Ally Flex pre-season so Alice gets Week 1 Ally bonus (to verify IR ignores Ally Flex!)
+    const preW1 = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as { matchups: { home: { userId: string }; away: { userId: string } }[] };
+    expect(upsertCalls).toBe(0);
+    const aliceOpp = preW1.matchups
+      .map((m) =>
+        m.home.userId === "u-alice"
+          ? m.away.userId
+          : m.away.userId === "u-alice"
+            ? m.home.userId
+            : null,
+      )
+      .find((id): id is string => id !== null);
+    const allyUid = ["u-bob", "u-carol", "u-dave"].find((u) => u !== aliceOpp) as string;
+    await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/ally-pick`, {
+      method: "PUT",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ targetUserId: allyUid, metricCategory: "steps" }),
+    });
+
+    // Advance into live Week 1 and ingest steps: Alice 10k (10 pts), Bob/Carol/Dave 10k..20k
+    setNow("2026-04-08T12:00:00.000Z");
+    const stepsByTok: Record<string, number> = {
+      "tok-alice": 10000, // 10 own pts (+ ally pts!)
+      "tok-bob": 10000, // 10
+      "tok-carol": 16000, // 13
+      "tok-dave": 4000, // 4 -> median of [10,10,13,4] = 10 -> fallback floor = 7
+    };
+    for (const [tok, steps] of Object.entries(stepsByTok)) {
+      await fetch(`${baseUrl}/api/ingest/metrics`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ localDate: "2026-04-07", steps }),
+      });
+    }
+
+    // Repeat GET during "live" performs 0 writes
+    for (let i = 0; i < 3; i++) {
+      const r = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      });
+      expect(r.status).toBe(200);
+    }
+    expect(upsertCalls).toBe(0);
+
+    // Week 1 /ir-preview shows league-median fallback (no prior finalized weeks)
+    const w1Preview = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/ir-preview?week=1`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      usesLeagueMedianFallback: boolean;
+      fallbackFloorPoints: number;
+      projectedFloorPoints: number;
+      canApply: boolean;
+      windowStatus: string;
+    };
+    expect(w1Preview).toMatchObject({
+      usesLeagueMedianFallback: true,
+      fallbackFloorPoints: 7,
+      projectedFloorPoints: 7,
+      canApply: true,
+      windowStatus: "live",
+    });
+
+    // Dave (4 own pts) applies Week 1 IR pass while live -> Week 1 box score applies 7-pt median fallback floor
+    const daveIrRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/ir-pass`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-dave" },
+    });
+    expect(daveIrRes.status).toBe(200);
+    const w1AfterDaveIr = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
+        headers: { authorization: "Bearer tok-dave" },
+      })
+    ).json()) as {
+      matchups: {
+        home: {
+          userId: string;
+          irPassApplied?: boolean;
+          irPassFloorPoints?: number;
+          totalPoints: number;
+        };
+        away: {
+          userId: string;
+          irPassApplied?: boolean;
+          irPassFloorPoints?: number;
+          totalPoints: number;
+        };
+      }[];
+    };
+    const daveW1Side = w1AfterDaveIr.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === "u-dave");
+    expect(daveW1Side).toMatchObject({
+      irPassApplied: true,
+      irPassFloorPoints: 7,
+      totalPoints: 7,
+    });
+    expect(upsertCalls).toBe(0);
+
+    // Advance into post-week correcting window (Mon 2026-04-13 06:00Z, within 24h correction)
+    setNow("2026-04-13T06:00:00.000Z");
+    await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(upsertCalls).toBe(0);
+
+    const irClosedRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/ir-pass`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(irClosedRes.status).toBe(409);
+    await expect(irClosedRes.json()).resolves.toMatchObject({ code: "IR_WINDOW_CLOSED" });
+
+    // Advance into finalized Week 1 / live Week 2 (2026-04-14 06:00Z)
+    setNow("2026-04-14T06:00:00.000Z");
+    await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(upsertCalls).toBe(1);
+    await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
+      headers: { authorization: "Bearer tok-bob" },
+    });
+    await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(upsertCalls).toBe(1); // Zero repeat writes on already-finalized week!
+
+    // Alice's Week 2 IR preview MUST use ownTotalPoints (10 -> 7), excluding Week 1 Ally Flex bonus!
+    const w2Preview = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/ir-preview?week=2`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      usesLeagueMedianFallback: boolean;
+      trailingOwnTotals: number[];
+      projectedFloorPoints: number;
+      remainingPasses: number;
+      canApply: boolean;
+    };
+    expect(w2Preview).toMatchObject({
+      usesLeagueMedianFallback: false,
+      trailingOwnTotals: [10],
+      projectedFloorPoints: 7,
+      remainingPasses: 2,
+      canApply: true,
+    });
+
+    const w2IrRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/2/ir-pass`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(w2IrRes.status).toBe(200);
+    const w2Matchups = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/2/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      matchups: {
+        home: { userId: string; irPassFloorPoints: number; totalPoints: number };
+        away: { userId: string; irPassFloorPoints: number; totalPoints: number };
+      }[];
+    };
+    const aliceW2Side = w2Matchups.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === "u-alice");
+    expect(aliceW2Side).toMatchObject({ irPassFloorPoints: 7, totalPoints: 7 });
+  });
+
+  it("supports scoring presets, 24-member roster cap, preset ruleset switches, and custom Redemption Cup brackets", async () => {
+    const { store, baseUrl } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+
+    // Validate maxMembers bounds (<4 and >24 rejected)
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ name: "Too Big", maxMembers: 25 }),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ name: "Too Small", maxMembers: 3 }),
+        })
+      ).status,
+    ).toBe(400);
+
+    // Create Strength preset league with 24-member cap & Redemption Cup consolation
+    const createRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Strength & Endurance League",
+        timezone: "America/New_York",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 6,
+        regularSeasonWeeks: 4,
+        scoringPreset: "strength",
+        maxMembers: 24,
+        consolationBracketName: "Iron Redemption Cup",
+        autoRolloverAllyFlex: true,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      league: {
+        leagueId: string;
+        scoringPreset: string;
+        maxMembers: number;
+        consolationBracketName: string;
+      };
+      activeRuleset: { ruleset: { activePointsPerMinute: number } };
+    };
+    expect(created.league).toMatchObject({
+      scoringPreset: "strength",
+      maxMembers: 24,
+      consolationBracketName: "Iron Redemption Cup",
+    });
+    expect(created.activeRuleset.ruleset.activePointsPerMinute).toBe(0.35);
+
+    const inv = (await (
+      await fetch(`${baseUrl}/api/leagues/${created.league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 25 }),
+      })
+    ).json()) as { inviteCode: string };
+
+    // Join 13 more managers (14 total > old 12 cap)
+    for (let i = 1; i <= 13; i++) {
+      const jr = await fetch(`${baseUrl}/api/leagues/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer tok-u${i}`, "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: inv.inviteCode }),
+      });
+      expect(jr.status).toBe(200);
+    }
+
+    // Switch future Week 2 preset to endurance via POST /rulesets
+    const presetSwitch = await fetch(`${baseUrl}/api/leagues/${created.league.leagueId}/rulesets`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ effectiveFromWeek: 2, presetId: "endurance" }),
+    });
+    expect(presetSwitch.status).toBe(201);
+    const presetSwitchBody = (await presetSwitch.json()) as {
+      ruleset: {
+        effectiveFromWeek: number;
+        ruleset: {
+          zone2WeeklyCapMinutes: number;
+          activeDailyCapMinutes: number;
+          activePointsPerMinute: number;
+          cardioTrendWeeklyBonus: number;
+        };
+      };
+    };
+    expect(presetSwitchBody.ruleset.effectiveFromWeek).toBe(2);
+    expect(presetSwitchBody.ruleset.ruleset).toMatchObject({
+      zone2WeeklyCapMinutes: 360,
+      activeDailyCapMinutes: 120,
+      activePointsPerMinute: 0.25,
+      cardioTrendWeeklyBonus: 6,
+    });
+
+    const refreshedLeague = (await (
+      await fetch(`${baseUrl}/api/leagues/${created.league.leagueId}`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as { league: { scoringPreset?: string } };
+    expect(refreshedLeague.league.scoringPreset).toBe("endurance");
+
+    // Legacy league missing maxMembers must default to 12 and reject a 13th member with 409 LEAGUE_FULL
+    const legacySeedRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ name: "Legacy Cap Seed", timezone: "UTC" }),
+    });
+    const legacySeedJson = (await legacySeedRes.json()) as {
+      league: Parameters<typeof store.createLeagueWithRuleset>[0];
+      activeRuleset: Parameters<typeof store.createLeagueWithRuleset>[1];
+    };
+    const { maxMembers: _omittedCap, ...legacyBase } = legacySeedJson.league;
+    const legacyId = "lg-legacy-default-cap";
+    await store.createLeagueWithRuleset(
+      { ...legacyBase, leagueId: legacyId, name: "Legacy Default Cap" },
+      { ...legacySeedJson.activeRuleset, rulesetId: `${legacyId}-rs1`, leagueId: legacyId },
+    );
+    const legacyInv = (await (
+      await fetch(`${baseUrl}/api/leagues/${legacyId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 20 }),
+      })
+    ).json()) as { inviteCode: string };
+    for (let i = 1; i <= 11; i++) {
+      const okJoin = await fetch(`${baseUrl}/api/leagues/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer tok-u${i + 13}`, "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: legacyInv.inviteCode }),
+      });
+      expect(okJoin.status).toBe(200);
+    }
+    const thirteenthJoin = await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-u25", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode: legacyInv.inviteCode }),
+    });
+    expect(thirteenthJoin.status).toBe(409);
+    await expect(thirteenthJoin.json()).resolves.toMatchObject({ code: "LEAGUE_FULL" });
+
+    // Verify standings expose custom consolation bracket name replacing "Toilet Bowl"
+    const standingsJson = (await (
+      await fetch(`${baseUrl}/api/leagues/${created.league.leagueId}/standings`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      consolationBracketName: string;
+      playoffBracket: { matchups: { bracket: string; label: string }[] } | null;
+    };
+    expect(standingsJson.consolationBracketName).toBe("Iron Redemption Cup");
+    const consolationMatch = standingsJson.playoffBracket?.matchups.find(
+      (m) => m.bracket === "toilet_bowl",
+    );
+    expect(consolationMatch?.label).toContain("Iron Redemption Cup");
+    expect(consolationMatch?.label).not.toContain("Toilet Bowl");
+  });
+
+  it("wires 28d cardio baselines, Ally rollover, member shift TZ dayResetHour, and syncTrust privacy", async () => {
+    const { store, baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+
+    // 4-member league testing 28d cardio baseline, shift TZ dayResetHour, autoRolloverAllyFlex & syncTrust
+    const testLgRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Rollover & Baseline League",
+        timezone: "UTC",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 4,
+        regularSeasonWeeks: 2,
+      }),
+    });
+    const { league: bLeague } = (await testLgRes.json()) as {
+      league: { leagueId: string; consolationBracketName: string };
+    };
+    expect(bLeague.consolationBracketName).toBe("Redemption Cup");
+    const bInv = (await (
+      await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 5 }),
+      })
+    ).json()) as { inviteCode: string };
+    for (const tok of ["tok-bob", "tok-carol", "tok-dave"]) {
+      await fetch(`${baseUrl}/api/leagues/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: bInv.inviteCode }),
+      });
+    }
+
+    // Invalid dayResetHour rejected (400), valid shift prefs accepted
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/members/me`, {
+          method: "PATCH",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ dayResetHour: 13 }),
+        })
+      ).status,
+    ).toBe(400);
+    const prefOk = await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/members/me`, {
+      method: "PATCH",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ timeZone: "America/Los_Angeles", dayResetHour: 5 }),
+    });
+    expect(prefOk.status).toBe(200);
+
+    // Pre-season Week 1 Ally Flex pick for Alice (targetBobOrNonOpp)
+    const schedView = (await (
+      await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      schedule: {
+        weekNumber: number;
+        matchups: { homeUserId: string; awayUserId: string }[];
+      }[];
+    };
+    const w1Opp = schedView.schedule[0]?.matchups
+      .map((m) =>
+        m.homeUserId === "u-alice"
+          ? m.awayUserId
+          : m.awayUserId === "u-alice"
+            ? m.homeUserId
+            : null,
+      )
+      .find(Boolean);
+    const w1Ally = ["u-bob", "u-carol", "u-dave"].find((u) => u !== w1Opp) as string;
+    await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/weeks/1/ally-pick`, {
+      method: "PUT",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ targetUserId: w1Ally, metricCategory: "steps" }),
+    });
+
+    // Seed 28d trailing cardio baseline snapshot + improved Week 1 snapshot + OAuth/manual hybrid for Bob
+    await store.upsertDailySnapshot({
+      idempotencyKey: "a".repeat(64),
+      userId: "u-alice",
+      source: "strava",
+      localDate: "2026-03-25",
+      steps: 5000,
+      sleepMinutes: 420,
+      zone2Minutes: 0,
+      activeMinutes: 30,
+      workoutCount: 0,
+      vo2Max: 44,
+      restingHr: 60,
+      provenance: "oauth",
+    });
+    await store.upsertDailySnapshot({
+      idempotencyKey: "b".repeat(64),
+      userId: "u-alice",
+      source: "strava",
+      localDate: "2026-04-07",
+      steps: 5000,
+      sleepMinutes: 420,
+      zone2Minutes: 0,
+      activeMinutes: 30,
+      workoutCount: 1,
+      vo2Max: 46,
+      restingHr: 57,
+      provenance: "oauth",
+    });
+    await store.upsertDailySnapshot({
+      idempotencyKey: "c".repeat(64),
+      userId: "u-bob",
+      source: "strava",
+      localDate: "2026-04-07",
+      steps: 8000,
+      sleepMinutes: 0,
+      zone2Minutes: 20,
+      activeMinutes: 30,
+      workoutCount: 1,
+      provenance: "oauth",
+    });
+
+    // Shift worker workout at 09:00Z = 02:00 AM LA (before dayResetHour 5) belongs to prior week 2026-04-05, NOT Week 1!
+    // Workout at 13:00Z = 06:00 AM LA belongs to Monday 2026-04-06 (Week 1).
+    await store.upsertWorkout({
+      idempotencyKey: "d".repeat(64),
+      userId: "u-alice",
+      source: "strava",
+      externalId: "night-shift-sunday",
+      type: "Run",
+      startedAt: "2026-04-06T09:00:00.000Z",
+      durationSec: 1800,
+      provenance: "oauth",
+    });
+    await store.upsertWorkout({
+      idempotencyKey: "e".repeat(64),
+      userId: "u-alice",
+      source: "strava",
+      externalId: "monday-post-reset",
+      type: "Run",
+      startedAt: "2026-04-06T13:00:00.000Z",
+      durationSec: 1800,
+      provenance: "oauth",
+    });
+
+    // Advance into Week 1 (2026-04-08): Bob fills manual sleep on top of Strava steps -> patched hybrid
+    setNow("2026-04-08T12:00:00.000Z");
+    await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ localDate: "2026-04-07", sleepMinutes: 430 }),
+    });
+
+    const w1Check = (await (
+      await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/weeks/1/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      matchups: {
+        home: {
+          userId: string;
+          ownBreakdown: {
+            cardioTrendPoints: number;
+            dailyBreakdowns: { localDate: string; qualifyingWorkoutCount: number }[];
+            syncTrust?: { tier: string; patchedDays: number };
+          };
+        };
+        away: {
+          userId: string;
+          ownBreakdown: {
+            cardioTrendPoints: number;
+            dailyBreakdowns: { localDate: string; qualifyingWorkoutCount: number }[];
+            syncTrust?: { tier: string; patchedDays: number };
+          };
+        };
+      }[];
+    };
+    const aliceSide = w1Check.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === "u-alice");
+    const bobSide = w1Check.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === "u-bob");
+    expect(aliceSide?.ownBreakdown.cardioTrendPoints).toBe(4);
+    expect(
+      aliceSide?.ownBreakdown.dailyBreakdowns.find((d) => d.localDate === "2026-04-06")
+        ?.qualifyingWorkoutCount,
+    ).toBe(1);
+    expect(bobSide?.ownBreakdown.dailyBreakdowns).toEqual([]); // Raw breakdowns stay redacted
+    expect(bobSide?.ownBreakdown.syncTrust).toMatchObject({ tier: "hybrid", patchedDays: 1 });
+
+    // Night-shift lock check: Mon 04:30 AM LA (11:30Z) still allows Alice manual ingest for Week 1; 05:30 AM LA (12:30Z) blocks 409 MANUAL_WINDOW_CLOSED!
+    setNow("2026-04-13T11:30:00.000Z");
+    expect(
+      (
+        await fetch(`${baseUrl}/api/ingest/metrics`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ localDate: "2026-04-10", steps: 7000 }),
+        })
+      ).status,
+    ).toBe(200);
+    setNow("2026-04-13T12:30:00.000Z");
+    const closedShiftIngest = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ localDate: "2026-04-10", steps: 7500 }),
+    });
+    expect(closedShiftIngest.status).toBe(409);
+    await expect(closedShiftIngest.json()).resolves.toMatchObject({
+      code: "MANUAL_WINDOW_CLOSED",
+    });
+
+    // Mid-season TZ/dayResetHour edits reject (409 SEASON_ALREADY_STARTED), while displayName updates succeed (200)
+    const tzMidSeasonRes = await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/members/me`, {
+      method: "PATCH",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ timeZone: "UTC" }),
+    });
+    expect(tzMidSeasonRes.status).toBe(409);
+    await expect(tzMidSeasonRes.json()).resolves.toMatchObject({ code: "SEASON_ALREADY_STARTED" });
+
+    const resetMidSeasonRes = await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/members/me`, {
+      method: "PATCH",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ dayResetHour: 2 }),
+    });
+    expect(resetMidSeasonRes.status).toBe(409);
+    await expect(resetMidSeasonRes.json()).resolves.toMatchObject({
+      code: "SEASON_ALREADY_STARTED",
+    });
+
+    const nameMidSeasonRes = await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/members/me`, {
+      method: "PATCH",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Alice Shift" }),
+    });
+    expect(nameMidSeasonRes.status).toBe(200);
+    const nameMidSeasonJson = (await nameMidSeasonRes.json()) as {
+      league: { memberProfiles: Record<string, { displayName: string }> };
+    };
+    expect(nameMidSeasonJson.league.memberProfiles["u-alice"]?.displayName).toBe("Alice Shift");
+
+    // Once league rawWindow hits "final" (2026-04-14 13:00Z > 12:00Z after 36h UTC correction), LA+5h memberWindow (< 2026-04-15 00:00Z) is STILL locked
+    setNow("2026-04-14T13:00:00.000Z");
+    const rawFinalIngest = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ localDate: "2026-04-10", steps: 7600 }),
+    });
+    expect(rawFinalIngest.status).toBe(409);
+    await expect(rawFinalIngest.json()).resolves.toMatchObject({
+      code: "FINALIZED_WEEK_LOCKED",
+    });
+
+    const rawFinalIr = await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/weeks/1/ir-pass`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(rawFinalIr.status).toBe(409);
+    await expect(rawFinalIr.json()).resolves.toMatchObject({ code: "WEEK_FINALIZED" });
+
+    const rawFinalPreview = (await (
+      await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/ir-preview?week=1`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as { windowStatus: string; canApply: boolean };
+    expect(rawFinalPreview).toMatchObject({ windowStatus: "final", canApply: false });
+
+    // Advance into locked Week 2 without placing an explicit Week 2 Ally pick -> Alice's pick auto-rolls over avoiding W2 opponent
+    setNow("2026-04-14T15:00:00.000Z");
+    const w2Check = (await (
+      await fetch(`${baseUrl}/api/leagues/${bLeague.leagueId}/weeks/2/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      matchups: {
+        home: {
+          userId: string;
+          allyFlex: {
+            valid: boolean;
+            targetUserId: string | null;
+            isAutoRolledOver?: boolean;
+          };
+        };
+        away: {
+          userId: string;
+          allyFlex: {
+            valid: boolean;
+            targetUserId: string | null;
+            isAutoRolledOver?: boolean;
+          };
+        };
+      }[];
+    };
+    const aliceW2Match = w2Check.matchups.find(
+      (m) => m.home.userId === "u-alice" || m.away.userId === "u-alice",
+    );
+    const aliceW2Side =
+      aliceW2Match?.home.userId === "u-alice" ? aliceW2Match.home : aliceW2Match?.away;
+    const aliceW2Opp =
+      aliceW2Match?.home.userId === "u-alice"
+        ? aliceW2Match.away.userId
+        : aliceW2Match?.home.userId;
+    expect(aliceW2Side?.allyFlex.valid).toBe(true);
+    expect(aliceW2Side?.allyFlex.isAutoRolledOver).toBe(true);
+    expect(aliceW2Side?.allyFlex.targetUserId).not.toBe(aliceW2Opp);
+    expect(aliceW2Side?.allyFlex.targetUserId).not.toBe("u-alice");
+  });
+
+  it("supports mid-season commissioner drop preserving past box scores/standings and private Locker Room chat & reactions", async () => {
+    const { baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+
+    const createRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Locker Room & Dropout League",
+        timezone: "UTC",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 4,
+        regularSeasonWeeks: 2,
+        statCorrectionHours: 0,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { league } = (await createRes.json()) as { league: { leagueId: string } };
+    const otherLeague = (await (
+      await fetch(`${baseUrl}/api/leagues`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
+        body: JSON.stringify({ name: "Eve Cross League", timezone: "UTC" }),
+      })
+    ).json()) as { league: { leagueId: string } };
+
+    const inv = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 10 }),
+      })
+    ).json()) as { inviteCode: string };
+    for (const tok of ["tok-bob", "tok-carol", "tok-dave"]) {
+      await fetch(`${baseUrl}/api/leagues/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: inv.inviteCode }),
+      });
+    }
+
+    // Mint personal sync token to confirm social routes reject sync tokens (403 FORBIDDEN_TOKEN_SCOPE)
+    const tokRes = (await (
+      await fetch(`${baseUrl}/api/tokens/ingest`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ label: "Scope Guard" }),
+      })
+    ).json()) as { token: string };
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
+          headers: { authorization: `Bearer ${tokRes.token}` },
+        })
+      ).status,
+    ).toBe(403);
+
+    // Pre-season Week 1: deterministically pick a manager NOT facing Bob so picker ALWAYS drafts Bob as Ally Flex
+    const w1View = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as { matchups: { home: { userId: string }; away: { userId: string } }[] };
+    const bobW1Opp = w1View.matchups
+      .map((m) =>
+        m.home.userId === "u-bob"
+          ? m.away.userId
+          : m.away.userId === "u-bob"
+            ? m.home.userId
+            : null,
+      )
+      .find(Boolean) as string;
+    const pickerUid = (["u-alice", "u-carol", "u-dave"] as const).find(
+      (u) => u !== bobW1Opp,
+    ) as string;
+    const pickerTok = `tok-${pickerUid.slice(2)}`;
+    const preAllyRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/ally-pick`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${pickerTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ targetUserId: "u-bob", metricCategory: "steps" }),
+    });
+    expect(preAllyRes.status).toBe(200);
+
+    // Week 1 ingest & social chat
+    setNow("2026-04-08T12:00:00.000Z");
+    await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ localDate: "2026-04-07", steps: 10000 }),
+    });
+    await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ localDate: "2026-04-07", steps: 8000 }),
+    });
+
+    // Validation & IDOR guards on Locker Room Chat
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
+          body: JSON.stringify({ body: "Crasher" }),
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ body: "x".repeat(281) }),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ body: "bad\u0000msg" }),
+        })
+      ).status,
+    ).toBe(400);
+
+    const postDave = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-dave", "content-type": "application/json" },
+      body: JSON.stringify({ body: "Week 1 push!", weekNumber: 1 }),
+    });
+    expect(postDave.status).toBe(201);
+    const { message: daveMsg } = (await postDave.json()) as {
+      message: { messageId: string; reactions: Record<string, string[]> };
+    };
+
+    const postCarol = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({ body: "Lets go team", weekNumber: 1 }),
+    });
+    const { message: carolMsg } = (await postCarol.json()) as {
+      message: { messageId: string };
+    };
+
+    // Reaction validation, non-member 403, cross-league 404 IDOR, and toggle on -> toggle off
+    expect(
+      (
+        await fetch(
+          `${baseUrl}/api/leagues/${league.leagueId}/messages/${daveMsg.messageId}/reactions`,
+          {
+            method: "POST",
+            headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
+            body: JSON.stringify({ emoji: "🔥" }),
+          },
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(
+          `${baseUrl}/api/leagues/${otherLeague.league.leagueId}/messages/${daveMsg.messageId}/reactions`,
+          {
+            method: "POST",
+            headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
+            body: JSON.stringify({ emoji: "🔥" }),
+          },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await fetch(
+          `${baseUrl}/api/leagues/${league.leagueId}/messages/${daveMsg.messageId}/reactions`,
+          {
+            method: "POST",
+            headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+            body: JSON.stringify({ emoji: "🤡" }),
+          },
+        )
+      ).status,
+    ).toBe(400);
+    const reactOn = (await (
+      await fetch(
+        `${baseUrl}/api/leagues/${league.leagueId}/messages/${daveMsg.messageId}/reactions`,
+        {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ emoji: "🔥" }),
+        },
+      )
+    ).json()) as { message: { reactions: Record<string, string[]> } };
+    expect(reactOn.message.reactions["🔥"]).toEqual(["u-alice"]);
+
+    const reactOff = (await (
+      await fetch(
+        `${baseUrl}/api/leagues/${league.leagueId}/messages/${daveMsg.messageId}/reactions`,
+        {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ emoji: "🔥" }),
+        },
+      )
+    ).json()) as { message: { reactions: Record<string, string[]> } };
+    expect(reactOff.message.reactions["🔥"]).toBeUndefined();
+
+    // Non-author non-commissioner Dave cannot delete Carol's message (403); cross-league delete -> 404; commissioner Alice can delete
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages/${carolMsg.messageId}`, {
+          method: "DELETE",
+          headers: { authorization: "Bearer tok-dave" },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(
+          `${baseUrl}/api/leagues/${otherLeague.league.leagueId}/messages/${daveMsg.messageId}`,
+          {
+            method: "DELETE",
+            headers: { authorization: "Bearer tok-eve" },
+          },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages/${carolMsg.messageId}`, {
+          method: "DELETE",
+          headers: { authorization: "Bearer tok-alice" },
+        })
+      ).status,
+    ).toBe(200);
+
+    // Advance into Week 2 (Week 1 finalized) and test mid-season drop of Bob
+    setNow("2026-04-14T12:00:00.000Z");
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/members/u-bob/drop`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-carol" },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/members/u-alice/drop`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice" },
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/members/u-bob/drop`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ fromWeekNumber: 1 }),
+        })
+      ).status,
+    ).toBe(409);
+
+    const dropBobRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/members/u-bob/drop`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ reason: "Injury pause" }),
+    });
+    expect(dropBobRes.status).toBe(200);
+    const dropped = (await dropBobRes.json()) as {
+      fromWeekNumber: number;
+      league: { memberUids: string[]; departedMembers: Record<string, { displayName: string }> };
+      schedule: {
+        weekNumber: number;
+        matchups: { homeUserId: string; awayUserId: string }[];
+      }[];
+    };
+    expect(dropped.fromWeekNumber).toBe(2);
+    expect(dropped.league.memberUids).not.toContain("u-bob");
+    expect(dropped.league.departedMembers["u-bob"]?.displayName).toBe("Bob");
+
+    // Week 1 preserves Bob; Week 2 replaces Bob with LEAGUE_MEDIAN on awayUserId
+    expect(
+      dropped.schedule[0]?.matchups.some(
+        (m) => m.homeUserId === "u-bob" || m.awayUserId === "u-bob",
+      ),
+    ).toBe(true);
+    const w2MedianMatch = dropped.schedule[1]?.matchups.find(
+      (m) => m.awayUserId === "LEAGUE_MEDIAN",
+    );
+    expect(w2MedianMatch).toBeDefined();
+    expect(
+      dropped.schedule[1]?.matchups.some(
+        (m) => m.homeUserId === "u-bob" || m.awayUserId === "u-bob",
+      ),
+    ).toBe(false);
+
+    // Bob immediately loses ACL access to league & chat
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
+          headers: { authorization: "Bearer tok-bob" },
+        })
+      ).status,
+    ).toBe(403);
+
+    // Historical Week 1 box score still reflects Bob's Week 1 score, departed label & pickerUid's 10 Ally Flex pts!
+    const w1PostDrop = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
+        headers: { authorization: "Bearer tok-carol" },
+      })
+    ).json()) as {
+      memberProfiles: Record<string, { displayName: string }>;
+      matchups: {
+        home: {
+          userId: string;
+          ownBreakdown: { ownTotalPoints: number } | null;
+          allyFlex: { valid: boolean; targetUserId: string | null; points: number };
+        };
+        away: {
+          userId: string;
+          ownBreakdown: { ownTotalPoints: number } | null;
+          allyFlex: { valid: boolean; targetUserId: string | null; points: number };
+        };
+      }[];
+    };
+    expect(w1PostDrop.memberProfiles["u-bob"]?.displayName).toContain("Departed");
+    const bobHist = w1PostDrop.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === "u-bob");
+    expect(bobHist?.ownBreakdown?.ownTotalPoints).toBe(10);
+    const pickerHist = w1PostDrop.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === pickerUid);
+    expect(pickerHist?.allyFlex).toMatchObject({
+      valid: true,
+      targetUserId: "u-bob",
+      points: 10,
+    });
+
+    // Post-drop standings retain 3 active teams & preserve Week 1 records/points against Bob
+    const standingsPostDrop = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/standings`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      standings: {
+        userId: string;
+        wins: number;
+        losses: number;
+        pointsFor: number;
+        pointsAgainst: number;
+      }[];
+    };
+    expect(standingsPostDrop.standings.map((s) => s.userId).sort()).toEqual([
+      "u-alice",
+      "u-carol",
+      "u-dave",
+    ]);
+    const bobW1OppRow = standingsPostDrop.standings.find((s) => s.userId === bobW1Opp);
+    expect(bobW1OppRow).toMatchObject({ losses: 1, pointsAgainst: 10 });
+    const alicePostDropRow = standingsPostDrop.standings.find((s) => s.userId === "u-alice");
+    expect(alicePostDropRow).toMatchObject({
+      pointsFor: pickerUid === "u-alice" ? 18 : 8,
+      wins: bobW1Opp === "u-alice" ? 0 : 1,
+    });
+
+    // Live Week 2 matchup endpoint pairs active manager against LEAGUE_MEDIAN with zero u-bob sides
+    const w2PostDrop = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/2/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      matchups: { home: { userId: string }; away: { userId: string } }[];
+    };
+    const w2MedianView = w2PostDrop.matchups.find((m) => m.away.userId === "LEAGUE_MEDIAN");
+    expect(w2MedianView?.home.userId).toBe(w2MedianMatch?.homeUserId);
+    expect(
+      w2PostDrop.matchups.some((m) => m.home.userId === "u-bob" || m.away.userId === "u-bob"),
+    ).toBe(false);
+
+    // Carol can view filtered message history cleanly
+    const msgList = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages?week=1&limit=10`, {
+        headers: { authorization: "Bearer tok-carol" },
+      })
+    ).json()) as { messages: { messageId: string; body: string }[] };
+    expect(msgList.messages.map((m) => m.messageId)).toEqual([daveMsg.messageId]);
+  });
+
+  it("preserves Week 3 playoff bracket and scores when dropping a finalist mid-playoffs effective Week 4", async () => {
+    const { baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+
+    const createRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Playoff Drop League",
+        timezone: "UTC",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 4,
+        regularSeasonWeeks: 2,
+        statCorrectionHours: 0,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { league } = (await createRes.json()) as { league: { leagueId: string } };
+
+    const inv = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 10 }),
+      })
+    ).json()) as { inviteCode: string };
+    for (const tok of ["tok-bob", "tok-carol", "tok-dave"]) {
+      await fetch(`${baseUrl}/api/leagues/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: inv.inviteCode }),
+      });
+    }
+
+    // Seed regular season Week 1 & Week 2 so Alice (1) and Bob (2) win top-2 seeds
+    const ingestSteps = async (tok: string, localDate: string, steps: number) => {
+      const r = await fetch(`${baseUrl}/api/ingest/metrics`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ localDate, steps }),
+      });
+      expect(r.status).toBe(200);
+    };
+
+    setNow("2026-04-08T12:00:00.000Z");
+    await ingestSteps("tok-alice", "2026-04-07", 20000);
+    await ingestSteps("tok-bob", "2026-04-07", 18000);
+    await ingestSteps("tok-carol", "2026-04-07", 6000);
+    await ingestSteps("tok-dave", "2026-04-07", 4000);
+
+    setNow("2026-04-15T12:00:00.000Z");
+    await ingestSteps("tok-alice", "2026-04-14", 20000);
+    await ingestSteps("tok-bob", "2026-04-14", 18000);
+    await ingestSteps("tok-carol", "2026-04-14", 6000);
+    await ingestSteps("tok-dave", "2026-04-14", 4000);
+
+    // Week 3 Semifinals: Alice (15) & Bob (13) advance to Week 4 Championship Final
+    setNow("2026-04-21T12:00:00.000Z");
+    await ingestSteps("tok-alice", "2026-04-21", 20000);
+    await ingestSteps("tok-bob", "2026-04-21", 16000);
+    await ingestSteps("tok-carol", "2026-04-21", 6000);
+    await ingestSteps("tok-dave", "2026-04-21", 4000);
+
+    // Advance into Week 4 (Week 3 finalized): confirm Alice vs Bob in Week 4 bracket BEFORE drop
+    setNow("2026-04-27T12:00:00.000Z");
+    const preDropStandings = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/standings`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      playoffBracket: {
+        matchups: { weekNumber: number; homeUserId: string | null; awayUserId: string | null }[];
+      } | null;
+    };
+    const w4PreBracket =
+      preDropStandings.playoffBracket?.matchups.filter((m) => m.weekNumber === 4) ?? [];
+    expect(w4PreBracket.some((m) => m.homeUserId === "u-bob" || m.awayUserId === "u-bob")).toBe(
+      true,
+    );
+
+    // Drop Bob effective Week 4 (after Week 3 Semifinals finalized)
+    const dropRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/members/u-bob/drop`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ fromWeekNumber: 4, reason: "Playoff travel" }),
+    });
+    expect(dropRes.status).toBe(200);
+
+    // Week 3 historical playoff box scores keep Bob's 13-pt Week 3 score intact
+    const w3PostDrop = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/3/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      matchups: {
+        home: { userId: string; ownBreakdown: { ownTotalPoints: number } | null };
+        away: { userId: string; ownBreakdown: { ownTotalPoints: number } | null };
+      }[];
+    };
+    const bobW3Side = w3PostDrop.matchups
+      .flatMap((m) => [m.home, m.away])
+      .find((s) => s.userId === "u-bob");
+    expect(bobW3Side?.ownBreakdown?.ownTotalPoints).toBe(13);
+
+    // Standings playoffBracket keeps Week 3 Bob intact and replaces Bob with LEAGUE_MEDIAN in Week 4
+    const postDropStandings = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/standings`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      standings: { userId: string }[];
+      playoffBracket: {
+        matchups: { weekNumber: number; homeUserId: string | null; awayUserId: string | null }[];
+      } | null;
+    };
+    expect(postDropStandings.standings.map((s) => s.userId).sort()).toEqual([
+      "u-alice",
+      "u-carol",
+      "u-dave",
+    ]);
+    const w3BracketAfter =
+      postDropStandings.playoffBracket?.matchups.filter((m) => m.weekNumber === 3) ?? [];
+    const w4BracketAfter =
+      postDropStandings.playoffBracket?.matchups.filter((m) => m.weekNumber === 4) ?? [];
+    expect(w3BracketAfter.some((m) => m.homeUserId === "u-bob" || m.awayUserId === "u-bob")).toBe(
+      true,
+    );
+    expect(w4BracketAfter.some((m) => m.homeUserId === "u-bob" || m.awayUserId === "u-bob")).toBe(
+      false,
+    );
+    expect(
+      w4BracketAfter.some((m) => m.homeUserId === "u-alice" && m.awayUserId === "LEAGUE_MEDIAN"),
+    ).toBe(true);
+
+    // Week 4 matchup view renders Alice vs LEAGUE_MEDIAN with zero u-bob sides
+    const w4Matchups = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/4/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      matchups: { home: { userId: string }; away: { userId: string } }[];
+    };
+    expect(
+      w4Matchups.matchups.some(
+        (m) => m.home.userId === "u-alice" && m.away.userId === "LEAGUE_MEDIAN",
+      ),
+    ).toBe(true);
+    expect(
+      w4Matchups.matchups.some((m) => m.home.userId === "u-bob" || m.away.userId === "u-bob"),
+    ).toBe(false);
+  });
+
+  it("allows east-timezone Week N+1 workouts during Week N rawWindow and clamps /ir-preview locksAtUtc", async () => {
+    const { baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+
+    const laRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Cross TZ Guard League",
+        timezone: "America/Los_Angeles",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 4,
+        regularSeasonWeeks: 2,
+        statCorrectionHours: 0,
+      }),
+    });
+    expect(laRes.status).toBe(201);
+    const { league } = (await laRes.json()) as { league: { leagueId: string } };
+
+    const inv = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 10 }),
+      })
+    ).json()) as { inviteCode: string };
+    for (const tok of ["tok-bob", "tok-carol", "tok-dave"]) {
+      await fetch(`${baseUrl}/api/leagues/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: inv.inviteCode }),
+      });
+    }
+
+    // Alice plays on East Coast (New York); Bob plays in LA with +5h night-shift reset (12:00Z > 07:00Z raw end)
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/members/me`, {
+          method: "PATCH",
+          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+          body: JSON.stringify({ timeZone: "America/New_York" }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/members/me`, {
+          method: "PATCH",
+          headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+          body: JSON.stringify({ timeZone: "America/Los_Angeles", dayResetHour: 5 }),
+        })
+      ).status,
+    ).toBe(200);
+
+    // During live Week 1, Bob's /ir-preview locksAtUtc must clamp to rawWeek1 end/final (2026-04-13T07:00:00.000Z), not 12:00Z
+    setNow("2026-04-08T12:00:00.000Z");
+    const bobPreview = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/ir-preview?week=1`, {
+        headers: { authorization: "Bearer tok-bob" },
+      })
+    ).json()) as { locksAtUtc: string };
+    expect(bobPreview.locksAtUtc).toBe("2026-04-13T07:00:00.000Z");
+
+    // Once Week 1 rawWindow is final (Monday 15:00Z > 07:00Z), Alice's Monday 1:00 AM EDT (05:00Z) Week 2 workout MUST NOT be blocked
+    setNow("2026-04-13T15:00:00.000Z");
+    const earlyMondayRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "simulator",
+        workouts: [
+          {
+            externalId: "ny-early-mon-w2",
+            type: "Run",
+            startedAt: "2026-04-13T05:00:00.000Z",
+            durationSec: 1800,
+          },
+        ],
+      }),
+    });
+    expect(earlyMondayRes.status).toBe(200);
+  });
+
+  it("handles 6-team playoff BYE drops while QF is live and LEAGUE_MEDIAN semifinal advancement without crashes", async () => {
+    const { baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+
+    const createRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Six-Team Playoff Edge League",
+        timezone: "UTC",
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 5,
+        regularSeasonWeeks: 2,
+        statCorrectionHours: 0,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { league } = (await createRes.json()) as { league: { leagueId: string } };
+
+    const inv = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/invites`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ maxUses: 12 }),
+      })
+    ).json()) as { inviteCode: string };
+    const extraToks = ["tok-bob", "tok-carol", "tok-dave", "tok-eve", "tok-u1", "tok-u2", "tok-u3"];
+    for (const tok of extraToks) {
+      const jr = await fetch(`${baseUrl}/api/leagues/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ inviteCode: inv.inviteCode }),
+      });
+      expect(jr.status).toBe(200);
+    }
+
+    const ingestSteps = async (tok: string, localDate: string, steps: number) => {
+      const r = await fetch(`${baseUrl}/api/ingest/metrics`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+        body: JSON.stringify({ localDate, steps }),
+      });
+      expect(r.status).toBe(200);
+    };
+
+    // Regular season Weeks 1 & 2: Alice (#1) and Bob (#2) secure Championship BYEs into Week 4 SF
+    const week1Steps: [string, number][] = [
+      ["tok-alice", 20000],
+      ["tok-bob", 19000],
+      ["tok-carol", 16000],
+      ["tok-dave", 14000],
+      ["tok-eve", 10000],
+      ["tok-u1", 8000],
+      ["tok-u2", 4000],
+      ["tok-u3", 2000],
+    ];
+    setNow("2026-04-08T12:00:00.000Z");
+    for (const [tok, s] of week1Steps) await ingestSteps(tok, "2026-04-07", s);
+    setNow("2026-04-15T12:00:00.000Z");
+    for (const [tok, s] of week1Steps) await ingestSteps(tok, "2026-04-14", s);
+
+    // Advance into Week 3 QF (live), confirm Bob holds a Week 4 BYE, then drop Bob effective Week 4
+    setNow("2026-04-21T12:00:00.000Z");
+    const preByeDrop = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/standings`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as {
+      playoffBracket: {
+        playoffTeams: number;
+        matchups: {
+          weekNumber: number;
+          bracket: string;
+          homeUserId: string | null;
+          awayUserId: string | null;
+          byeUserId?: string | null;
+        }[];
+      } | null;
+    };
+    expect(preByeDrop.playoffBracket?.playoffTeams).toBe(6);
+    const bobSfPre = preByeDrop.playoffBracket?.matchups.find(
+      (m) => m.weekNumber === 4 && (m.homeUserId === "u-bob" || m.byeUserId === "u-bob"),
+    );
+    expect(bobSfPre).toBeDefined();
+    expect(bobSfPre?.awayUserId).toBeNull();
+
+    const dropBobRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/members/u-bob/drop`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ fromWeekNumber: 4, reason: "Out before SF" }),
+    });
+    expect(dropBobRes.status).toBe(200);
+
+    // While QF Week 3 is still live, Week 4 SF MUST NOT pair departed u-bob vs LEAGUE_MEDIAN
+    const liveQfStandings = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/standings`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as typeof preByeDrop;
+    expect(
+      liveQfStandings.playoffBracket?.matchups.some(
+        (m) =>
+          m.weekNumber === 4 &&
+          (m.homeUserId === "u-bob" || m.awayUserId === "u-bob" || m.byeUserId === "u-bob"),
+      ),
+    ).toBe(false);
+
+    const w4WhileLiveQf = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/4/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as { matchups: { home: { userId: string }; away: { userId: string } }[] };
+    expect(
+      w4WhileLiveQf.matchups.some((m) => m.home.userId === "u-bob" || m.away.userId === "u-bob"),
+    ).toBe(false);
+
+    // Finalize Week 3 QFs -> QF winner advances to Week 4 SF and faces LEAGUE_MEDIAN
+    setNow("2026-04-21T12:00:00.000Z");
+    await ingestSteps("tok-carol", "2026-04-21", 16000);
+    await ingestSteps("tok-dave", "2026-04-21", 15000);
+    await ingestSteps("tok-eve", "2026-04-21", 8000);
+    await ingestSteps("tok-u1", "2026-04-21", 6000);
+
+    // Determine actual Week 4 SF opponents so Alice and 4 bystanders score 20k steps (Median = 15) while medianChallenger & aliceSemiOpp score 0
+    setNow("2026-04-28T12:00:00.000Z");
+    const w4BeforeIngest = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/4/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as { matchups: { home: { userId: string }; away: { userId: string } }[] };
+    const medianMatchPre = w4BeforeIngest.matchups.find((m) => m.away.userId === "LEAGUE_MEDIAN");
+    expect(medianMatchPre).toBeDefined();
+    const medianChallenger = medianMatchPre?.home.userId;
+    const aliceSemiMatch = w4BeforeIngest.matchups.find(
+      (m) => m.home.userId === "u-alice" || m.away.userId === "u-alice",
+    );
+    const aliceSemiOpp =
+      aliceSemiMatch?.home.userId === "u-alice"
+        ? aliceSemiMatch.away.userId
+        : aliceSemiMatch?.home.userId;
+
+    const uidToTok: Record<string, string> = {
+      "u-alice": "tok-alice",
+      "u-carol": "tok-carol",
+      "u-dave": "tok-dave",
+      "u-eve": "tok-eve",
+      u1: "tok-u1",
+      u2: "tok-u2",
+      u3: "tok-u3",
+    };
+    for (const [uid, tok] of Object.entries(uidToTok)) {
+      if (uid === medianChallenger || uid === aliceSemiOpp) continue;
+      await ingestSteps(tok, "2026-04-28", 20000);
+    }
+
+    const w4ActiveSf = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/4/matchups`, {
+        headers: { authorization: "Bearer tok-alice" },
+      })
+    ).json()) as { matchups: { home: { userId: string }; away: { userId: string } }[] };
+    expect(
+      w4ActiveSf.matchups.some(
+        (m) => m.away.userId === "LEAGUE_MEDIAN" && m.home.userId !== "LEAGUE_MEDIAN",
+      ),
+    ).toBe(true);
+
+    // Advance into Week 5 Championship (Week 4 SF finalized: LEAGUE_MEDIAN won Semi 2!) -> MUST return 200 with Alice home vs LEAGUE_MEDIAN away
+    setNow("2026-05-05T12:00:00.000Z");
+    const champStandingsRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/standings`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(champStandingsRes.status).toBe(200);
+    const champMatchupsRes = await fetch(
+      `${baseUrl}/api/leagues/${league.leagueId}/weeks/5/matchups`,
+      { headers: { authorization: "Bearer tok-alice" } },
+    );
+    expect(champMatchupsRes.status).toBe(200);
+    const champMatchups = (await champMatchupsRes.json()) as {
+      matchups: { home: { userId: string }; away: { userId: string } }[];
+    };
+    expect(
+      champMatchups.matchups.some(
+        (m) => m.home.userId === "u-alice" && m.away.userId === "LEAGUE_MEDIAN",
+      ),
+    ).toBe(true);
   });
 });

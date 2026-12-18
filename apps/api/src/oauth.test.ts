@@ -27,10 +27,12 @@ const fakeAuthVerifier: AuthVerifier = {
 
 const TEST_HEX_KEY = randomBytes(32).toString("hex");
 
-function flipLastChar(input: string): string {
-  const last = input.at(-1) ?? "A";
-  const replacement = last === "A" ? "B" : "A";
-  return `${input.slice(0, -1)}${replacement}`;
+// Flip index -3 rather than the last char so base64url trailing padding bits cannot absorb the mutation.
+function flipCipherChar(input: string): string {
+  const idx = Math.max(0, input.length - 3);
+  const ch = input[idx] ?? "A";
+  const replacement = ch === "A" ? "B" : "A";
+  return `${input.slice(0, idx)}${replacement}${input.slice(idx + 1)}`;
 }
 
 describe("OAuth Crypto & Wearable OAuth API", () => {
@@ -93,10 +95,10 @@ describe("OAuth Crypto & Wearable OAuth API", () => {
     expect(() => decryptSecret(enc, wrongKey)).toThrow();
 
     // Deterministic ciphertext flip & auth-tag flip both fail GCM authentication
-    expect(() => decryptSecret(flipLastChar(enc), key)).toThrow();
+    expect(() => decryptSecret(flipCipherChar(enc), key)).toThrow();
     const parts = enc.slice(3).split(".");
     expect(() =>
-      decryptSecret(`v1:${parts[0]}.${flipLastChar(parts[1] ?? "")}.${parts[2]}`, key),
+      decryptSecret(`v1:${parts[0]}.${flipCipherChar(parts[1] ?? "")}.${parts[2]}`, key),
     ).toThrow();
 
     const pkce = generatePkcePair();
@@ -116,7 +118,7 @@ describe("OAuth Crypto & Wearable OAuth API", () => {
       key,
     );
     expect(verifyOAuthState(signed, key, 1_799_999_000_000)?.uid).toBe("u-alice");
-    expect(verifyOAuthState(flipLastChar(signed), key, 1_799_999_000_000)).toBeNull();
+    expect(verifyOAuthState(flipCipherChar(signed), key, 1_799_999_000_000)).toBeNull();
     expect(verifyOAuthState(signed, key, 1_800_000_000_000)).toBeNull();
     expect(verifyOAuthState(signed, wrongKey, 1_799_999_000_000)).toBeNull();
   });
@@ -472,7 +474,7 @@ describe("OAuth Crypto & Wearable OAuth API", () => {
         await fetch(`${baseUrl}/api/oauth/exchange`, {
           method: "POST",
           headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-          body: JSON.stringify({ code: "code-strava", state: flipLastChar(state) }),
+          body: JSON.stringify({ code: "code-strava", state: flipCipherChar(state) }),
         })
       ).status,
     ).toBe(400);
