@@ -4,7 +4,7 @@ import { Preferences } from "@capacitor/preferences";
 
 export type NativePlatformName = "ios" | "android" | "web";
 
-export const DEFAULT_PUBLIC_APP_ORIGIN = "https://fantasy-fitness.cloud.run";
+export const DEFAULT_PUBLIC_APP_ORIGIN = "https://app.fantasyfitness.club";
 
 const PREF_SYNC_TOKEN_KEY = "ff_native_sync_token_v1";
 const PREF_SYNC_TOKEN_UID_KEY = "ff_native_sync_uid_v1";

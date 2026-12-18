@@ -3,6 +3,8 @@ import { getTeamIdentity } from "../components/TeamShield.js";
 import { describeSyncTrust } from "./mvp-helpers.js";
 import type { SideScore } from "./types.js";
 
+export const SHARE_CARD_FOOTER_TEXT = "fantasyfitness.club · Weekly Wearable Fantasy League";
+
 export interface MatchupShareTeamPayload {
   userId: string;
   displayName: string;
@@ -314,7 +316,7 @@ export function renderMatchupShareCardCanvas(payload: MatchupSharePayload): HTML
   // Footer Wordmark
   ctx.fillStyle = "#4B5563";
   ctx.font = '600 30px "Inter", sans-serif';
-  ctx.fillText("fantasy-fitness.cloud.run · Weekly Wearable Fantasy League", 540, 1720);
+  ctx.fillText(SHARE_CARD_FOOTER_TEXT, 540, 1720);
 
   return canvas;
 }

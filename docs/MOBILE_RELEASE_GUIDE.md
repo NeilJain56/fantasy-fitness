@@ -4,7 +4,7 @@ Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capa
 
 ## 1. Shell Architecture & Isolation
 
-- **App ID / Package Name:** `run.cloud.fantasyfitness`
+- **App ID / Package Name:** `club.fantasyfitness.app`
 - **Web Bundle:** `webDir: "../web/dist"` (run `bun run build` at the repo root before syncing)
 - **Workspace Isolation:** `apps/mobile/` is excluded from root `package.json` `"workspaces"` and `.gcloudignore` so Cloud Run container builds and Linux `ci.yml` stay lean and fast; `biome.json` excludes `apps/mobile/ios`, `apps/mobile/android`, and `apps/mobile/node_modules` while continuing to lint `apps/mobile/package.json` and `apps/mobile/capacitor.config.ts`.
 - **iOS Dependency Manager:** Swift Package Manager (`Package.swift` under `apps/mobile/ios/App/CapApp-SPM/` — no CocoaPods required; uses `swiftToolsVersion: "6.1"`, `symlink: true`, and `packageTraits: ["Google"]` to exclude the unused Facebook SDK — requires **Xcode 16.3+**).
@@ -13,7 +13,7 @@ Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capa
 - **Health Sync Permissions (Strictly Read-Only):**
   - **iOS (`App.entitlements` & `Info.plist`):** `com.apple.developer.healthkit = true`, `com.apple.developer.applesignin = ["Default"]`, `NSHealthShareUsageDescription` only (no write key, no clinical records).
   - **Android (`AndroidManifest.xml`):** Only 6 Health Connect read permissions remain after merging (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`, `READ_VO2_MAX`). All 41 unused read/write permissions declared by `@capgo/capacitor-health` are stripped via `tools:node="remove"`.
-  - **Privacy Policy Rationale:** `@capgo/capacitor-health` provides `.PermissionsRationaleActivity` and `.ViewPermissionUsageActivity`, configured via `res/values/strings.xml` (`health_connect_privacy_policy_url = https://fantasy-fitness.cloud.run/privacy`).
+  - **Privacy Policy Rationale:** `@capgo/capacitor-health` provides `.PermissionsRationaleActivity` and `.ViewPermissionUsageActivity`, configured via `res/values/strings.xml` (`health_connect_privacy_policy_url = https://fantasyfitness.club/privacy`).
 
 ## 2. Local Sync Workflow
 
@@ -33,10 +33,10 @@ npx cap sync
 ## 3. iOS App Store Connect & TestFlight Setup (One-Time)
 
 1. **Apple Developer Portal:**
-   - Register App ID `run.cloud.fantasyfitness`.
+   - Register App ID `club.fantasyfitness.app`.
    - Enable **HealthKit** (read-only usage; do not enable Clinical Health Records) and **Sign in with Apple**.
 2. **Firebase iOS App:**
-   - Register an iOS app with bundle ID `run.cloud.fantasyfitness` in the Firebase Console (`dynamic-arcade-d5zxv`).
+   - Register an iOS app with bundle ID `club.fantasyfitness.app` in the Firebase Console (`dynamic-arcade-d5zxv`).
    - Download `GoogleService-Info.plist` and place it at `apps/mobile/ios/App/App/GoogleService-Info.plist` (gitignored; provides `CLIENT_ID` required by `GoogleAuthProviderHandler`).
    - Add `CFBundleURLTypes` with the `REVERSED_CLIENT_ID` scheme from `GoogleService-Info.plist` to `apps/mobile/ios/App/App/Info.plist` for native Google Sign-In callback handling.
    - Enable **Apple** as a sign-in provider under Firebase Authentication using your Services ID / Key ID / Team ID.
@@ -48,19 +48,19 @@ npx cap sync
    - Archive (`Product > Archive`) and upload to TestFlight.
 5. **App Store Review Notes:**
    - Explain clearly that Fantasy Fitness reads watch metrics once per app open (15-minute throttle) strictly for private league scoring and never writes to Apple Health, sells data, or runs ad tracking.
-   - Reference the public privacy policy at `https://fantasy-fitness.cloud.run/privacy`.
+   - Reference the public privacy policy at `https://fantasyfitness.club/privacy`.
 
 ## 4. Google Play Closed Testing & Health Connect Setup (One-Time)
 
 1. **Signing Keystore:**
    - Generate an upload keystore (never commit `*.keystore` / `*.jks` / `keystore.properties`) and enable Play App Signing in Google Play Console.
 2. **Firebase Android App:**
-   - Register an Android app with package name `run.cloud.fantasyfitness` in Firebase Console (`dynamic-arcade-d5zxv`).
+   - Register an Android app with package name `club.fantasyfitness.app` in Firebase Console (`dynamic-arcade-d5zxv`).
    - Add both your debug/upload SHA-1 & SHA-256 and Play App Signing SHA-1 & SHA-256 fingerprints.
    - Download `google-services.json` and place it at `apps/mobile/android/app/google-services.json` (gitignored).
 3. **Health Connect Data Access Declaration (Play Console > App content):**
    - Declare **only** the 6 read-only types retained after `tools:node="remove"`: Steps, Sleep, Exercise sessions, Heart rate, Resting heart rate, and VO2 Max.
-   - Link privacy policy: `https://fantasy-fitness.cloud.run/privacy`.
+   - Link privacy policy: `https://fantasyfitness.club/privacy`.
    - Record a short screen walkthrough showing the user tapping Connect Watch, granting read permissions, and viewing synced daily stats plus the Delete All Data control.
 4. **Build Signed AAB:**
    - Run `./gradlew bundleRelease` in `apps/mobile/android` (configured with your upload keystore via environment variables or untracked `keystore.properties`).

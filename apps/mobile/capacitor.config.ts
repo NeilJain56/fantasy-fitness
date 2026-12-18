@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: "run.cloud.fantasyfitness",
+  appId: "club.fantasyfitness.app",
   appName: "Fantasy Fitness",
   webDir: "../web/dist",
   ios: {

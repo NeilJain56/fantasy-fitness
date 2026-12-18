@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Fantasy Fitness</string>
     <string name="title_activity_main">Fantasy Fitness</string>
-    <string name="package_name">run.cloud.fantasyfitness</string>
-    <string name="custom_url_scheme">run.cloud.fantasyfitness</string>
-    <string name="health_connect_privacy_policy_url">https://fantasy-fitness.cloud.run/privacy</string>
+    <string name="package_name">club.fantasyfitness.app</string>
+    <string name="custom_url_scheme">club.fantasyfitness.app</string>
+    <string name="health_connect_privacy_policy_url">https://fantasyfitness.club/privacy</string>
 </resources>

@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAppServer, resolveServerListenConfig } from "./server.js";
+import { createAppServer, resolveRequestHost, resolveServerListenConfig } from "./server.js";
 
 describe("resolveServerListenConfig", () => {
   it("defaults to 127.0.0.1:8080 when env vars are unset", () => {
@@ -210,7 +210,7 @@ describe("createAppServer", () => {
 
     const prodBase = await startWithEnv({
       K_SERVICE: "fantasy-fitness",
-      PUBLIC_BASE_URL: "https://fantasy-fitness.cloud.run/app",
+      PUBLIC_BASE_URL: "https://custom-app.fantasy-fitness.example/app",
       CORS_ALLOWED_ORIGINS:
         "https://staging.fantasy-fitness.example,http://insecure.example,*,javascript:alert(1)",
       PUBLIC_IOS_APP_URL: "https://apps.apple.com/app/id1234567890",
@@ -222,7 +222,7 @@ describe("createAppServer", () => {
       "capacitor://localhost",
       "https://localhost",
       "http://localhost",
-      "https://fantasy-fitness.cloud.run",
+      "https://custom-app.fantasy-fitness.example",
       "https://staging.fantasy-fitness.example",
     ]) {
       const preflight = await fetch(`${prodBase}/api/ingest/metrics`, {
@@ -313,5 +313,310 @@ describe("createAppServer", () => {
     });
     expect(devPreflight.status).toBe(204);
     expect(devPreflight.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+  });
+
+  it("routes www, apex frontsite, api subdomain, and app hosts strictly via x-forwarded-host and host headers", async () => {
+    const http = await import("node:http");
+    const tempDir = mkdtempSync(join(tmpdir(), "ff-hosts-"));
+    tempDirs.push(tempDir);
+    writeFileSync(join(tempDir, "index.html"), "<!doctype html><div>APP_SPA</div>");
+    writeFileSync(join(tempDir, "frontsite.html"), "<!doctype html><div>PUBLIC_FRONTSITE</div>");
+    mkdirSync(join(tempDir, "assets"), { recursive: true });
+    writeFileSync(join(tempDir, "assets", "site.js"), "console.log('site');");
+    mkdirSync(join(tempDir, ".well-known"), { recursive: true });
+    writeFileSync(
+      join(tempDir, ".well-known", "apple-app-site-association"),
+      JSON.stringify({ applinks: { apps: [], details: [] } }),
+    );
+
+    const server = createAppServer({
+      staticDir: tempDir,
+      env: {
+        K_SERVICE: "fantasy-fitness",
+      },
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+    const addr = server.address() as AddressInfo;
+
+    const rawRequest = (
+      path: string,
+      headers: Record<string, string>,
+      method = "GET",
+    ): Promise<{
+      status: number;
+      headers: Record<string, string | string[] | undefined>;
+      body: string;
+    }> =>
+      new Promise((resolveReq, rejectReq) => {
+        const req = http.request(
+          { hostname: "127.0.0.1", port: addr.port, path, method, headers },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () => {
+              resolveReq({
+                status: res.statusCode ?? 0,
+                headers: res.headers,
+                body: Buffer.concat(chunks).toString("utf8"),
+              });
+            });
+          },
+        );
+        req.on("error", rejectReq);
+        req.end();
+      });
+
+    // resolveRequestHost prefers valid x-forwarded-host (including array), strips port, lowercases, and rejects invalid headers
+    expect(
+      resolveRequestHost({
+        headers: {
+          "x-forwarded-host": "APP.FANTASYFITNESS.CLUB:443, proxy.internal",
+          host: "internal.run.app",
+        },
+      } as unknown as Parameters<typeof resolveRequestHost>[0]),
+    ).toBe("app.fantasyfitness.club");
+    expect(
+      resolveRequestHost({
+        headers: {
+          "x-forwarded-host": ["WWW.FANTASYFITNESS.CLUB:443, proxy.internal"],
+          host: "internal.run.app",
+        },
+      } as unknown as Parameters<typeof resolveRequestHost>[0]),
+    ).toBe("www.fantasyfitness.club");
+    expect(
+      resolveRequestHost({
+        headers: {
+          "x-forwarded-host": "evil.com/path",
+          host: "fantasyfitness.club:8080",
+        },
+      } as unknown as Parameters<typeof resolveRequestHost>[0]),
+    ).toBe("fantasyfitness.club");
+    expect(
+      resolveRequestHost({
+        headers: {
+          "x-forwarded-host": "bad/host",
+          host: "also bad",
+        },
+      } as unknown as Parameters<typeof resolveRequestHost>[0]),
+    ).toBe("");
+
+    // Routing works from the host header alone when x-forwarded-host is absent
+    const hostOnlyApi = await rawRequest("/", { host: "api.fantasyfitness.club" });
+    expect(hostOnlyApi.status).toBe(200);
+    expect(JSON.parse(hostOnlyApi.body)).toMatchObject({
+      ok: true,
+      service: "fantasy-fitness-api",
+    });
+
+    // www redirects 301 to apex preserving path & query (no-store with query, cacheable without), skips /healthz & non-GET/HEAD
+    const wwwRoot = await rawRequest("/", {
+      "x-forwarded-host": "www.fantasyfitness.club",
+    });
+    expect(wwwRoot.status).toBe(301);
+    expect(wwwRoot.headers.location).toBe("https://fantasyfitness.club/");
+    expect(wwwRoot.headers["cache-control"]).toBe("public, max-age=3600");
+
+    const wwwRes = await rawRequest("/privacy?utm=1", {
+      "x-forwarded-host": "www.fantasyfitness.club",
+    });
+    expect(wwwRes.status).toBe(301);
+    expect(wwwRes.headers.location).toBe("https://fantasyfitness.club/privacy?utm=1");
+    expect(wwwRes.headers["cache-control"]).toBe("no-store");
+
+    const wwwHead = await rawRequest(
+      "/privacy",
+      { "x-forwarded-host": "www.fantasyfitness.club" },
+      "HEAD",
+    );
+    expect(wwwHead.status).toBe(301);
+    expect(wwwHead.headers.location).toBe("https://fantasyfitness.club/privacy");
+
+    const wwwDoubleSlash = await rawRequest("//evil.com/path", {
+      "x-forwarded-host": "www.fantasyfitness.club",
+    });
+    expect(wwwDoubleSlash.status).toBe(301);
+    expect(wwwDoubleSlash.headers.location).toBe("https://fantasyfitness.club/evil.com/path");
+
+    const wwwPost = await rawRequest(
+      "/unknown-endpoint",
+      { "x-forwarded-host": "www.fantasyfitness.club" },
+      "POST",
+    );
+    expect(wwwPost.status).toBe(404);
+
+    const wwwHealth = await rawRequest("/healthz", {
+      "x-forwarded-host": "www.fantasyfitness.club",
+    });
+    expect(wwwHealth.status).toBe(200);
+
+    // Apex serves frontsite.html on /, redirects /?join=... to app subdomain, serves assets & /privacy, blocks /index.html & /frontsite & unknown routes
+    const apexHome = await rawRequest("/", { "x-forwarded-host": "fantasyfitness.club" });
+    expect(apexHome.status).toBe(200);
+    expect(apexHome.headers["cache-control"]).toBe("no-cache");
+    expect(apexHome.body).toContain("PUBLIC_FRONTSITE");
+
+    const apexJoin = await rawRequest("/?join=ff_inv_123", {
+      "x-forwarded-host": "fantasyfitness.club",
+    });
+    expect(apexJoin.status).toBe(302);
+    expect(apexJoin.headers.location).toBe("https://app.fantasyfitness.club/?join=ff_inv_123");
+
+    const apexAsset = await rawRequest("/assets/site.js", {
+      "x-forwarded-host": "fantasyfitness.club",
+    });
+    expect(apexAsset.status).toBe(200);
+    expect(apexAsset.body).toContain("console.log('site');");
+
+    const apexPrivacy = await rawRequest("/privacy", {
+      "x-forwarded-host": "fantasyfitness.club",
+    });
+    expect(apexPrivacy.status).toBe(200);
+    expect(apexPrivacy.body).toContain("https://app.fantasyfitness.club");
+
+    for (const blockedApexPath of ["/standings", "/index.html", "/frontsite", "/frontsite.html"]) {
+      const apexBlocked = await rawRequest(blockedApexPath, {
+        "x-forwarded-host": "fantasyfitness.club",
+      });
+      expect(apexBlocked.status).toBe(404);
+      expect(apexBlocked.body).not.toContain("APP_SPA");
+    }
+
+    // api subdomain serves JSON metadata on /, /.well-known/* only, blocks encoded ..%2F escape, and never falls back to SPA
+    const apiRoot = await rawRequest("/", { "x-forwarded-host": "api.fantasyfitness.club" });
+    expect(apiRoot.status).toBe(200);
+    expect(JSON.parse(apiRoot.body)).toEqual({
+      ok: true,
+      service: "fantasy-fitness-api",
+      appUrl: "https://app.fantasyfitness.club",
+      siteUrl: "https://fantasyfitness.club",
+      healthz: "/healthz",
+    });
+
+    const apiHead = await rawRequest(
+      "/",
+      { "x-forwarded-host": "api.fantasyfitness.club" },
+      "HEAD",
+    );
+    expect(apiHead.status).toBe(200);
+    expect(apiHead.headers["cache-control"]).toBe("no-store");
+    expect(apiHead.body).toBe("");
+
+    const apiAasa = await rawRequest("/.well-known/apple-app-site-association", {
+      "x-forwarded-host": "api.fantasyfitness.club",
+    });
+    expect(apiAasa.status).toBe(200);
+    expect(apiAasa.headers["content-type"]).toBe("application/json; charset=utf-8");
+
+    const apiMissingAasa = await rawRequest("/.well-known/assetlinks.json", {
+      "x-forwarded-host": "api.fantasyfitness.club",
+    });
+    expect(apiMissingAasa.status).toBe(404);
+    expect(apiMissingAasa.headers["content-type"]).toBe("application/json; charset=utf-8");
+
+    for (const apiBlockedPath of [
+      "/standings",
+      "/frontsite",
+      "/.well-known/..%2Findex.html",
+      "/.well-known/..%2Ffrontsite.html",
+      "/.well-known/..%2Fassets%2Fsite.js",
+    ]) {
+      const apiBlocked = await rawRequest(apiBlockedPath, {
+        "x-forwarded-host": "api.fantasyfitness.club",
+      });
+      expect(apiBlocked.status).toBe(404);
+      expect(apiBlocked.body).not.toContain("APP_SPA");
+      expect(apiBlocked.body).not.toContain("PUBLIC_FRONTSITE");
+    }
+
+    // app subdomain & transition fantasy-fitness.cloud.run serve SPA (no /?join= redirect) + /frontsite preview + frontsite.html no-cache
+    for (const appHost of ["app.fantasyfitness.club", "fantasy-fitness.cloud.run"]) {
+      const spaRes = await rawRequest("/?join=ff_inv_123", { "x-forwarded-host": appHost });
+      expect(spaRes.status).toBe(200);
+      expect(spaRes.body).toContain("APP_SPA");
+
+      const previewRes = await rawRequest("/frontsite", { "x-forwarded-host": appHost });
+      expect(previewRes.status).toBe(200);
+      expect(previewRes.body).toContain("PUBLIC_FRONTSITE");
+    }
+
+    const appFrontsiteHtml = await rawRequest("/frontsite.html", {
+      "x-forwarded-host": "app.fantasyfitness.club",
+    });
+    expect(appFrontsiteHtml.status).toBe(200);
+    expect(appFrontsiteHtml.headers["cache-control"]).toBe("no-cache");
+
+    // Fallback HTML served when frontsite.html is missing on apex & /frontsite
+    const emptyStaticDir = mkdtempSync(join(tmpdir(), "ff-empty-frontsite-"));
+    tempDirs.push(emptyStaticDir);
+    const fallbackServer = createAppServer({
+      staticDir: emptyStaticDir,
+      env: { K_SERVICE: "fantasy-fitness" },
+    });
+    servers.push(fallbackServer);
+    await new Promise<void>((resolve) => {
+      fallbackServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    const fallbackAddr = fallbackServer.address() as AddressInfo;
+    const fallbackRes = await new Promise<{ status: number; body: string }>(
+      (resolveReq, rejectReq) => {
+        const req = http.request(
+          {
+            hostname: "127.0.0.1",
+            port: fallbackAddr.port,
+            path: "/",
+            method: "GET",
+            headers: { "x-forwarded-host": "fantasyfitness.club" },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () =>
+              resolveReq({
+                status: res.statusCode ?? 0,
+                body: Buffer.concat(chunks).toString("utf8"),
+              }),
+            );
+          },
+        );
+        req.on("error", rejectReq);
+        req.end();
+      },
+    );
+    expect(fallbackRes.status).toBe(200);
+    expect(fallbackRes.body).toContain("Real Workouts. Official Fantasy Matchups.");
+    expect(fallbackRes.body).toContain("https://app.fantasyfitness.club");
+
+    // Strict exact-origin CORS allows canonical HTTPS origins (without PUBLIC_BASE_URL set) and blocks lookalikes/subdomains/http
+    for (const okOrigin of [
+      "https://fantasyfitness.club",
+      "https://app.fantasyfitness.club",
+      "https://fantasy-fitness.cloud.run",
+    ]) {
+      const pre = await rawRequest(
+        "/api/config/public",
+        { origin: okOrigin, "x-forwarded-host": "api.fantasyfitness.club" },
+        "OPTIONS",
+      );
+      expect(pre.status).toBe(204);
+      expect(pre.headers["access-control-allow-origin"]).toBe(okOrigin);
+    }
+
+    for (const badOrigin of [
+      "https://evil.fantasyfitness.club",
+      "https://fantasyfitness.club.evil.com",
+      "http://fantasyfitness.club",
+      "http://app.fantasyfitness.club",
+    ]) {
+      const blocked = await rawRequest(
+        "/api/config/public",
+        { origin: badOrigin, "x-forwarded-host": "api.fantasyfitness.club" },
+        "OPTIONS",
+      );
+      expect(blocked.status).toBe(403);
+      expect(blocked.headers["access-control-allow-origin"]).toBeUndefined();
+    }
   });
 });

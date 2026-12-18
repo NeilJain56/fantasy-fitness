@@ -1929,12 +1929,12 @@ export function AllyAndSyncView({
             Raw watch data stays private and can be deleted anytime.
           </span>
           <a
-            href={isNativeApp() ? `${getPublicAppOrigin()}/privacy` : "/privacy"}
+            href={isNativeApp() ? "https://fantasyfitness.club/privacy" : "/privacy"}
             className="link-inline sync-privacy-link"
             onClick={(e) => {
               if (isNativeApp()) {
                 e.preventDefault();
-                void openExternalUrl(`${getPublicAppOrigin()}/privacy`).catch(() => undefined);
+                void openExternalUrl("https://fantasyfitness.club/privacy").catch(() => undefined);
               }
             }}
           >

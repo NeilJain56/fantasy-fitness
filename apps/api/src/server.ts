@@ -53,12 +53,22 @@ function sendStaticFile(
   res.end(content);
 }
 
+interface StaticAssetOptions {
+  allowSpaFallback?: boolean | undefined;
+  allowedCanonicalPrefixes?: readonly string[] | undefined;
+  blockedCanonicalPaths?: readonly string[] | undefined;
+}
+
 function tryServeStaticAsset(
   res: ServerResponse,
   method: string,
   pathname: string,
   staticDir: string | null | undefined,
+  options: StaticAssetOptions = {},
 ): boolean {
+  const allowSpaFallback = options.allowSpaFallback ?? true;
+  const allowedPrefixes = options.allowedCanonicalPrefixes;
+  const blockedPaths = options.blockedCanonicalPaths;
   if (!staticDir || (method !== "GET" && method !== "HEAD")) {
     return false;
   }
@@ -99,6 +109,12 @@ function tryServeStaticAsset(
   ) {
     return false;
   }
+  if (blockedPaths?.includes(canonicalPath)) {
+    return false;
+  }
+  if (allowedPrefixes && !allowedPrefixes.some((prefix) => canonicalPath.startsWith(prefix))) {
+    return false;
+  }
 
   const isWellKnownJsonPath = (p: string): boolean =>
     p === "/.well-known/apple-app-site-association" || p === "/.well-known/assetlinks.json";
@@ -112,12 +128,24 @@ function tryServeStaticAsset(
       realCandidate === realRoot
         ? "/"
         : `/${relative(realRoot, realCandidate).split(sep).join("/")}`;
+    if (blockedPaths?.includes(canonicalRealPath)) {
+      return false;
+    }
+    if (
+      allowedPrefixes &&
+      !allowedPrefixes.some((prefix) => canonicalRealPath.startsWith(prefix))
+    ) {
+      return false;
+    }
     if (statSync(realCandidate).isFile()) {
-      const isIndexHtml =
+      const isHtmlDocument =
         canonicalPath === "/index.html" ||
         canonicalRealPath === "/index.html" ||
-        realCandidate === resolve(realRoot, "index.html");
-      const cacheControl = isIndexHtml
+        canonicalPath === "/frontsite.html" ||
+        canonicalRealPath === "/frontsite.html" ||
+        realCandidate === resolve(realRoot, "index.html") ||
+        realCandidate === resolve(realRoot, "frontsite.html");
+      const cacheControl = isHtmlDocument
         ? "no-cache"
         : canonicalPath.startsWith("/assets/") || canonicalRealPath.startsWith("/assets/")
           ? "public, max-age=31536000, immutable"
@@ -143,7 +171,11 @@ function tryServeStaticAsset(
   }
 
   // Never fall back missing /.well-known/* files (e.g., apple-app-site-association) to SPA index.html.
-  if (canonicalPath === "/.well-known" || canonicalPath.startsWith("/.well-known/")) {
+  if (
+    !allowSpaFallback ||
+    canonicalPath === "/.well-known" ||
+    canonicalPath.startsWith("/.well-known/")
+  ) {
     return false;
   }
 
@@ -161,6 +193,51 @@ function tryServeStaticAsset(
     return false;
   }
   sendStaticFile(res, realIndex, method, "no-cache");
+  return true;
+}
+
+function sendHtmlDocument(
+  res: ServerResponse,
+  method: string,
+  html: string,
+  cacheControl: string,
+): void {
+  const body = Buffer.from(html, "utf8");
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "content-length": String(body.byteLength),
+    "cache-control": cacheControl,
+    "x-content-type-options": "nosniff",
+  });
+  if (method === "HEAD") {
+    res.end();
+    return;
+  }
+  res.end(body);
+}
+
+function tryServeFrontsiteFile(
+  res: ServerResponse,
+  method: string,
+  staticDir: string | null | undefined,
+): boolean {
+  if (!staticDir || (method !== "GET" && method !== "HEAD")) {
+    return false;
+  }
+  const rootDir = resolve(staticDir);
+  if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) {
+    return false;
+  }
+  const realRoot = realpathSync(rootDir);
+  const frontsitePath = resolve(rootDir, "frontsite.html");
+  if (!existsSync(frontsitePath)) {
+    return false;
+  }
+  const realFrontsite = realpathSync(frontsitePath);
+  if (!realFrontsite.startsWith(realRoot + sep) || !statSync(realFrontsite).isFile()) {
+    return false;
+  }
+  sendStaticFile(res, realFrontsite, method, "no-cache");
   return true;
 }
 
@@ -200,8 +277,34 @@ function sanitizeOptionalHttpsUrl(raw: string | undefined): string | null {
   }
 }
 
+export const CANONICAL_SITE_HOST = "fantasyfitness.club";
+export const CANONICAL_WWW_HOST = "www.fantasyfitness.club";
+export const CANONICAL_APP_HOST = "app.fantasyfitness.club";
+export const CANONICAL_API_HOST = "api.fantasyfitness.club";
+
 const BASE_NATIVE_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
+const CANONICAL_HTTPS_ORIGINS = [
+  `https://${CANONICAL_SITE_HOST}`,
+  `https://${CANONICAL_APP_HOST}`,
+  "https://fantasy-fitness.cloud.run",
+];
 const DEV_VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+const VALID_HOST_HEADER_REGEX = /^[a-z0-9.-]+(?::\d+)?$/i;
+
+export function resolveRequestHost(req: IncomingMessage): string {
+  const rawForwarded = req.headers["x-forwarded-host"];
+  const forwardedCandidate = (Array.isArray(rawForwarded) ? rawForwarded[0] : rawForwarded)
+    ?.split(",")[0]
+    ?.trim();
+  const rawHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
+  const chosen =
+    forwardedCandidate && VALID_HOST_HEADER_REGEX.test(forwardedCandidate)
+      ? forwardedCandidate
+      : VALID_HOST_HEADER_REGEX.test(rawHost)
+        ? rawHost
+        : "";
+  return chosen.replace(/:\d+$/, "").toLowerCase();
+}
 
 function normalizeAllowedOrigin(raw: string, allowHttp: boolean): string | null {
   const trimmed = raw.trim();
@@ -226,7 +329,7 @@ function normalizeAllowedOrigin(raw: string, allowHttp: boolean): string | null 
 }
 
 function buildAllowedCorsOrigins(env: NodeJS.ProcessEnv): Set<string> {
-  const allowed = new Set<string>(BASE_NATIVE_ORIGINS);
+  const allowed = new Set<string>([...BASE_NATIVE_ORIGINS, ...CANONICAL_HTTPS_ORIGINS]);
   const allowHttp = !env.K_SERVICE;
   if (allowHttp) {
     for (const devOrigin of DEV_VITE_ORIGINS) {
@@ -245,6 +348,27 @@ function buildAllowedCorsOrigins(env: NodeJS.ProcessEnv): Set<string> {
   }
   return allowed;
 }
+
+const FRONTSITE_FALLBACK_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Fantasy Fitness — Private Head-to-Head Wearable Leagues</title>
+  </head>
+  <body style="margin:0;background:#edeff2;color:#121417;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">
+    <header style="background:#121316;color:#fff;padding:14px 20px;border-top:3px solid #cc0000">
+      <strong style="letter-spacing:0.06em;text-transform:uppercase">Fantasy Fitness</strong>
+    </header>
+    <main style="max-width:680px;margin:32px auto;padding:28px;background:#fff;border:1px solid #d5d9e0;border-radius:6px">
+      <h1 style="margin:0 0 12px">Real Workouts. Official Fantasy Matchups.</h1>
+      <p style="margin:0 0 20px;color:#4b5563">Private 16-week head-to-head fitness leagues for Apple Watch, Garmin, and Pixel Watch.</p>
+      <p style="margin:0"><a href="https://app.fantasyfitness.club" style="display:inline-block;padding:10px 18px;background:#0052a5;color:#fff;border-radius:4px;text-decoration:none;font-weight:700">Open App</a></p>
+      <p style="margin:18px 0 0;font-size:13px"><a href="https://fantasyfitness.club/privacy" style="color:#0052a5">Privacy Policy</a></p>
+    </main>
+  </body>
+</html>`;
 
 const PRIVACY_HTML = `<!doctype html>
 <html lang="en">
@@ -307,8 +431,8 @@ const PRIVACY_HTML = `<!doctype html>
       <p>Only members inside your private league can see your weekly category totals and matchup score. Raw minute-by-minute heart-rate samples remain on your device and are never uploaded to our servers; only aggregated daily totals and summarized workout durations are synced.</p>
       <h2>Data Retention &amp; Permanent Deletion</h2>
       <p>Your synced health metrics and workout summaries are retained only while your account is active, until you delete them. You can revoke watch access at any time in Apple Health (iOS Settings &rarr; Privacy &amp; Security &rarr; Health) or Google Health Connect settings. To permanently erase all stored metrics, workouts, sync tokens, and OAuth connections from our servers, use the <strong>Delete All My Health Data</strong> action inside the <strong>Privacy &amp; Data Control</strong> modal (or send an authenticated <code>DELETE /api/me/data</code> request).</p>
-      <h2>Back to App</h2>
-      <p><a href="/">Return to Fantasy Fitness &rarr;</a></p>
+      <h2>Back to Fantasy Fitness</h2>
+      <p><a href="https://app.fantasyfitness.club">Open Fantasy Fitness App &rarr;</a> &middot; <a href="https://fantasyfitness.club">fantasyfitness.club</a></p>
     </main>
   </body>
 </html>`;
@@ -372,22 +496,31 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       const safeReqUrl = rawReqUrl.startsWith("//")
         ? `/${rawReqUrl.replace(/^\/+/, "")}`
         : rawReqUrl;
-      const parsedUrl = new URL(safeReqUrl, "http://localhost");
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(safeReqUrl, "http://localhost");
+      } catch {
+        throw new HttpError(400, "INVALID_PATH", "Malformed request URL.");
+      }
       const pathname = parsedUrl.pathname;
+      const requestHost = resolveRequestHost(req);
+
+      if (
+        requestHost === CANONICAL_WWW_HOST &&
+        (method === "GET" || method === "HEAD") &&
+        pathname !== "/healthz"
+      ) {
+        const safePath = pathname.replace(/^\/+/, "/");
+        res.writeHead(301, {
+          location: `https://${CANONICAL_SITE_HOST}${safePath}${parsedUrl.search}`,
+          "cache-control": parsedUrl.search ? "no-store" : "public, max-age=3600",
+        });
+        res.end();
+        return;
+      }
 
       if ((method === "GET" || method === "HEAD") && pathname === "/privacy") {
-        const body = Buffer.from(PRIVACY_HTML, "utf8");
-        res.writeHead(200, {
-          "content-type": "text/html; charset=utf-8",
-          "content-length": String(body.byteLength),
-          "cache-control": "public, max-age=300",
-          "x-content-type-options": "nosniff",
-        });
-        if (method === "HEAD") {
-          res.end();
-          return;
-        }
-        res.end(body);
+        sendHtmlDocument(res, method, PRIVACY_HTML, "public, max-age=300");
         return;
       }
 
@@ -453,6 +586,74 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         now,
       });
       if (socialHandled) {
+        return;
+      }
+
+      if (requestHost === CANONICAL_API_HOST) {
+        if ((method === "GET" || method === "HEAD") && pathname === "/") {
+          if (method === "HEAD") {
+            res.writeHead(200, {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+            });
+            res.end();
+            return;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            service: "fantasy-fitness-api",
+            appUrl: `https://${CANONICAL_APP_HOST}`,
+            siteUrl: `https://${CANONICAL_SITE_HOST}`,
+            healthz: "/healthz",
+          });
+          return;
+        }
+        if (
+          tryServeStaticAsset(res, method, pathname, staticDir, {
+            allowSpaFallback: false,
+            allowedCanonicalPrefixes: ["/.well-known/"],
+          })
+        ) {
+          return;
+        }
+        sendJson(res, 404, { error: "Not Found" });
+        return;
+      }
+
+      if (requestHost === CANONICAL_SITE_HOST) {
+        if ((method === "GET" || method === "HEAD") && pathname === "/") {
+          if (parsedUrl.searchParams.has("join")) {
+            res.writeHead(302, {
+              location: `https://${CANONICAL_APP_HOST}/${parsedUrl.search}`,
+              "cache-control": "no-store",
+            });
+            res.end();
+            return;
+          }
+          if (tryServeFrontsiteFile(res, method, staticDir)) {
+            return;
+          }
+          sendHtmlDocument(res, method, FRONTSITE_FALLBACK_HTML, "no-cache");
+          return;
+        }
+        if (
+          tryServeStaticAsset(res, method, pathname, staticDir, {
+            allowSpaFallback: false,
+            blockedCanonicalPaths: ["/index.html", "/frontsite.html"],
+          })
+        ) {
+          return;
+        }
+        sendJson(res, 404, { error: "Not Found" });
+        return;
+      }
+
+      if ((method === "GET" || method === "HEAD") && pathname === "/frontsite") {
+        if (tryServeFrontsiteFile(res, method, staticDir)) {
+          return;
+        }
+        sendHtmlDocument(res, method, FRONTSITE_FALLBACK_HTML, "no-cache");
         return;
       }
 
