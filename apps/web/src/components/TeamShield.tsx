@@ -9,18 +9,17 @@ export interface TeamIdentity {
 export interface LineupSlotDefinition {
   slot: "STEP" | "SLP" | "Z2" | "ACT" | "STRK" | "CRDO" | "FLEX";
   label: string;
-  shortLabel: string;
   isFlex?: boolean | undefined;
 }
 
 export const LINEUP_SLOTS: readonly LineupSlotDefinition[] = [
-  { slot: "STEP", label: "Daily Steps", shortLabel: "Steps" },
-  { slot: "SLP", label: "Sleep Recovery", shortLabel: "Sleep" },
-  { slot: "Z2", label: "Zone 2 Aerobic", shortLabel: "Zone 2" },
-  { slot: "ACT", label: "Active + Workouts", shortLabel: "Active" },
-  { slot: "STRK", label: "Consistency Streak", shortLabel: "Streak" },
-  { slot: "CRDO", label: "Cardio Trend", shortLabel: "Cardio" },
-  { slot: "FLEX", label: "Ally Flex", shortLabel: "Ally Flex", isFlex: true },
+  { slot: "STEP", label: "Daily Steps" },
+  { slot: "SLP", label: "Sleep Recovery" },
+  { slot: "Z2", label: "Zone 2 Aerobic" },
+  { slot: "ACT", label: "Active + Workouts" },
+  { slot: "STRK", label: "Consistency Streak" },
+  { slot: "CRDO", label: "Cardio Trend" },
+  { slot: "FLEX", label: "Ally Flex", isFlex: true },
 ] as const;
 
 const SHIELD_PALETTE: readonly { bg: string; trim: string }[] = [

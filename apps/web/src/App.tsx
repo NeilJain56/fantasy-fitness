@@ -70,6 +70,13 @@ const TABS: { id: AppTab; label: string; mobileLabel: string }[] = [
   { id: "leagues", label: "League", mobileLabel: "League" },
 ];
 
+const CATEGORY_DISPLAY_NAMES: Record<MetricCategory, string> = {
+  steps: "Steps",
+  sleep: "Sleep Quality",
+  zone2Minutes: "Zone 2 Aerobic",
+  activeMinutes: "Active Minutes",
+};
+
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("matchup");
   const [serverConfig, setServerConfig] = useState<PublicServerConfig | null>(null);
@@ -120,7 +127,6 @@ export function App() {
             setSession({
               uid: fbUser.uid,
               displayName: fbUser.displayName?.trim() || "Manager",
-              email: fbUser.email,
               getToken: (forceRefresh?: boolean) => fbUser.getIdToken(forceRefresh),
             });
           });
@@ -224,6 +230,7 @@ export function App() {
   useEffect(() => {
     if (!sessionUid || !sessionRef.current) {
       setActiveLeagueId("lg_demo");
+      setSelectedWeek(3);
       setLiveLeagues([]);
       setLiveDetail(null);
       setLiveMatchups(null);
@@ -313,6 +320,7 @@ export function App() {
     }
     setSession(null);
     setActiveLeagueId("lg_demo");
+    setSelectedWeek(3);
     setLiveAllyPicks({});
     setFreshTokenSecret(null);
     setFreshInviteCode(null);
@@ -391,7 +399,9 @@ export function App() {
         const { nextState } = saveDemoAllyPick(demoState, weekNumber, targetUserId, metricCategory);
         setDemoState(nextState);
       }
-      setBannerSuccess(`Saved Week ${weekNumber} Ally Flex pick (${metricCategory}).`);
+      setBannerSuccess(
+        `Saved Week ${weekNumber} Ally Flex pick (${CATEGORY_DISPLAY_NAMES[metricCategory]}).`,
+      );
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Could not save Ally Flex pick.");
     } finally {

@@ -1,4 +1,7 @@
-import { LEAGUE_MEDIAN_OPPONENT_ID } from "@fantasy-fitness/scoring-engine";
+import {
+  LEAGUE_MEDIAN_OPPONENT_ID,
+  type PlayoffSeedMatchup,
+} from "@fantasy-fitness/scoring-engine";
 import { Award, GitBranch } from "lucide-react";
 import { Fragment } from "react";
 import type { MemberProfile, StandingsResponse } from "../lib/types.js";
@@ -12,6 +15,12 @@ interface StandingsViewProps {
   useLeagueMedian: boolean;
 }
 
+export function isUnresolvedBracketBye(pm: PlayoffSeedMatchup): pm is PlayoffSeedMatchup & {
+  byeUserId: string;
+} {
+  return Boolean(pm.byeUserId && !pm.awayUserId);
+}
+
 function displayNameFor(
   profiles: Record<string, MemberProfile>,
   userId: string | null | undefined,
@@ -19,6 +28,83 @@ function displayNameFor(
   if (!userId) return "TBD";
   if (userId === LEAGUE_MEDIAN_OPPONENT_ID) return "League Median";
   return profiles[userId]?.displayName ?? userId;
+}
+
+function renderBracketMatchupCard(pm: PlayoffSeedMatchup, profiles: Record<string, MemberProfile>) {
+  const homeName = displayNameFor(profiles, pm.homeUserId);
+  const awayName = displayNameFor(profiles, pm.awayUserId);
+  const byeName = displayNameFor(profiles, pm.byeUserId);
+  const unresolvedBye = isUnresolvedBracketBye(pm);
+
+  return (
+    <div key={pm.matchupId} className="bracket-match">
+      <div
+        className="small muted tabular"
+        style={{
+          marginBottom: "6px",
+          fontWeight: 700,
+          textTransform: "uppercase",
+          letterSpacing: "0.04em",
+          fontSize: "0.72rem",
+        }}
+      >
+        Week {pm.weekNumber} · {pm.label}
+      </div>
+      {unresolvedBye ? (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+            flexWrap: "wrap",
+            fontWeight: 700,
+          }}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "7px" }}>
+            <TeamShield userId={pm.byeUserId} displayName={byeName} size="xs" />
+            {pm.homeSeed ? <span className="tabular">#{pm.homeSeed}</span> : null} {byeName}
+          </span>
+          <span className="stamp stamp-navy">FIRST-ROUND BYE</span>
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "7px",
+              fontWeight: 700,
+            }}
+          >
+            {pm.homeUserId ? (
+              <TeamShield userId={pm.homeUserId} displayName={homeName} size="xs" />
+            ) : null}
+            <span>
+              {pm.homeSeed ? <span className="tabular">#{pm.homeSeed} </span> : null}
+              {homeName}
+            </span>
+          </div>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "7px",
+              fontWeight: 700,
+            }}
+          >
+            {pm.awayUserId ? (
+              <TeamShield userId={pm.awayUserId} displayName={awayName} size="xs" />
+            ) : null}
+            <span>
+              {pm.awaySeed ? <span className="tabular">#{pm.awaySeed} </span> : null}
+              {awayName}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function StandingsView({
@@ -73,7 +159,7 @@ export function StandingsView({
               ? "Odd-player weeks add a League Median benchmark matchup."
               : "Pure head-to-head pairings each week."}
           </span>
-          <span className="stamp stamp-turf">Top {playoffCutoff} Playoff Seeds</span>
+          <span className="stamp stamp-turf tabular">Top {playoffCutoff} Playoff Seeds</span>
         </div>
 
         <div className="table-scroll">
@@ -168,80 +254,9 @@ export function StandingsView({
               className="module-body"
               style={{ display: "flex", flexDirection: "column", gap: "10px" }}
             >
-              {championshipMatches.map((pm) => {
-                const homeName = displayNameFor(standingsData.memberProfiles, pm.homeUserId);
-                const awayName = displayNameFor(standingsData.memberProfiles, pm.awayUserId);
-                const byeName = displayNameFor(standingsData.memberProfiles, pm.byeUserId);
-                return (
-                  <div key={pm.matchupId} className="bracket-match">
-                    <div
-                      className="small muted tabular"
-                      style={{
-                        marginBottom: "6px",
-                        fontWeight: 700,
-                        textTransform: "uppercase",
-                        letterSpacing: "0.04em",
-                        fontSize: "0.72rem",
-                      }}
-                    >
-                      Week {pm.weekNumber} · {pm.label}
-                    </div>
-                    {pm.byeUserId ? (
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "8px",
-                          flexWrap: "wrap",
-                          fontWeight: 700,
-                        }}
-                      >
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: "7px" }}>
-                          <TeamShield userId={pm.byeUserId} displayName={byeName} size="xs" />
-                          <span className="tabular">#{pm.homeSeed}</span> {byeName}
-                        </span>
-                        <span className="stamp stamp-navy">FIRST-ROUND BYE</span>
-                      </div>
-                    ) : (
-                      <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "7px",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {pm.homeUserId ? (
-                            <TeamShield userId={pm.homeUserId} displayName={homeName} size="xs" />
-                          ) : null}
-                          <span>
-                            {pm.homeSeed ? `#${pm.homeSeed} ` : ""}
-                            {homeName}
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "7px",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {pm.awayUserId ? (
-                            <TeamShield userId={pm.awayUserId} displayName={awayName} size="xs" />
-                          ) : null}
-                          <span>
-                            {pm.awaySeed ? `#${pm.awaySeed} ` : ""}
-                            {awayName}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              {championshipMatches.map((pm) =>
+                renderBracketMatchupCard(pm, standingsData.memberProfiles),
+              )}
             </div>
           </section>
 
@@ -259,60 +274,9 @@ export function StandingsView({
                   All managers currently qualify for the championship bracket.
                 </p>
               ) : (
-                toiletBowlMatches.map((pm) => {
-                  const homeName = displayNameFor(standingsData.memberProfiles, pm.homeUserId);
-                  const awayName = displayNameFor(standingsData.memberProfiles, pm.awayUserId);
-                  return (
-                    <div key={pm.matchupId} className="bracket-match">
-                      <div
-                        className="small muted tabular"
-                        style={{
-                          marginBottom: "6px",
-                          fontWeight: 700,
-                          textTransform: "uppercase",
-                          letterSpacing: "0.04em",
-                          fontSize: "0.72rem",
-                        }}
-                      >
-                        Week {pm.weekNumber} · {pm.label}
-                      </div>
-                      <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "7px",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {pm.homeUserId ? (
-                            <TeamShield userId={pm.homeUserId} displayName={homeName} size="xs" />
-                          ) : null}
-                          <span>
-                            {pm.homeSeed ? `#${pm.homeSeed} ` : ""}
-                            {homeName}
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "7px",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {pm.awayUserId ? (
-                            <TeamShield userId={pm.awayUserId} displayName={awayName} size="xs" />
-                          ) : null}
-                          <span>
-                            {pm.awaySeed ? `#${pm.awaySeed} ` : ""}
-                            {awayName}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })
+                toiletBowlMatches.map((pm) =>
+                  renderBracketMatchupCard(pm, standingsData.memberProfiles),
+                )
               )}
             </div>
           </section>

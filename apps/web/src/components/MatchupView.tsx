@@ -355,7 +355,7 @@ export function MatchupView({
                 aria-pressed={isSelected}
                 onClick={() => onSelectWeek(w.weekNumber)}
               >
-                <span className="week-tile-label">
+                <span className="week-tile-label tabular">
                   {isPlayoff ? `PO W${w.weekNumber}` : `WK ${w.weekNumber}`}
                 </span>
                 <span className="week-tile-dates tabular">
@@ -403,11 +403,14 @@ export function MatchupView({
             <div className="module-bar">
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <span className={statusStampClass(myMatchup.status)}>{myMatchup.status}</span>
-                <span className="module-bar-title" style={{ fontSize: "0.96rem", fontWeight: 700 }}>
+                <h2
+                  className="module-bar-title tabular"
+                  style={{ fontSize: "0.96rem", fontWeight: 700 }}
+                >
                   Week {selectedWeek} · {matchupsData.window?.startLocalDate} to{" "}
                   {matchupsData.window?.endLocalDate}
-                </span>
-                <span className="stamp stamp-dark">
+                </h2>
+                <span className="stamp stamp-dark tabular">
                   Rules v{matchupsData.rulesetVersion ?? detail.league.activeRulesetVersion}
                 </span>
               </div>
@@ -418,7 +421,7 @@ export function MatchupView({
                 {canApplyIr ? (
                   <button
                     type="button"
-                    className="btn btn-turf btn-sm"
+                    className="btn btn-turf btn-sm tabular"
                     disabled={busy}
                     onClick={() => void onTriggerIrPass(selectedWeek)}
                   >
@@ -443,7 +446,10 @@ export function MatchupView({
                     </div>
                     <div className="score-giant tabular">{formatPoints(mySide.totalPoints)}</div>
                     {mySide.irPassApplied ? (
-                      <span className="stamp stamp-correcting" style={{ alignSelf: "flex-start" }}>
+                      <span
+                        className="stamp stamp-correcting tabular"
+                        style={{ alignSelf: "flex-start" }}
+                      >
                         IR Floor: {formatPoints(mySide.irPassFloorPoints)}
                       </span>
                     ) : null}
@@ -489,7 +495,10 @@ export function MatchupView({
                     </div>
                     <div className="score-giant tabular">{formatPoints(oppSide.totalPoints)}</div>
                     {oppSide.irPassApplied ? (
-                      <span className="stamp stamp-correcting" style={{ alignSelf: "flex-end" }}>
+                      <span
+                        className="stamp stamp-correcting tabular"
+                        style={{ alignSelf: "flex-end" }}
+                      >
                         IR Floor: {formatPoints(oppSide.irPassFloorPoints)}
                       </span>
                     ) : null}

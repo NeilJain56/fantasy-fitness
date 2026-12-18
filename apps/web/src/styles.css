@@ -62,7 +62,7 @@ body {
   font-size: 14px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 button,
@@ -402,17 +402,10 @@ select {
 }
 
 .grid-2 > *,
-.grid-3 > *,
 .main-container > *,
 .team-score-col,
 .alert-banner > div {
   min-width: 0;
-}
-
-.grid-3 {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
 }
 
 .module {
@@ -469,10 +462,6 @@ select {
 
 .module-body {
   padding: 16px;
-}
-
-.module-body-tight {
-  padding: 12px 16px;
 }
 
 .muted {
@@ -698,9 +687,23 @@ select {
 }
 
 .top-header :focus-visible,
-.module-bar :focus-visible,
 .mobile-bottom-nav :focus-visible {
   outline: 2px solid #ffffff;
+  outline-offset: -5px;
+}
+
+.module-bar :focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.module-bar label :focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+
+.module-bar .input:focus-visible {
+  outline: 2px solid var(--navy);
   outline-offset: -2px;
 }
 
@@ -783,7 +786,7 @@ select {
 .scoreboard-hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: start;
+  align-items: stretch;
   gap: 14px;
 }
 
@@ -922,8 +925,8 @@ select {
 .lineup-header {
   background: var(--bg-col-header);
   border-bottom: 1px solid var(--border-strong);
-  font-size: 0.69rem;
-  font-weight: 800;
+  font-size: 11px;
+  font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--ink-secondary);
@@ -1059,8 +1062,8 @@ table.data-table td {
 table.data-table th {
   background: var(--bg-col-header);
   color: var(--ink-secondary);
-  font-size: 0.69rem;
-  font-weight: 800;
+  font-size: 11px;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -1258,10 +1261,18 @@ table.data-table tr.row-playoff td:first-child {
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
+    height: 100%;
   }
   .team-score-col.right {
     flex-direction: column;
     align-items: flex-end;
+  }
+  .team-meta-col {
+    flex: 1;
+    width: 100%;
+  }
+  .score-giant {
+    margin-top: auto;
   }
 }
 
@@ -1285,9 +1296,6 @@ table.data-table tr.row-playoff td:first-child {
   }
   .grid-2 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .grid-3 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .lineup-header,
   .lineup-row,

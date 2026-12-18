@@ -109,7 +109,7 @@ export function LeaguesView({
           </h2>
           {isDemoSession ? (
             <button type="button" className="btn btn-red btn-sm" onClick={onRequireSignIn}>
-              Sign In to Create / Join Private Leagues
+              Sign In to Create / Join
             </button>
           ) : null}
         </div>
@@ -332,7 +332,14 @@ export function LeaguesView({
                   </div>
                 </div>
                 <label
-                  style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.85rem" }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    minHeight: "44px",
+                    fontSize: "0.85rem",
+                    cursor: "pointer",
+                  }}
                 >
                   <input
                     type="checkbox"
@@ -361,11 +368,18 @@ export function LeaguesView({
             <span className="module-bar-sub tabular">{invites.length} minted</span>
           </div>
           <div className="module-body">
-            {isDemoSession || !isCommissioner ? (
+            {isDemoSession ? (
               <p className="muted small" style={{ margin: 0 }}>
-                {isDemoSession
-                  ? "Sign in and create a private league to mint revocable member invite links."
-                  : "Only the league commissioner can mint or revoke invites."}
+                Sign in and create a private league to mint revocable member invite links.
+              </p>
+            ) : detail.league.isDemo ? (
+              <p className="muted small" style={{ margin: 0 }}>
+                Demo sandbox leagues do not support private invite links. Create or select a private
+                league above.
+              </p>
+            ) : !isCommissioner ? (
+              <p className="muted small" style={{ margin: 0 }}>
+                Only the league commissioner can mint or revoke invites.
               </p>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>

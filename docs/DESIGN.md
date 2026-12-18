@@ -58,7 +58,7 @@ All colors below are canonical tokens implemented and maintained in [`apps/web/s
 ## 3. Typography & Numeric Precision
 
 - **Display / Broadcast Numerals & Headers (`--font-display`):** **Barlow Condensed** (`600, 700, 800`) — used strictly for scoreboard point totals, team names, dark section header bars, and fixed-width position slot tags. *(When bundled font files or CSP rules allow, prefer self-hosted webfont files over third-party CDNs.)*
-- **UI Body & Dense Tables (`--font-sans`):** **Inter** (`400, 500, 600, 700`) — used for box-score cells, standings tables, Ally Flex controls, forms, and league rules.
+- **UI Body & Dense Tables (`--font-sans`):** **Inter** (`400, 600, 700`) — used for box-score cells, standings tables, Ally Flex controls, forms, and league rules.
 - **Tabular Figures Rule:** **Every** number, score, date, W-L-T record, seed, percentage, step count, and timer MUST carry `font-variant-numeric: tabular-nums` so numbers align vertically down every column.
 - **Heading Discipline:** Exactly **one `<h1>`** per page (`FANTASY FITNESS` in the broadcast topbar); card titles use semantic `<h2>` and `<h3>`.
 
