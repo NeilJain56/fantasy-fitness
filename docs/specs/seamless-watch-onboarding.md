@@ -1,6 +1,6 @@
 # Spec: Milestone 7 — Seamless 3-Watch Onboarding (Apple Watch, Garmin, Pixel Watch)
 
-- **Status:** In Progress (Slices 01–04)
+- **Status:** Implementing Final Slice (Slices 01–03 Merged: PR #26, #27, #28; Slice 04 in PR)
 - **ADR:** [ADR-0003](../adr/0003-seamless-native-watch-onboarding-capacitor.md)
 - **Branch Stack:** `stack/m7-watches/01..04`
 
@@ -14,11 +14,11 @@ Make onboarding seamless for the three target watches — **Apple Watch**, **Gar
 | --- | --- | --- | --- |
 | **Apple Watch** | Direct Apple HealthKit read (`steps`, `sleep`, `workouts`, `heartRate`, `restingHR`, `vo2Max`, `exerciseMinutes`) | Not supported on Android (guide user to iPhone app or Apple Shortcut/export) | Deep link to iOS app (when configured) + Apple Shortcut / Health Auto Export webhook |
 | **Garmin** | Garmin Connect -> Apple Health -> HealthKit read (1-time bridge toggle) | Garmin Connect -> Health Connect read (1-time bridge toggle) | Deep link to iOS/Android app + Health Auto Export / GPX-CSV import / Strava OAuth bridge |
-| **Pixel Watch** | Fitbit OAuth fallback (when configured) | Direct Health Connect read (`steps`, `sleep`, `workouts`, `heartRate`, `restingHR`, `vo2Max`, `exerciseMinutes`) | Deep link to Android app + Fitbit OAuth (when configured) |
+| **Pixel Watch** | Fitbit OAuth fallback (when configured) | Direct Health Connect read (`steps`, `sleep`, `workouts`, `heartRate`, `restingHR`, `vo2Max`; active minutes derived from workouts) | Deep link to Android app + Fitbit OAuth (when configured) |
 
 ## Stacked Slice Breakdown
 
-### Slice 01 — `stack/m7-watches/01-native-health-connectors-cors-and-privacy`
+### Slice 01 — `stack/m7-watches/01-native-health-connectors-cors-and-privacy` (`merged` — PR #26 `8c6fe09`)
 - Docs: ADR-0003 and this spec.
 - `packages/scoring-engine`:
   - Add `"watch"` to `Provenance`.
@@ -38,22 +38,24 @@ Make onboarding seamless for the three target watches — **Apple Watch**, **Gar
   - Serve `/.well-known/apple-app-site-association` as `application/json` (404 when missing, never SPA `index.html`).
   - Expose `features.mobileApps` (`iosAppUrl`, `androidAppUrl`) in `GET /api/config/public` from `PUBLIC_IOS_APP_URL` / `PUBLIC_ANDROID_APP_URL`.
 
-### Slice 02 — `stack/m7-watches/02-web-native-bridge-and-3-watch-onboarding`
+### Slice 02 — `stack/m7-watches/02-web-native-bridge-and-3-watch-onboarding` (`merged` — PR #27 `50beb45`)
 - `design-director` Phase A Blueprint aligned with `docs/DESIGN.md`.
 - Capacitor 8 runtime plugins in `apps/web`.
 - `native-platform.ts`, `native-health.ts`, hybrid `firebase.ts`, `api.ts`/`types.ts`/`mvp-helpers.ts` (`isInAppWebView` bypass for native shell, `getPublicAppOrigin()` for invite links, `@capacitor/browser` for OAuth).
 - Dismissible `"Connect Your Watch (30 sec)"` banner + brand-first 3-Watch Selector (**Apple Watch**, **Garmin**, **Pixel Watch**) across Native & Web, safe-area header inset.
-- Zero web regressions + Desktop (`1280x800`) and Mobile (`390x844`) browser QA + 4-lens Reviewing Swarm.
+- Zero web regressions + Desktop (`1280x800`) and Mobile (`390x844`) browser QA + 4-lens Reviewing Swarm (`4/4 APPROVE`).
 
-### Slice 03 — `stack/m7-watches/03-capacitor-mobile-shell-and-packaging`
+### Slice 03 — `stack/m7-watches/03-capacitor-mobile-shell-and-packaging` (`merged` — PR #28 `c8bd391`)
 - Isolated `apps/mobile/` Capacitor 8 package pointing at `apps/web/dist`.
-- iOS (`Info.plist`, HealthKit + Apple Sign-In entitlements, `PrivacyInfo.xcprivacy`) and Android (`minSdk 26`, Health Connect manifest/permissions/rationale, `allowBackup="false"`).
+- iOS (`Info.plist`, HealthKit + Apple Sign-In entitlements, `PrivacyInfo.xcprivacy`, SPM `swift-tools-version: 6.1`, `Google`-only trait excluding Facebook SDK, `symlink: true`) and Android (`minSdk 26`, `rgcfaIncludeGoogle = true`, `allowBackup="false"`, 6 read-only Health Connect permissions with 41 unused plugin permissions stripped via `tools:node="remove"`).
+- `skipNativeAuth: true` so Firebase JS SDK owns session state.
 - `.gcloudignore`, `.gitignore`, `biome.json` exclusions so native artifacts never bloat Cloud Run or Biome.
-- `docs/MOBILE_RELEASE_GUIDE.md`.
+- `docs/MOBILE_RELEASE_GUIDE.md` (including pre-GA `@capgo/capacitor-health@8.14.1` metadata gap and Keychain/EncryptedSharedPreferences hardening).
 
-### Slice 04 — `stack/m7-watches/04-mobile-ci-workflow-and-live-deploy`
-- `.github/workflows/mobile-build.yml` (Android APK/AAB on `ubuntu-latest` + iOS simulator/archive on `macos-15`).
-- Finalize docs (`MILESTONES.md`, `METRICS.md`, this spec).
+### Slice 04 — `stack/m7-watches/04-mobile-ci-workflow-and-live-deploy` (`in progress`)
+- `.github/workflows/mobile-build.yml` (Android debug APK + merged-manifest audit on `ubuntu-latest`, iOS Simulator unsigned build + no-Facebook check on `macos-15` Xcode 16.3+).
+- Data-URI favicon in `PRIVACY_HTML` to eliminate `/favicon.ico` 404 console error.
+- Finalize docs (`ARCHITECTURE.md`, `MILESTONES.md`, `METRICS.md`, this spec).
 - Both `ci.yml` and `mobile-build.yml` green, merge to `main`, redeploy Cloud Run (`fantasy-fitness`, `us-east1`), verify live `https://fantasy-fitness.cloud.run` and `/privacy`.
 
 ## Security & Biometric Invariants (Fail-If-Broken Checklist)

@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestone:** Milestone 6 — Beta-Ready PMF v2 Upgrade (`in progress` — Slice 04/04 `stack/beta-pmf/04-web-onboarding-social-and-a11y-polish`)
-- **Latest Production Release:** Fantasy Fitness Real-World Usable MVP (`PR #19`–`#21`, `3e213a0`) on `main` + live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`)
+- **Active Milestone:** Milestone 7 — Seamless 3-Watch Onboarding & Capacitor Mobile Shell (`in progress` — Slice 04/04 `stack/m7-watches/04-mobile-ci-workflow-and-live-deploy`)
+- **Latest Production Release:** Fantasy Fitness Beta-Ready PMF v2 (`PR #22`–`#25`, `e87bd64`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`), deploying Milestone 7 on completion of Slice 04
 
 ---
 
@@ -45,9 +45,16 @@
 - [x] `stack/usable-mvp/02-league-lifecycle` (PR #20 `c503d96`): Public unauthenticated invite preview, deterministic `lockedSchedule` protection, pre-season team/league editing, leave/delete ACL cleanup, post-lock `cheeringForMe` metadata, and Starter-Tier Firestore write guard
 - [x] `stack/usable-mvp/03-web-usable-mvp` (PR #21 `3e213a0`): Mobile redirect auth fallback, `/?join=<code>` invite ticket, 0-league Launchpad, Pre-Season League Lobby, wired `GET /api/me/metrics` 7-day ledger, 3-path Watch onboarding selector (Apple Watch, iPhone Apple Health bridge, Android/Web backfill), Sleep `hrs/min` + VO2/RHR, Ally countdown + Cheer Squad + Scoring Rules modal, Monday start picker + timezone selector, and live Cloud Run redeploy
 
-## Milestone 6: Beta-Ready PMF v2 Upgrade (`PR #22..#24 + Slice 04` — awaiting Cloud Run redeploy)
+## Milestone 6: Beta-Ready PMF v2 Upgrade (`done` — PR #22..#25)
 
 - [x] `stack/beta-pmf/01-scoring-v2-merge-and-integrity` (PR #22 `2942175`): `ADR-0002`, `beta-pmf-v2` spec, scoring presets (`balanced`, `strength`, `endurance`, `casual`), humane `>9h` sleep, field-level merge + `SyncTrustSummary`, 28d `CardioBaseline`, shift `dayResetHour`, `autoRolloverAllyFlex`, IR median fallback, mid-season `replaceDepartedMemberInSchedule`
 - [x] `stack/beta-pmf/02-oauth-connectors-and-csv-parsers` (PR #23 `6afa42f` + `firestore.rules` `5/5`): Strava & Fitbit OAuth2/PKCE + AES-256-GCM storage, Whoop/Garmin/Fitbit/Strava CSV parsers, browser `apple_shortcut` spoof lock, Sunday-midnight manual lock, `DELETE /api/me/data`
 - [x] `stack/beta-pmf/03-league-social-roster-and-scoring-api` (PR #24 `5d6b3a2`): Zero write-on-GET quota hardening, `leagueMessages` chat & reactions API, presets/24-cap/`Redemption Cup`/member TZ/shift API, trailing CRDO baseline, IR Sunday lock + preview + fallback, transactional mid-season drop/replace
-- [x] `stack/beta-pmf/04-web-onboarding-social-and-a11y-polish`: 3-Door Gear Hub + 1-Tap Studio Check-In, Locker Room Chat, 9:16 Share Card PNG, `.ics` Sunday Lock reminders, presets & shift prefs UI, WebView warning, mobile fold compaction, a11y modals/tables/scroll-reset, Privacy modal (`4/4 APPROVE`, `131` tests)
+- [x] `stack/beta-pmf/04-web-onboarding-social-and-a11y-polish` (PR #25 `e87bd64`): 3-Door Gear Hub + 1-Tap Studio Check-In, Locker Room Chat, 9:16 Share Card PNG, `.ics` Sunday Lock reminders, presets & shift prefs UI, WebView warning, mobile fold compaction, a11y modals/tables/scroll-reset, Privacy modal (`4/4 APPROVE`, `131` tests), deployed live to Cloud Run
+
+## Milestone 7: Seamless 3-Watch Onboarding & Capacitor Mobile Shell (`in progress` — PR #26..#28 + Slice 04)
+
+- [x] `stack/m7-watches/01-native-health-connectors-cors-and-privacy` (PR #26 `8c6fe09`): `ADR-0003`, spec, `watch` provenance (`oauth > watch > shortcut > manual > simulator`), pure native health normalizer + connectors, rolling finalized-week skip, token cap (`10`) + rotation, strict exact-origin CORS, static `GET/HEAD /privacy`, `features.mobileApps` (`141` tests, `3/3 APPROVE`)
+- [x] `stack/m7-watches/02-web-native-bridge-and-3-watch-onboarding` (PR #27 `50beb45`): Capacitor 8 runtime plugins, UID-scoped prefs, platform-split scopes & iOS `exerciseTime` `readSamples`, `HKWasUserEntered: "1"`/`"yes"` filtering, aligned 7-day window + per-day descending HR queries, hybrid Google/Apple sign-in, race-safe disconnect/sign-out/purge, Watch Nudge Banner, 3-Watch Selector (`Apple Watch`, `Garmin`, `Pixel Watch`), `/privacy` footer, safe-area polish (`153` tests, `4/4 APPROVE`)
+- [x] `stack/m7-watches/03-capacitor-mobile-shell-and-packaging` (PR #28 `c8bd391`): Isolated `apps/mobile/` Capacitor 8 iOS (SPM `swift-tools-version: 6.1`, `Google`-only trait excluding Facebook SDK, read-only HealthKit entitlements + `PrivacyInfo.xcprivacy`) & Android (`minSdkVersion = 26`, `rgcfaIncludeGoogle = true`, `allowBackup="false"`, exact 6 read-only Health Connect permissions via `tools:node="remove"`), `docs/MOBILE_RELEASE_GUIDE.md` (`3/3 APPROVE`)
+- [ ] `stack/m7-watches/04-mobile-ci-workflow-and-live-deploy`: `.github/workflows/mobile-build.yml` (Android APK + merged-manifest audit on `ubuntu-latest`, iOS Simulator build + no-Facebook check on `macos-15`), `/privacy` data-URI favicon fix, docs refresh, live Cloud Run deploy & live `browser` QA

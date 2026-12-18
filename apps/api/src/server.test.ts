@@ -288,6 +288,7 @@ describe("createAppServer", () => {
     expect(privacyHtml).toContain("Limited Use");
     expect(privacyHtml).toContain("DELETE /api/me/data");
     expect(privacyHtml).toContain("retained only while your account is active");
+    expect(privacyHtml).toContain('<link rel="icon" href="data:," />');
 
     const privacyHead = await fetch(`${prodBase}/privacy`, { method: "HEAD" });
     expect(privacyHead.status).toBe(200);
