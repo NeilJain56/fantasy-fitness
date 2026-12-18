@@ -17,6 +17,7 @@ import {
   LEAGUE_MEDIAN_OPPONENT_ID,
   type MetricCategory,
   type PlayoffBracketPlan,
+  type ScheduledWeek,
   type ScoringRuleset,
   scoreUserWeek,
   scoreWeeklyMatchup,
@@ -32,11 +33,19 @@ import {
   type AppStore,
   type LeagueRecord,
   type LeagueRulesetRecord,
+  type LeagueSettingsPatch,
   resolveRulesetForWeek,
   type StoredMatchupRecord,
 } from "../store.js";
 
 const MAX_LEAGUE_MEMBERS = 12;
+const RESERVED_DISPLAY_NAMES = new Set([
+  "leaguemedian",
+  "median",
+  "system",
+  "admin",
+  "administrator",
+]);
 const DEMO_TEAMMATES = [
   { uid: "demo-maya", displayName: "Maya Lin", archetype: "runner" as const, seed: 11 },
   { uid: "demo-liam", displayName: "Liam Brooks", archetype: "sleeper" as const, seed: 22 },
@@ -44,6 +53,83 @@ const DEMO_TEAMMATES = [
   { uid: "demo-noah", displayName: "Noah Patel", archetype: "lifter" as const, seed: 44 },
   { uid: "demo-kai", displayName: "Kai Rivera", archetype: "runner" as const, seed: 55 },
 ];
+
+function containsControlChars(input: string): boolean {
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isReservedDisplayName(name: string): boolean {
+  const canonical = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return RESERVED_DISPLAY_NAMES.has(canonical);
+}
+
+function sanitizeDisplayName(
+  raw: unknown,
+  options: { required?: boolean; fallback?: string } = {},
+): string {
+  const fallbackRaw = options.fallback?.trim().replace(/\s+/g, " ") ?? "Manager";
+  const safeFallback =
+    fallbackRaw.length >= 2 &&
+    !containsControlChars(fallbackRaw) &&
+    !isReservedDisplayName(fallbackRaw)
+      ? fallbackRaw.slice(0, 40)
+      : "Manager";
+
+  if (raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
+    if (options.required) {
+      throw new HttpError(
+        400,
+        "INVALID_DISPLAY_NAME",
+        "Team display name must be between 2 and 40 characters.",
+      );
+    }
+    return safeFallback;
+  }
+
+  if (typeof raw !== "string") {
+    throw new HttpError(400, "INVALID_DISPLAY_NAME", "Team display name must be a string.");
+  }
+  if (containsControlChars(raw)) {
+    throw new HttpError(
+      400,
+      "INVALID_DISPLAY_NAME",
+      "Team display name cannot contain control characters.",
+    );
+  }
+  const normalized = raw.trim().replace(/\s+/g, " ");
+  if (normalized.length < 2 || normalized.length > 40) {
+    throw new HttpError(
+      400,
+      "INVALID_DISPLAY_NAME",
+      "Team display name must be between 2 and 40 characters.",
+    );
+  }
+  if (isReservedDisplayName(normalized)) {
+    throw new HttpError(400, "INVALID_DISPLAY_NAME", `"${normalized}" is a reserved league name.`);
+  }
+  return normalized;
+}
+
+function getEffectiveRegularSchedule(league: LeagueRecord): ScheduledWeek[] {
+  if (league.lockedSchedule && league.lockedSchedule.length > 0) {
+    return league.lockedSchedule;
+  }
+  if (league.memberUids.length < 2) {
+    return [];
+  }
+  return generateRegularSeasonSchedule({
+    memberIds: league.memberUids,
+    regularSeasonWeeks: league.regularSeasonWeeks,
+    useLeagueMedian: league.useLeagueMedian,
+    seed: league.scheduleSeed,
+  });
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -392,12 +478,7 @@ function buildLeagueMatchupsAndStandings(params: {
     };
   }
 
-  const regularSchedule = generateRegularSeasonSchedule({
-    memberIds: params.ctx.league.memberUids,
-    regularSeasonWeeks: params.ctx.league.regularSeasonWeeks,
-    useLeagueMedian: params.ctx.league.useLeagueMedian,
-    seed: params.ctx.league.scheduleSeed,
-  });
+  const regularSchedule = getEffectiveRegularSchedule(params.ctx.league);
 
   const weeklyResults = new Map<number, ReturnType<typeof evaluateWeekMatchups>>();
   const trailingTotalsByUser = new Map<string, number[]>();
@@ -634,10 +715,9 @@ export async function handleLeagueRoutes(
       throw new HttpError(400, "INVALID_PAYLOAD", "useLeagueMedian must be a boolean.");
     }
     const useLeagueMedian = body.useLeagueMedian !== false;
-    const rawDisplayName =
-      typeof body.displayName === "string" && body.displayName.trim().length > 0
-        ? body.displayName.trim().slice(0, 48)
-        : (auth.displayName?.trim().slice(0, 48) ?? "Commissioner");
+    const rawDisplayName = sanitizeDisplayName(body.displayName, {
+      fallback: auth.displayName ?? "Commissioner",
+    });
 
     let initialRuleset: ScoringRuleset = { ...DEFAULT_SCORING_RULESET, version: 1 };
     if (body.ruleset !== undefined) {
@@ -728,21 +808,90 @@ export async function handleLeagueRoutes(
       });
     }
 
-    const schedule =
-      memberUids.length >= 2
-        ? generateRegularSeasonSchedule({
-            memberIds: memberUids,
-            regularSeasonWeeks,
-            useLeagueMedian,
-            seed: league.scheduleSeed,
-          })
-        : [];
+    const schedule = getEffectiveRegularSchedule(league);
 
     sendJson(res, 201, {
       league,
       activeRuleset: initialRulesetRecord,
       weeks: windows,
       schedule,
+    });
+    return true;
+  }
+
+  if (pathname === "/api/leagues/invites/preview" && method === "POST") {
+    const body = await readJsonBody(req);
+    if (!isPlainRecord(body) || typeof body.inviteCode !== "string" || !body.inviteCode.trim()) {
+      throw new HttpError(400, "INVALID_PAYLOAD", "inviteCode is required.");
+    }
+
+    const tokenHash = hashSecretToken(body.inviteCode.trim());
+    const found = await deps.store.getInvitePreviewByTokenHash(tokenHash);
+    if (!found) {
+      sendJson(res, 200, {
+        valid: false,
+        status: "INVITE_INVALID",
+        message: "Invite code is invalid or expired.",
+      });
+      return true;
+    }
+
+    const { invite, league } = found;
+    const nowUtcIso = deps.now().toISOString();
+    if (invite.revokedAt !== undefined) {
+      sendJson(res, 200, {
+        valid: false,
+        status: "INVITE_REVOKED",
+        message: "Invite link has been revoked.",
+      });
+      return true;
+    }
+    if (Date.parse(nowUtcIso) >= Date.parse(invite.expiresAt)) {
+      sendJson(res, 200, {
+        valid: false,
+        status: "INVITE_EXPIRED",
+        message: "Invite link has expired.",
+      });
+      return true;
+    }
+    if (league.lockedSchedule && league.lockedSchedule.length > 0) {
+      sendJson(res, 200, {
+        valid: false,
+        status: "SCHEDULE_LOCKED",
+        message: "This league's roster and schedule are already locked.",
+      });
+      return true;
+    }
+    if (invite.usedCount >= invite.maxUses) {
+      sendJson(res, 200, {
+        valid: false,
+        status: "INVITE_EXHAUSTED",
+        message: "Invite link has reached its maximum uses.",
+      });
+      return true;
+    }
+    if (league.memberUids.length >= MAX_LEAGUE_MEMBERS) {
+      sendJson(res, 200, {
+        valid: false,
+        status: "LEAGUE_FULL",
+        message: `This league already has the maximum of ${MAX_LEAGUE_MEMBERS} members.`,
+      });
+      return true;
+    }
+
+    sendJson(res, 200, {
+      valid: true,
+      status: "VALID",
+      leagueName: league.name,
+      commissionerName:
+        league.memberProfiles[league.commissionerUid]?.displayName ?? "Commissioner",
+      memberCount: league.memberUids.length,
+      maxMembers: MAX_LEAGUE_MEMBERS,
+      seasonStartDate: league.seasonStartDate,
+      timezone: league.timezone,
+      totalWeeks: league.totalWeeks,
+      regularSeasonWeeks: league.regularSeasonWeeks,
+      isDemo: league.isDemo,
     });
     return true;
   }
@@ -759,10 +908,9 @@ export async function handleLeagueRoutes(
     if (!isPlainRecord(body) || typeof body.inviteCode !== "string" || !body.inviteCode.trim()) {
       throw new HttpError(400, "INVALID_PAYLOAD", "inviteCode is required.");
     }
-    const displayName =
-      typeof body.displayName === "string" && body.displayName.trim().length > 0
-        ? body.displayName.trim().slice(0, 48)
-        : (auth.displayName?.trim().slice(0, 48) ?? "Manager");
+    const displayName = sanitizeDisplayName(body.displayName, {
+      fallback: auth.displayName ?? "Manager",
+    });
 
     const tokenHash = hashSecretToken(body.inviteCode.trim());
     const outcome = await deps.store.joinLeagueWithInvite({
@@ -791,8 +939,125 @@ export async function handleLeagueRoutes(
     return true;
   }
 
+  const memberSelfMatch = /^\/api\/leagues\/([^/]+)\/members\/me$/.exec(pathname);
+  if (memberSelfMatch && method === "PATCH") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const leagueId = decodeSegment(memberSelfMatch[1], "leagueId");
+    const league = await requireMember(deps.store, leagueId, auth.uid);
+
+    const body = await readJsonBody(req);
+    if (!isPlainRecord(body)) {
+      throw new HttpError(400, "INVALID_PAYLOAD", "Request body must be a JSON object.");
+    }
+    const displayName = sanitizeDisplayName(body.displayName, { required: true });
+    const updated = await deps.store.updateMemberDisplayName(
+      league.leagueId,
+      auth.uid,
+      displayName,
+      deps.now().toISOString(),
+    );
+    if (!updated) {
+      throw new HttpError(404, "LEAGUE_NOT_FOUND", "League membership not found.");
+    }
+
+    sendJson(res, 200, {
+      league: updated,
+      profile: updated.memberProfiles[auth.uid] ?? { uid: auth.uid, displayName },
+    });
+    return true;
+  }
+
+  const lockScheduleMatch = /^\/api\/leagues\/([^/]+)\/lock-schedule$/.exec(pathname);
+  if (lockScheduleMatch && method === "POST") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const leagueId = decodeSegment(lockScheduleMatch[1], "leagueId");
+    const league = await requireCommissioner(deps.store, leagueId, auth.uid);
+    if (league.memberUids.length < 2) {
+      throw new HttpError(
+        409,
+        "NEED_MORE_MEMBERS",
+        "At least 2 managers are required before locking the season schedule.",
+      );
+    }
+
+    const schedule = getEffectiveRegularSchedule(league);
+    const updated = await deps.store.lockLeagueSchedule(
+      league.leagueId,
+      schedule,
+      deps.now().toISOString(),
+    );
+    if (!updated) {
+      throw new HttpError(404, "LEAGUE_NOT_FOUND", "League not found.");
+    }
+
+    sendJson(res, 200, { league: updated, schedule: updated.lockedSchedule ?? schedule });
+    return true;
+  }
+
+  const leaveLeagueMatch = /^\/api\/leagues\/([^/]+)\/leave$/.exec(pathname);
+  if (leaveLeagueMatch && method === "POST") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const leagueId = decodeSegment(leaveLeagueMatch[1], "leagueId");
+    const league = await requireMember(deps.store, leagueId, auth.uid);
+
+    if (league.commissionerUid === auth.uid && league.memberUids.length > 1) {
+      throw new HttpError(
+        409,
+        "COMMISSIONER_CANNOT_LEAVE",
+        "Commissioners cannot leave a league while other managers are enrolled.",
+      );
+    }
+
+    const nowUtcIso = deps.now().toISOString();
+    const windows = buildSeasonWeeks({
+      seasonStartDate: league.seasonStartDate,
+      totalWeeks: league.totalWeeks,
+      timeZone: league.timezone,
+      statCorrectionHours: league.statCorrectionHours,
+    });
+    const currentWeekNumber = resolveCurrentWeekNumber(windows, nowUtcIso);
+    if (
+      league.memberUids.length > 1 &&
+      (Boolean(league.lockedSchedule?.length) || currentWeekNumber > 0) &&
+      !league.isDemo
+    ) {
+      throw new HttpError(
+        409,
+        "SEASON_ALREADY_STARTED",
+        "Cannot leave a real league once the season or schedule has started.",
+      );
+    }
+
+    if (league.memberUids.length <= 1) {
+      await deps.store.deleteLeague(league.leagueId);
+    } else {
+      await deps.store.removeMemberFromLeague(league.leagueId, auth.uid, nowUtcIso);
+    }
+
+    sendJson(res, 200, { ok: true, leagueId: league.leagueId });
+    return true;
+  }
+
   const singleLeagueMatch = /^\/api\/leagues\/([^/]+)$/.exec(pathname);
-  if (singleLeagueMatch && method === "GET") {
+  if (singleLeagueMatch && (method === "GET" || method === "PATCH" || method === "DELETE")) {
     const auth = await resolveRequestAuth({
       authHeader: req.headers.authorization,
       store: deps.store,
@@ -801,32 +1066,208 @@ export async function handleLeagueRoutes(
     assertUserSession(auth);
 
     const leagueId = decodeSegment(singleLeagueMatch[1], "leagueId");
-    const league = await requireMember(deps.store, leagueId, auth.uid);
-    const rulesets = await deps.store.listLeagueRulesets(league.leagueId);
-    const windows = buildSeasonWeeks({
+
+    if (method === "GET") {
+      const league = await requireMember(deps.store, leagueId, auth.uid);
+      const rulesets = await deps.store.listLeagueRulesets(league.leagueId);
+      const windows = buildSeasonWeeks({
+        seasonStartDate: league.seasonStartDate,
+        totalWeeks: league.totalWeeks,
+        timeZone: league.timezone,
+        statCorrectionHours: league.statCorrectionHours,
+      });
+      const nowUtcIso = deps.now().toISOString();
+      const currentWeekNumber = resolveCurrentWeekNumber(windows, nowUtcIso);
+      const schedule = getEffectiveRegularSchedule(league);
+
+      sendJson(res, 200, {
+        league,
+        rulesets,
+        currentWeekNumber,
+        weeks: windows,
+        schedule,
+      });
+      return true;
+    }
+
+    const league = await requireCommissioner(deps.store, leagueId, auth.uid);
+    const nowUtcIso = deps.now().toISOString();
+    const existingWindows = buildSeasonWeeks({
       seasonStartDate: league.seasonStartDate,
       totalWeeks: league.totalWeeks,
       timeZone: league.timezone,
       statCorrectionHours: league.statCorrectionHours,
     });
-    const nowUtcIso = deps.now().toISOString();
-    const currentWeekNumber = resolveCurrentWeekNumber(windows, nowUtcIso);
-    const schedule =
-      league.memberUids.length >= 2
-        ? generateRegularSeasonSchedule({
-            memberIds: league.memberUids,
-            regularSeasonWeeks: league.regularSeasonWeeks,
-            useLeagueMedian: league.useLeagueMedian,
-            seed: league.scheduleSeed,
-          })
-        : [];
+    const currentWeekNumber = resolveCurrentWeekNumber(existingWindows, nowUtcIso);
 
+    if (method === "DELETE") {
+      const canDelete =
+        (!league.lockedSchedule?.length && currentWeekNumber === 0) ||
+        league.memberUids.length <= 1 ||
+        league.isDemo;
+      if (!canDelete) {
+        throw new HttpError(
+          409,
+          "SEASON_ALREADY_STARTED",
+          "Cannot delete an active multi-member league once the season or schedule has started.",
+        );
+      }
+      await deps.store.deleteLeague(league.leagueId);
+      sendJson(res, 200, { ok: true, deleted: true, leagueId: league.leagueId });
+      return true;
+    }
+
+    const body = await readJsonBody(req);
+    if (!isPlainRecord(body)) {
+      throw new HttpError(400, "INVALID_PAYLOAD", "Request body must be a JSON object.");
+    }
+
+    const patch: LeagueSettingsPatch = {};
+    if (body.name !== undefined) {
+      if (
+        typeof body.name !== "string" ||
+        containsControlChars(body.name) ||
+        body.name.trim().length < 2 ||
+        body.name.trim().length > 64
+      ) {
+        throw new HttpError(
+          400,
+          "INVALID_PAYLOAD",
+          "League name must be a clean string between 2 and 64 characters.",
+        );
+      }
+      patch.name = body.name.trim();
+    }
+
+    const touchesSeasonSettings =
+      body.timezone !== undefined ||
+      body.seasonStartDate !== undefined ||
+      body.totalWeeks !== undefined ||
+      body.regularSeasonWeeks !== undefined ||
+      body.statCorrectionHours !== undefined ||
+      body.irPassesPerSeason !== undefined ||
+      body.useLeagueMedian !== undefined;
+
+    if (
+      touchesSeasonSettings &&
+      (Boolean(league.lockedSchedule?.length) || currentWeekNumber > 0)
+    ) {
+      throw new HttpError(
+        409,
+        "SEASON_ALREADY_STARTED",
+        "Season dates and schedule settings can only be changed before the season starts and before the schedule is locked.",
+      );
+    }
+
+    if (body.timezone !== undefined) {
+      if (typeof body.timezone !== "string" || !isValidTimeZone(body.timezone.trim())) {
+        throw new HttpError(400, "INVALID_TIMEZONE", "Invalid IANA timezone.");
+      }
+      patch.timezone = body.timezone.trim();
+    }
+    if (body.seasonStartDate !== undefined) {
+      if (typeof body.seasonStartDate !== "string" || !isValidLocalDate(body.seasonStartDate)) {
+        throw new HttpError(400, "INVALID_DATE", "seasonStartDate must be YYYY-MM-DD.");
+      }
+      patch.seasonStartDate = getMondayOnOrBefore(body.seasonStartDate);
+    }
+    if (body.totalWeeks !== undefined) {
+      if (
+        typeof body.totalWeeks !== "number" ||
+        !Number.isInteger(body.totalWeeks) ||
+        body.totalWeeks < 2 ||
+        body.totalWeeks > 26
+      ) {
+        throw new HttpError(
+          400,
+          "INVALID_PAYLOAD",
+          "totalWeeks must be an integer between 2 and 26.",
+        );
+      }
+      patch.totalWeeks = body.totalWeeks;
+    }
+    if (body.regularSeasonWeeks !== undefined) {
+      if (
+        typeof body.regularSeasonWeeks !== "number" ||
+        !Number.isInteger(body.regularSeasonWeeks)
+      ) {
+        throw new HttpError(400, "INVALID_PAYLOAD", "regularSeasonWeeks must be an integer.");
+      }
+      patch.regularSeasonWeeks = body.regularSeasonWeeks;
+    }
+    if (body.statCorrectionHours !== undefined) {
+      if (
+        typeof body.statCorrectionHours !== "number" ||
+        !Number.isFinite(body.statCorrectionHours) ||
+        body.statCorrectionHours < 0 ||
+        body.statCorrectionHours > 168
+      ) {
+        throw new HttpError(
+          400,
+          "INVALID_PAYLOAD",
+          "statCorrectionHours must be between 0 and 168.",
+        );
+      }
+      patch.statCorrectionHours = body.statCorrectionHours;
+    }
+    if (body.irPassesPerSeason !== undefined) {
+      if (
+        typeof body.irPassesPerSeason !== "number" ||
+        !Number.isInteger(body.irPassesPerSeason) ||
+        body.irPassesPerSeason < 0 ||
+        body.irPassesPerSeason > 4
+      ) {
+        throw new HttpError(
+          400,
+          "INVALID_PAYLOAD",
+          "irPassesPerSeason must be an integer between 0 and 4.",
+        );
+      }
+      patch.irPassesPerSeason = body.irPassesPerSeason;
+    }
+    if (body.useLeagueMedian !== undefined) {
+      if (typeof body.useLeagueMedian !== "boolean") {
+        throw new HttpError(400, "INVALID_PAYLOAD", "useLeagueMedian must be a boolean.");
+      }
+      patch.useLeagueMedian = body.useLeagueMedian;
+    }
+
+    if (Object.keys(patch).length === 0) {
+      throw new HttpError(400, "INVALID_PAYLOAD", "Provide at least one field to update.");
+    }
+
+    const nextTotal = patch.totalWeeks ?? league.totalWeeks;
+    const nextReg = patch.regularSeasonWeeks ?? league.regularSeasonWeeks;
+    if (nextReg < 1 || nextReg > nextTotal) {
+      throw new HttpError(
+        400,
+        "INVALID_PAYLOAD",
+        `regularSeasonWeeks must be an integer between 1 and ${nextTotal}.`,
+      );
+    }
+    if (nextReg !== nextTotal && nextTotal - nextReg < 2) {
+      throw new HttpError(
+        400,
+        "INVALID_PAYLOAD",
+        "Playoffs require at least 2 weeks, or set regularSeasonWeeks equal to totalWeeks for no playoffs.",
+      );
+    }
+
+    const updated = await deps.store.updateLeagueSettings(league.leagueId, patch, nowUtcIso);
+    if (!updated) {
+      throw new HttpError(404, "LEAGUE_NOT_FOUND", "League not found.");
+    }
+
+    const weeks = buildSeasonWeeks({
+      seasonStartDate: updated.seasonStartDate,
+      totalWeeks: updated.totalWeeks,
+      timeZone: updated.timezone,
+      statCorrectionHours: updated.statCorrectionHours,
+    });
     sendJson(res, 200, {
-      league,
-      rulesets,
-      currentWeekNumber,
-      weeks: windows,
-      schedule,
+      league: updated,
+      weeks,
+      schedule: getEffectiveRegularSchedule(updated),
     });
     return true;
   }
@@ -1064,15 +1505,11 @@ export async function handleLeagueRoutes(
     const nowUtcIso = deps.now().toISOString();
     const isWeekLocked = Date.parse(nowUtcIso) >= Date.parse(window.allyPickLockUtc);
 
+    let regularScheduleForLock: ScheduledWeek[] = [];
     let opponentUserId: string | null = null;
     if (weekNumber <= league.regularSeasonWeeks && league.memberUids.length >= 2) {
-      const regularSchedule = generateRegularSeasonSchedule({
-        memberIds: league.memberUids,
-        regularSeasonWeeks: league.regularSeasonWeeks,
-        useLeagueMedian: league.useLeagueMedian,
-        seed: league.scheduleSeed,
-      });
-      const weekSched = regularSchedule.find((s) => s.weekNumber === weekNumber);
+      regularScheduleForLock = getEffectiveRegularSchedule(league);
+      const weekSched = regularScheduleForLock.find((s) => s.weekNumber === weekNumber);
       const myMatch = weekSched?.matchups.find(
         (m) => m.homeUserId === auth.uid || m.awayUserId === auth.uid,
       );
@@ -1085,6 +1522,7 @@ export async function handleLeagueRoutes(
       league.memberUids.length >= 4 &&
       league.totalWeeks - league.regularSeasonWeeks >= 2
     ) {
+      regularScheduleForLock = getEffectiveRegularSchedule(league);
       const ctx = await loadLeagueEvaluationContext(deps.store, league);
       const evaluatedAll = buildLeagueMatchupsAndStandings({
         ctx,
@@ -1138,6 +1576,14 @@ export async function handleLeagueRoutes(
     };
 
     await deps.store.upsertAllyPick(pickRecord);
+    if (
+      !league.isDemo &&
+      league.memberUids.length >= 2 &&
+      (!league.lockedSchedule || league.lockedSchedule.length === 0) &&
+      regularScheduleForLock.length > 0
+    ) {
+      await deps.store.lockLeagueSchedule(league.leagueId, regularScheduleForLock, nowUtcIso);
+    }
     sendJson(res, 200, { pick: pickRecord });
     return true;
   }
@@ -1222,8 +1668,18 @@ export async function handleLeagueRoutes(
         weekNumber,
         schedulePending: true,
         matchups: [],
+        cheeringForMe: [],
       });
       return true;
+    }
+
+    if (
+      !league.isDemo &&
+      league.memberUids.length >= 2 &&
+      (!league.lockedSchedule || league.lockedSchedule.length === 0) &&
+      evaluatedAll.weeklyResults.get(1)?.results.some((m) => m.status === "final")
+    ) {
+      await deps.store.lockLeagueSchedule(league.leagueId, evaluatedAll.regularSchedule, nowUtcIso);
     }
 
     const weekEval = evaluatedAll.weeklyResults.get(weekNumber);
@@ -1233,24 +1689,52 @@ export async function handleLeagueRoutes(
         weekNumber,
         schedulePending: false,
         matchups: [],
+        cheeringForMe: [],
       });
       return true;
     }
 
-    const storedMatchups: StoredMatchupRecord[] = weekEval.results.map((m, idx) => ({
-      matchupId: `${league.leagueId}_w${weekNumber}_${idx}`,
-      leagueId: league.leagueId,
-      weekNumber,
-      memberUids: [...league.memberUids],
-      status: m.status,
-      homeUserId: m.home.userId,
-      awayUserId: m.away.userId,
-      homePoints: m.home.totalPoints,
-      awayPoints: m.away.totalPoints,
-      finalWinnerId: m.finalWinnerId,
-      updatedAt: nowUtcIso,
-    }));
-    await deps.store.upsertWeeklyMatchups(storedMatchups);
+    const hasMaterialMatchupState = weekEval.results.some(
+      (m) => m.status !== "upcoming" || m.home.totalPoints > 0 || m.away.totalPoints > 0,
+    );
+    if (hasMaterialMatchupState) {
+      const storedMatchups: StoredMatchupRecord[] = weekEval.results.map((m, idx) => ({
+        matchupId: `${league.leagueId}_w${weekNumber}_${idx}`,
+        leagueId: league.leagueId,
+        weekNumber,
+        memberUids: [...league.memberUids],
+        status: m.status,
+        homeUserId: m.home.userId,
+        awayUserId: m.away.userId,
+        homePoints: m.home.totalPoints,
+        awayPoints: m.away.totalPoints,
+        finalWinnerId: m.finalWinnerId,
+        updatedAt: nowUtcIso,
+      }));
+      await deps.store.upsertWeeklyMatchups(storedMatchups);
+    }
+
+    const isAllyLocked = Date.parse(nowUtcIso) >= Date.parse(weekEval.window.allyPickLockUtc);
+    const validPickers = new Set(
+      weekEval.results
+        .flatMap((m) => [m.home, m.away])
+        .filter((s) => s.allyFlex.valid)
+        .map((s) => s.userId),
+    );
+    const cheeringForMe = isAllyLocked
+      ? ctx.allyPicks
+          .filter(
+            (p) =>
+              p.weekNumber === weekNumber &&
+              p.targetUserId === auth.uid &&
+              p.pickerId !== auth.uid &&
+              validPickers.has(p.pickerId),
+          )
+          .map((p) => ({
+            pickerId: p.pickerId,
+            metricCategory: p.metricCategory,
+          }))
+      : [];
 
     sendJson(res, 200, {
       leagueId: league.leagueId,
@@ -1260,6 +1744,7 @@ export async function handleLeagueRoutes(
       rulesetVersion: weekEval.ruleset.version,
       memberProfiles: league.memberProfiles,
       matchups: weekEval.results,
+      cheeringForMe,
     });
     return true;
   }

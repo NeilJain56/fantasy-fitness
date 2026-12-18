@@ -72,12 +72,20 @@ function createFakeFirestore() {
         Array.isArray((value as { elements?: unknown[] }).elements)
       ) {
         const existing = Array.isArray(next[key]) ? [...(next[key] as unknown[])] : [];
-        for (const el of (value as { elements: unknown[] }).elements) {
-          if (!existing.includes(el)) {
-            existing.push(el);
+        const elements = (value as { elements: unknown[] }).elements;
+        const isRemove =
+          value.constructor?.name === "ArrayRemoveTransform" ||
+          (value as { methodName?: string }).methodName === "FieldValue.arrayRemove";
+        if (isRemove) {
+          next[key] = existing.filter((el) => !elements.includes(el));
+        } else {
+          for (const el of elements) {
+            if (!existing.includes(el)) {
+              existing.push(el);
+            }
           }
+          next[key] = existing;
         }
-        next[key] = existing;
       } else {
         next[key] = cloneDoc(value);
       }
@@ -210,8 +218,8 @@ function createFakeFirestore() {
       const ops: {
         col: string;
         id: string;
-        data: Record<string, unknown>;
-        kind: "set" | "update";
+        data?: Record<string, unknown>;
+        kind: "set" | "update" | "delete";
       }[] = [];
       return {
         set(ref: { __colName: string; id: string }, data: Record<string, unknown>) {
@@ -220,19 +228,28 @@ function createFakeFirestore() {
         update(ref: { __colName: string; id: string }, data: Record<string, unknown>) {
           ops.push({ col: ref.__colName, id: ref.id, data, kind: "update" });
         },
+        delete(ref: { __colName: string; id: string }) {
+          ops.push({ col: ref.__colName, id: ref.id, kind: "delete" });
+        },
         async commit() {
           for (const op of ops) {
             if (op.kind === "set") {
-              getCol(op.col).set(op.id, cloneDoc(op.data));
+              getCol(op.col).set(op.id, cloneDoc(op.data ?? {}));
+              continue;
+            }
+            if (op.kind === "delete") {
+              getCol(op.col).delete(op.id);
               continue;
             }
             const existing = getCol(op.col).get(op.id);
             if (!existing) {
               throw new Error(`Batch target missing: ${op.col}/${op.id}`);
             }
-            getCol(op.col).set(op.id, applyFieldUpdates(existing, op.data));
+            getCol(op.col).set(op.id, applyFieldUpdates(existing, op.data ?? {}));
           }
-          committedBatches.push({ ops: [...ops] });
+          committedBatches.push({
+            ops: ops.map((op) => ({ col: op.col, id: op.id, data: op.data ?? {} })),
+          });
         },
       };
     },
@@ -484,5 +501,263 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
     expect(await store.deleteWorkout("w-alice-1", "u-alice")).toBe(true);
     expect(fake.collections.get("workouts")?.has("w-alice-1")).toBe(false);
     expect(await store.deleteWorkout("w-alice-1", "u-alice")).toBe(false);
+  });
+
+  it("removeMemberFromLeague chunks >450-op ACL cleanup and deletes allyPicks involving removed member", async () => {
+    const fake = createFakeFirestore();
+    const store = new FirestoreAppStore(
+      { projectId: "proj-rem", firestoreDatabaseId: "ff-db" },
+      fake.db,
+    );
+
+    fake.collections.set(
+      "leagues",
+      new Map([
+        [
+          "lg-rem",
+          {
+            leagueId: "lg-rem",
+            name: "Removal League",
+            isDemo: false,
+            timezone: "America/New_York",
+            seasonStartDate: "2026-04-06",
+            totalWeeks: 16,
+            regularSeasonWeeks: 13,
+            statCorrectionHours: 24,
+            irPassesPerSeason: 1,
+            useLeagueMedian: true,
+            commissionerUid: "u-alice",
+            memberUids: ["u-alice", "u-bob", "u-carol"],
+            memberProfiles: {
+              "u-alice": { uid: "u-alice", displayName: "Alice" },
+              "u-bob": { uid: "u-bob", displayName: "Bob" },
+              "u-carol": { uid: "u-carol", displayName: "Carol" },
+            },
+            irUsageByUser: { "u-bob": [1] },
+            scheduleSeed: 7,
+            createdAt: "2026-04-01T00:00:00.000Z",
+            updatedAt: "2026-04-01T00:00:00.000Z",
+          },
+        ],
+      ]),
+    );
+    fake.collections.set(
+      "rulesets",
+      new Map([
+        [
+          "rs-1",
+          {
+            rulesetId: "rs-1",
+            leagueId: "lg-rem",
+            version: 1,
+            memberUids: ["u-alice", "u-bob", "u-carol"],
+          },
+        ],
+      ]),
+    );
+    fake.collections.set(
+      "weeklyMatchups",
+      new Map([
+        [
+          "wm-1",
+          {
+            matchupId: "wm-1",
+            leagueId: "lg-rem",
+            weekNumber: 1,
+            memberUids: ["u-alice", "u-bob", "u-carol"],
+          },
+        ],
+      ]),
+    );
+
+    const allyCol = new Map<string, Record<string, unknown>>();
+    allyCol.set("pick-by-bob", {
+      pickId: "pick-by-bob",
+      leagueId: "lg-rem",
+      pickerId: "u-bob",
+      targetUserId: "u-carol",
+      memberUids: ["u-alice", "u-bob", "u-carol"],
+    });
+    allyCol.set("pick-for-bob", {
+      pickId: "pick-for-bob",
+      leagueId: "lg-rem",
+      pickerId: "u-alice",
+      targetUserId: "u-bob",
+      memberUids: ["u-alice", "u-bob", "u-carol"],
+    });
+    for (let i = 0; i < 452; i++) {
+      allyCol.set(`pick-ac-${i}`, {
+        pickId: `pick-ac-${i}`,
+        leagueId: "lg-rem",
+        pickerId: "u-alice",
+        targetUserId: "u-carol",
+        memberUids: ["u-alice", "u-bob", "u-carol"],
+      });
+    }
+    fake.collections.set("allyPicks", allyCol);
+
+    const updated = await store.removeMemberFromLeague(
+      "lg-rem",
+      "u-bob",
+      "2026-04-02T00:00:00.000Z",
+    );
+
+    expect(updated?.memberUids).toEqual(["u-alice", "u-carol"]);
+    expect(updated?.memberProfiles["u-bob"]).toBeUndefined();
+    expect(updated?.irUsageByUser["u-bob"]).toBeUndefined();
+    expect(allyCol.has("pick-by-bob")).toBe(false);
+    expect(allyCol.has("pick-for-bob")).toBe(false);
+    expect(allyCol.get("pick-ac-451")?.memberUids).toEqual(["u-alice", "u-carol"]);
+    expect(fake.collections.get("rulesets")?.get("rs-1")?.memberUids).toEqual([
+      "u-alice",
+      "u-carol",
+    ]);
+    expect(fake.collections.get("weeklyMatchups")?.get("wm-1")?.memberUids).toEqual([
+      "u-alice",
+      "u-carol",
+    ]);
+    expect(fake.committedBatches).toHaveLength(2);
+    expect(fake.committedBatches[0]?.ops).toHaveLength(450);
+    expect(fake.committedBatches[1]?.ops).toHaveLength(6);
+
+    expect(
+      await store.removeMemberFromLeague("lg-rem", "u-bob", "2026-04-02T00:05:00.000Z"),
+    ).toBeNull();
+  });
+
+  it("deleteLeague cascades deletes across league collections in <=450-op batches", async () => {
+    const fake = createFakeFirestore();
+    const store = new FirestoreAppStore(
+      { projectId: "proj-del-lg", firestoreDatabaseId: "ff-db" },
+      fake.db,
+    );
+
+    fake.collections.set("leagues", new Map([["lg-del", { leagueId: "lg-del" }]]));
+    fake.collections.set(
+      "leagueInvites",
+      new Map([["inv-1", { inviteId: "inv-1", leagueId: "lg-del" }]]),
+    );
+    fake.collections.set(
+      "rulesets",
+      new Map([["rs-1", { rulesetId: "rs-1", leagueId: "lg-del" }]]),
+    );
+    fake.collections.set("allyPicks", new Map([["ap-1", { pickId: "ap-1", leagueId: "lg-del" }]]));
+
+    const matchups = new Map<string, Record<string, unknown>>();
+    for (let i = 0; i < 452; i++) {
+      matchups.set(`wm-${i}`, { matchupId: `wm-${i}`, leagueId: "lg-del" });
+    }
+    fake.collections.set("weeklyMatchups", matchups);
+
+    expect(await store.deleteLeague("lg-del")).toBe(true);
+    expect(fake.collections.get("leagues")?.size).toBe(0);
+    expect(fake.collections.get("leagueInvites")?.size).toBe(0);
+    expect(fake.collections.get("rulesets")?.size).toBe(0);
+    expect(fake.collections.get("allyPicks")?.size).toBe(0);
+    expect(fake.collections.get("weeklyMatchups")?.size).toBe(0);
+    expect(fake.committedBatches).toHaveLength(2);
+    expect(fake.committedBatches[0]?.ops).toHaveLength(450);
+    expect(fake.committedBatches[1]?.ops).toHaveLength(6);
+    expect(await store.deleteLeague("lg-del")).toBe(false);
+  });
+
+  it("persists display names, league settings, idempotent schedule locks, and SCHEDULE_LOCKED joins", async () => {
+    const fake = createFakeFirestore();
+    const store = new FirestoreAppStore(
+      { projectId: "proj-lock", firestoreDatabaseId: "ff-db" },
+      fake.db,
+    );
+
+    fake.collections.set(
+      "leagues",
+      new Map([
+        [
+          "lg-lock",
+          {
+            leagueId: "lg-lock",
+            name: "Before Name",
+            isDemo: false,
+            timezone: "America/New_York",
+            seasonStartDate: "2026-04-06",
+            totalWeeks: 16,
+            regularSeasonWeeks: 13,
+            statCorrectionHours: 24,
+            irPassesPerSeason: 1,
+            useLeagueMedian: true,
+            commissionerUid: "u-alice",
+            memberUids: ["u-alice", "u-bob"],
+            memberProfiles: {
+              "u-alice": { uid: "u-alice", displayName: "Alice" },
+              "u-bob": { uid: "u-bob", displayName: "Bob" },
+            },
+            irUsageByUser: {},
+            scheduleSeed: 42,
+            createdAt: "2026-04-01T00:00:00.000Z",
+            updatedAt: "2026-04-01T00:00:00.000Z",
+          },
+        ],
+      ]),
+    );
+
+    await store.createLeagueInvite({
+      inviteId: "inv-lock",
+      tokenHash: "hash-lock",
+      leagueId: "lg-lock",
+      createdByUid: "u-alice",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      expiresAt: "2026-04-10T00:00:00.000Z",
+      maxUses: 5,
+      usedCount: 0,
+    });
+
+    const renamedMember = await store.updateMemberDisplayName(
+      "lg-lock",
+      "u-bob",
+      "Coach Bob",
+      "2026-04-01T01:00:00.000Z",
+    );
+    expect(renamedMember?.memberProfiles["u-bob"]?.displayName).toBe("Coach Bob");
+    expect(
+      await store.updateMemberDisplayName("lg-lock", "u-eve", "Eve", "2026-04-01T01:00:00.000Z"),
+    ).toBeNull();
+
+    const patchedLeague = await store.updateLeagueSettings(
+      "lg-lock",
+      { name: "After Name", timezone: "America/Los_Angeles" },
+      "2026-04-01T02:00:00.000Z",
+    );
+    expect(patchedLeague?.name).toBe("After Name");
+    expect(patchedLeague?.timezone).toBe("America/Los_Angeles");
+
+    const previewBeforeLock = await store.getInvitePreviewByTokenHash("hash-lock");
+    expect(previewBeforeLock?.league.name).toBe("After Name");
+
+    const scheduleFirst = [
+      { weekNumber: 1, matchups: [{ weekNumber: 1, homeUserId: "u-alice", awayUserId: "u-bob" }] },
+    ];
+    const scheduleSecond = [
+      { weekNumber: 1, matchups: [{ weekNumber: 1, homeUserId: "u-bob", awayUserId: "u-alice" }] },
+    ];
+    const lockedFirst = await store.lockLeagueSchedule(
+      "lg-lock",
+      scheduleFirst,
+      "2026-04-01T03:00:00.000Z",
+    );
+    const lockedSecond = await store.lockLeagueSchedule(
+      "lg-lock",
+      scheduleSecond,
+      "2026-04-01T04:00:00.000Z",
+    );
+    expect(lockedFirst?.lockedSchedule).toEqual(scheduleFirst);
+    expect(lockedSecond?.lockedSchedule).toEqual(scheduleFirst);
+    expect(lockedSecond?.scheduleLockedAt).toBe("2026-04-01T03:00:00.000Z");
+
+    const lateJoin = await store.joinLeagueWithInvite({
+      tokenHash: "hash-lock",
+      userId: "u-carol",
+      displayName: "Carol",
+      nowUtcIso: "2026-04-01T05:00:00.000Z",
+    });
+    expect(lateJoin).toMatchObject({ ok: false, code: "SCHEDULE_LOCKED" });
   });
 });

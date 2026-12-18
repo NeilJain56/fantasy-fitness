@@ -5,6 +5,7 @@ import {
   getMatchupWindowStatus,
   isLocalDateInWeek,
   isTimestampInWeek,
+  type ScheduledWeek,
   type ScoringRuleset,
   validateScoringRuleset,
   type WeekWindow,
@@ -22,6 +23,7 @@ import {
   type LeagueInviteRecord,
   type LeagueRecord,
   type LeagueRulesetRecord,
+  type LeagueSettingsPatch,
   resolveRulesetForWeek,
   type StoredMatchupRecord,
 } from "./store.js";
@@ -40,6 +42,14 @@ function cloneLeague(league: LeagueRecord): LeagueRecord {
     memberUids: [...league.memberUids],
     memberProfiles: profileCopy,
     irUsageByUser: irUsageCopy,
+    ...(league.lockedSchedule
+      ? {
+          lockedSchedule: league.lockedSchedule.map((wk) => ({
+            weekNumber: wk.weekNumber,
+            matchups: wk.matchups.map((m) => ({ ...m })),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -229,8 +239,154 @@ export class InMemoryAppStore implements AppStore {
     return out.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
   }
 
+  async updateMemberDisplayName(
+    leagueId: string,
+    userId: string,
+    displayName: string,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null> {
+    const league = this.leagues.get(leagueId);
+    if (!league?.memberUids.includes(userId)) {
+      return null;
+    }
+    league.memberProfiles[userId] = { uid: userId, displayName };
+    league.updatedAt = updatedAtIso;
+    return cloneLeague(league);
+  }
+
+  async updateLeagueSettings(
+    leagueId: string,
+    patch: LeagueSettingsPatch,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null> {
+    const league = this.leagues.get(leagueId);
+    if (!league) {
+      return null;
+    }
+    if (patch.name !== undefined) league.name = patch.name;
+    if (patch.timezone !== undefined) league.timezone = patch.timezone;
+    if (patch.seasonStartDate !== undefined) league.seasonStartDate = patch.seasonStartDate;
+    if (patch.totalWeeks !== undefined) league.totalWeeks = patch.totalWeeks;
+    if (patch.regularSeasonWeeks !== undefined) {
+      league.regularSeasonWeeks = patch.regularSeasonWeeks;
+    }
+    if (patch.statCorrectionHours !== undefined) {
+      league.statCorrectionHours = patch.statCorrectionHours;
+    }
+    if (patch.irPassesPerSeason !== undefined) {
+      league.irPassesPerSeason = patch.irPassesPerSeason;
+    }
+    if (patch.useLeagueMedian !== undefined) {
+      league.useLeagueMedian = patch.useLeagueMedian;
+    }
+    league.updatedAt = updatedAtIso;
+    return cloneLeague(league);
+  }
+
+  async lockLeagueSchedule(
+    leagueId: string,
+    schedule: readonly ScheduledWeek[],
+    lockedAtIso: string,
+  ): Promise<LeagueRecord | null> {
+    const league = this.leagues.get(leagueId);
+    if (!league) {
+      return null;
+    }
+    if (league.lockedSchedule && league.lockedSchedule.length > 0) {
+      return cloneLeague(league);
+    }
+    league.lockedSchedule = schedule.map((wk) => ({
+      weekNumber: wk.weekNumber,
+      matchups: wk.matchups.map((m) => ({ ...m })),
+    }));
+    league.scheduleLockedAt = lockedAtIso;
+    league.updatedAt = lockedAtIso;
+    return cloneLeague(league);
+  }
+
+  async removeMemberFromLeague(
+    leagueId: string,
+    userId: string,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null> {
+    const league = this.leagues.get(leagueId);
+    if (!league?.memberUids.includes(userId)) {
+      return null;
+    }
+    league.memberUids = league.memberUids.filter((id) => id !== userId);
+    delete league.memberProfiles[userId];
+    delete league.irUsageByUser[userId];
+    league.updatedAt = updatedAtIso;
+
+    for (const ruleset of this.rulesetsById.values()) {
+      if (ruleset.leagueId === league.leagueId) {
+        ruleset.memberUids = ruleset.memberUids.filter((id) => id !== userId);
+      }
+    }
+    for (const [pickId, pick] of this.allyPicksById.entries()) {
+      if (pick.leagueId === league.leagueId) {
+        if (pick.pickerId === userId || pick.targetUserId === userId) {
+          this.allyPicksById.delete(pickId);
+        } else {
+          pick.memberUids = pick.memberUids.filter((id) => id !== userId);
+        }
+      }
+    }
+    for (const matchup of this.matchupsById.values()) {
+      if (matchup.leagueId === league.leagueId) {
+        matchup.memberUids = matchup.memberUids.filter((id) => id !== userId);
+      }
+    }
+    return cloneLeague(league);
+  }
+
+  async deleteLeague(leagueId: string): Promise<boolean> {
+    if (!this.leagues.has(leagueId)) {
+      return false;
+    }
+    this.leagues.delete(leagueId);
+    for (const [tokenHash, invite] of this.invitesByHash.entries()) {
+      if (invite.leagueId === leagueId) {
+        this.invitesByHash.delete(tokenHash);
+      }
+    }
+    for (const [id, ruleset] of this.rulesetsById.entries()) {
+      if (ruleset.leagueId === leagueId) {
+        this.rulesetsById.delete(id);
+      }
+    }
+    for (const [id, pick] of this.allyPicksById.entries()) {
+      if (pick.leagueId === leagueId) {
+        this.allyPicksById.delete(id);
+      }
+    }
+    for (const [id, matchup] of this.matchupsById.entries()) {
+      if (matchup.leagueId === leagueId) {
+        this.matchupsById.delete(id);
+      }
+    }
+    return true;
+  }
+
   async createLeagueInvite(invite: LeagueInviteRecord): Promise<void> {
     this.invitesByHash.set(invite.tokenHash, { ...invite });
+  }
+
+  async getInvitePreviewByTokenHash(
+    tokenHash: string,
+  ): Promise<{ invite: LeagueInviteRecord; league: LeagueRecord } | null> {
+    const invite = this.invitesByHash.get(tokenHash);
+    if (!invite) {
+      return null;
+    }
+    const league = this.leagues.get(invite.leagueId);
+    if (!league) {
+      return null;
+    }
+    return {
+      invite: { ...invite },
+      league: cloneLeague(league),
+    };
   }
 
   async listLeagueInvites(leagueId: string): Promise<LeagueInviteRecord[]> {
@@ -283,6 +439,13 @@ export class InMemoryAppStore implements AppStore {
     }
     if (league.memberUids.includes(params.userId)) {
       return { ok: true, alreadyMember: true, league: cloneLeague(league) };
+    }
+    if (league.lockedSchedule && league.lockedSchedule.length > 0) {
+      return {
+        ok: false,
+        code: "SCHEDULE_LOCKED",
+        message: "League roster and schedule are locked for this season.",
+      };
     }
     if (invite.usedCount >= invite.maxUses) {
       return {
