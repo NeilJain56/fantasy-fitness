@@ -144,6 +144,7 @@ export function resolveRulesetForWeek(
 export interface AppStore {
   upsertDailySnapshot(snapshot: DailyMetricSnapshot): Promise<void>;
   upsertWorkout(workout: WorkoutEvent): Promise<void>;
+  deleteWorkout(idempotencyKey: string, userId: string): Promise<boolean>;
   listUserSnapshots(userId: string): Promise<DailyMetricSnapshot[]>;
   listUserWorkouts(userId: string): Promise<WorkoutEvent[]>;
   listSnapshotsForUsers(userIds: readonly string[]): Promise<DailyMetricSnapshot[]>;

@@ -67,6 +67,15 @@ export class InMemoryAppStore implements AppStore {
     this.workouts.set(workout.idempotencyKey, { ...workout });
   }
 
+  async deleteWorkout(idempotencyKey: string, userId: string): Promise<boolean> {
+    const existing = this.workouts.get(idempotencyKey);
+    if (!existing || existing.userId !== userId) {
+      return false;
+    }
+    this.workouts.delete(idempotencyKey);
+    return true;
+  }
+
   async listUserSnapshots(userId: string): Promise<DailyMetricSnapshot[]> {
     return this.listSnapshotsForUsers([userId]);
   }

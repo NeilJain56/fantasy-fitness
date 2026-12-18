@@ -467,4 +467,188 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(demoJson.snapshots).toHaveLength(1);
     expect(demoJson.breakdown.ownTotalPoints).toBeGreaterThan(0);
   });
+
+  it("supports Health Auto Export ingest (512 KiB limit vs 128 KiB metrics cap), shortcut > manual provenance over CSV imports, test-sync check, and finalized clearManualWorkoutDates", async () => {
+    const { store, baseUrl, setNow } = await startTestServer("2026-04-08T14:00:00.000Z");
+
+    const tokenRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(tokenRes.status).toBe(201);
+    const tokenData = (await tokenRes.json()) as {
+      token: string;
+      healthAutoExportGuide: { endpoint: string };
+    };
+    expect(tokenData.healthAutoExportGuide.endpoint).toMatch(/\/api\/ingest\/health-auto-export$/);
+
+    // 1. POST /api/ingest/test updates lastUsedAt without writing fake metrics; revoked token gets 401 later
+    const testPing = await fetch(`${baseUrl}/api/ingest/test`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${tokenData.token}` },
+    });
+    expect(testPing.status).toBe(200);
+    await expect(testPing.json()).resolves.toMatchObject({
+      ok: true,
+      authKind: "ingest_token",
+      userId: "u-alice",
+      verifiedAt: "2026-04-08T14:00:00.000Z",
+    });
+
+    // 2. Health Auto Export v2 JSON over 128 KiB succeeds within 512 KiB limit and stores shortcut provenance
+    const fillerSamples = Array.from({ length: 1200 }, (_, i) => ({
+      date: "2026-04-06 08:00:00 +0000",
+      qty: i === 0 ? 10500 : 0,
+      source: "x".repeat(90),
+    }));
+    const haePayload = {
+      data: {
+        metrics: [
+          { name: "step_count", units: "count", data: fillerSamples },
+          {
+            name: "sleep_analysis",
+            units: "hr",
+            data: [{ date: "2026-04-06 07:00:00 +0000", totalSleep: 7.5 }],
+          },
+        ],
+        workouts: [
+          {
+            name: "Trail Run",
+            start: "2026-04-06 12:00:00 +0000",
+            duration: 1800,
+          },
+        ],
+      },
+    };
+    expect(JSON.stringify(haePayload).length).toBeGreaterThan(130 * 1024);
+
+    const haeRes = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokenData.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(haePayload),
+    });
+    expect(haeRes.status).toBe(200);
+    await expect(haeRes.json()).resolves.toMatchObject({
+      ok: true,
+      source: "health_auto_export",
+      provenance: "shortcut",
+      snapshotsUpserted: 1,
+      workoutsUpserted: 1,
+    });
+
+    // Health Auto Export payload > 512 KiB returns 413
+    const hugeHae = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokenData.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ data: { metrics: [], pad: "x".repeat(520 * 1024) } }),
+    });
+    expect(hugeHae.status).toBe(413);
+
+    // Subsequent inflated manual CSV/log for 2026-04-06 cannot overwrite Health Auto Export shortcut steps!
+    const manualRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "manual",
+        localDate: "2026-04-06",
+        steps: 30000,
+        workouts: [
+          {
+            externalId: "manual-2026-04-06",
+            type: "Manual Activity",
+            startedAt: "2026-04-06T12:00:00.000Z",
+            durationSec: 1800,
+          },
+        ],
+      }),
+    });
+    expect(manualRes.status).toBe(200);
+
+    // Also add standalone manual day 2026-04-07 with manual workout, then clear it cleanly via clearManualWorkoutDates
+    await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "manual",
+        localDate: "2026-04-07",
+        steps: 6000,
+        workouts: [
+          {
+            externalId: "manual-2026-04-07",
+            type: "Manual Activity",
+            startedAt: "2026-04-07T12:00:00.000Z",
+            durationSec: 2400,
+          },
+        ],
+      }),
+    });
+
+    const clearRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "manual",
+        localDate: "2026-04-07",
+        steps: 6000,
+        clearManualWorkoutDates: ["2026-04-07"],
+      }),
+    });
+    expect(clearRes.status).toBe(200);
+    await expect(clearRes.json()).resolves.toMatchObject({ workoutsDeleted: 1 });
+
+    const metricsAfterClear = await fetch(
+      `${baseUrl}/api/me/metrics?weekStart=2026-04-06&timeZone=UTC`,
+      { headers: { authorization: "Bearer tok-alice" } },
+    );
+    const metricsJson = (await metricsAfterClear.json()) as {
+      workouts: { externalId: string }[];
+      breakdown: { categories: { steps: number } };
+    };
+    // 2026-04-06 used 10.25 pts from HAE shortcut steps (10 + 0.5*0.5), NOT 13 pts from manual 30k, and manual-2026-04-07 is gone
+    expect(metricsJson.breakdown.categories.steps).toBe(16.25);
+    expect(metricsJson.workouts.some((w) => w.externalId === "manual-2026-04-07")).toBe(false);
+
+    // Finalized week lock rejects clearManualWorkoutDates
+    store.setUserWeekWindows(
+      "u-alice",
+      buildSeasonWeeks({
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 1,
+        timeZone: "UTC",
+        statCorrectionHours: 24,
+      }),
+    );
+    setNow("2026-04-14T01:00:00.000Z");
+    const lockedClear = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "manual",
+        clearManualWorkoutDates: ["2026-04-06"],
+      }),
+    });
+    expect(lockedClear.status).toBe(409);
+    await expect(lockedClear.json()).resolves.toMatchObject({ code: "FINALIZED_WEEK_LOCKED" });
+
+    // Revoking token causes POST /api/ingest/test to return 401
+    const tokensListRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    const tokensList = (await tokensListRes.json()) as { tokens: { tokenId: string }[] };
+    await fetch(`${baseUrl}/api/tokens/ingest/${tokensList.tokens[0]?.tokenId}`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    const revokedPing = await fetch(`${baseUrl}/api/ingest/test`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${tokenData.token}` },
+    });
+    expect(revokedPing.status).toBe(401);
+  });
 });

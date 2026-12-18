@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./import-parser": {
+      "types": "./dist/import-parser.d.ts",
+      "import": "./dist/import-parser.js"
     }
   },
   "dependencies": {
