@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>Fantasy Fitness Shield</title>
+  <rect width="64" height="64" rx="14" fill="#090d16" />
+  <path
+    d="M32 8L52 16V30C52 43.2 43.4 52.8 32 57C20.6 52.8 12 43.2 12 30V16L32 8Z"
+    fill="#111827"
+    stroke="#e11d48"
+    stroke-width="3"
+  />
+  <path
+    d="M19 34H25L29 22L35 42L39 30H45"
+    stroke="#10b981"
+    stroke-width="3.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

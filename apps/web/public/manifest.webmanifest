@@ -1,0 +1,17 @@
+{
+  "name": "Fantasy Fitness League",
+  "short_name": "FantasyFit",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#e11d48",
+  "description": "Private 16-week head-to-head fitness leagues powered by wearable metrics and weekly Ally Flex strategy.",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
