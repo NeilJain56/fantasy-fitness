@@ -121,7 +121,10 @@ function extractMediaBlock(css: string, minWidthPx: number): string {
 }
 
 describe("apps/marketing SSR contract", () => {
-  const html = renderToStaticMarkup(createElement(App, { appBaseUrl: APP_BASE }));
+  const DEMO_BASE = "https://demo.fantasyfitness.club";
+  const html = renderToStaticMarkup(
+    createElement(App, { appBaseUrl: APP_BASE, demoBaseUrl: DEMO_BASE }),
+  );
   const visibleText = stripTagsToVisibleText(html);
 
   it("renders semantic landmarks, exactly one h1, text-scoped CTA hrefs, and invite code jumper", () => {
@@ -149,7 +152,7 @@ describe("apps/marketing SSR contract", () => {
     }
     expect(liveDemoAnchors.length).toBeGreaterThanOrEqual(2);
     for (const anchor of liveDemoAnchors) {
-      expect(anchor[1]).toBe(`${APP_BASE}/?tab=matchup`);
+      expect(anchor[1]).toBe(`${DEMO_BASE}/`);
     }
     expect(privacyAnchors.length).toBeGreaterThanOrEqual(2);
     for (const anchor of privacyAnchors) {
@@ -439,7 +442,9 @@ describe("apps/marketing source, CSS, WCAG contrast, CSP, and asset hygiene audi
         const urls = codeOnly.match(/https?:\/\/[^\s"'`)>]+/gi) ?? [];
         expect(urls.length).toBeGreaterThanOrEqual(1);
         for (const url of urls) {
-          expect(url).toBe("https://fantasy-fitness.cloud.run");
+          expect(["https://app.fantasyfitness.club", "https://demo.fantasyfitness.club"]).toContain(
+            url,
+          );
         }
       }
     }

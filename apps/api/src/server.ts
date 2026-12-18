@@ -264,14 +264,23 @@ function sanitizeAppleShortcutUrl(raw: string | undefined): string | null {
   return APPLE_SHORTCUT_URL_REGEX.test(trimmed) ? trimmed : null;
 }
 
-function sanitizeOptionalHttpsUrl(raw: string | undefined): string | null {
+function sanitizeOptionalHttpsUrl(
+  raw: string | undefined,
+  options?: { originOnly?: boolean },
+): string | null {
   const trimmed = raw?.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.includes("*")) return null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return null;
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:") return null;
-    if (parsed.username !== "" || parsed.password !== "") return null;
-    return parsed.toString();
+    if (parsed.username !== "" || parsed.password !== "" || parsed.hostname.length === 0) {
+      return null;
+    }
+    return options?.originOnly ? parsed.origin : parsed.toString();
   } catch {
     return null;
   }
@@ -281,11 +290,14 @@ export const CANONICAL_SITE_HOST = "fantasyfitness.club";
 export const CANONICAL_WWW_HOST = "www.fantasyfitness.club";
 export const CANONICAL_APP_HOST = "app.fantasyfitness.club";
 export const CANONICAL_API_HOST = "api.fantasyfitness.club";
+export const CANONICAL_DEMO_HOST = "demo.fantasyfitness.club";
+export const CANONICAL_DEMO_CLOUD_RUN_HOST = "demo-fantasy-fitness.cloud.run";
 
 const BASE_NATIVE_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
 const CANONICAL_HTTPS_ORIGINS = [
   `https://${CANONICAL_SITE_HOST}`,
   `https://${CANONICAL_APP_HOST}`,
+  `https://${CANONICAL_DEMO_HOST}`,
   "https://fantasy-fitness.cloud.run",
 ];
 const DEV_VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
@@ -534,9 +546,21 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       }
 
       if (method === "GET" && pathname === "/api/config/public") {
+        const isDemoHost =
+          requestHost === CANONICAL_DEMO_HOST || requestHost === CANONICAL_DEMO_CLOUD_RUN_HOST;
         sendJson(res, 200, {
           authEnabled: firebaseConfig.enabled && firebaseConfig.publicConfig !== null,
           firebase: firebaseConfig.publicConfig,
+          hostMode: isDemoHost ? "demo" : "app",
+          urls: {
+            appUrl:
+              sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_APP_URL, { originOnly: true }) ??
+              `https://${CANONICAL_APP_HOST}`,
+            demoUrl:
+              sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_DEMO_URL, { originOnly: true }) ??
+              `https://${CANONICAL_DEMO_HOST}`,
+            siteUrl: `https://${CANONICAL_SITE_HOST}`,
+          },
           features: {
             demoMode: true,
             appleWatchShortcuts: true,
@@ -621,11 +645,28 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
+      if (requestHost === CANONICAL_DEMO_HOST || requestHost === CANONICAL_DEMO_CLOUD_RUN_HOST) {
+        if (
+          (method === "GET" || method === "HEAD") &&
+          pathname === "/" &&
+          parsedUrl.searchParams.has("join")
+        ) {
+          const joinCode = parsedUrl.searchParams.get("join") ?? "";
+          res.writeHead(302, {
+            location: `https://${CANONICAL_APP_HOST}/?join=${encodeURIComponent(joinCode)}`,
+            "cache-control": "no-store",
+          });
+          res.end();
+          return;
+        }
+      }
+
       if (requestHost === CANONICAL_SITE_HOST) {
         if ((method === "GET" || method === "HEAD") && pathname === "/") {
           if (parsedUrl.searchParams.has("join")) {
+            const joinCode = parsedUrl.searchParams.get("join") ?? "";
             res.writeHead(302, {
-              location: `https://${CANONICAL_APP_HOST}/${parsedUrl.search}`,
+              location: `https://${CANONICAL_APP_HOST}/?join=${encodeURIComponent(joinCode)}`,
               "cache-control": "no-store",
             });
             res.end();
@@ -687,7 +728,10 @@ if (isEntrypoint) {
     ? new FirestoreAppStore(firebaseConfig)
     : new InMemoryAppStore();
   const authVerifier: AuthVerifier | undefined = firebaseConfig.enabled
-    ? new FirebaseAuthVerifier(firebaseConfig)
+    ? new FirebaseAuthVerifier({
+        projectId: firebaseConfig.projectId,
+        checkRevoked: process.env.FIREBASE_CHECK_REVOKED === "true",
+      })
     : undefined;
   const staticDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 

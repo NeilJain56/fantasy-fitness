@@ -71,17 +71,19 @@ function getOrInitAdminApp(projectId: string): App {
 
 export class FirebaseAuthVerifier implements AuthVerifier {
   private readonly auth: Auth;
+  private readonly checkRevoked: boolean;
 
-  constructor(config: Pick<FirebaseAppConfig, "projectId">) {
+  constructor(config: Pick<FirebaseAppConfig, "projectId"> & { checkRevoked?: boolean }) {
     if (!config.projectId) {
       throw new Error("Firebase projectId is required for FirebaseAuthVerifier.");
     }
     const app = getOrInitAdminApp(config.projectId);
     this.auth = getAuth(app);
+    this.checkRevoked = config.checkRevoked === true;
   }
 
   async verifyUserToken(idToken: string): Promise<AuthenticatedUser | null> {
-    const decoded = await this.auth.verifyIdToken(idToken, true);
+    const decoded = await this.auth.verifyIdToken(idToken, this.checkRevoked);
     if (!decoded.uid) {
       return null;
     }

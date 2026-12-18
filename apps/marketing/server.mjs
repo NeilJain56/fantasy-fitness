@@ -3,7 +3,8 @@ import { createServer } from "node:http";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const DEFAULT_APP_BASE_URL = "https://fantasy-fitness.cloud.run";
+const DEFAULT_APP_BASE_URL = "https://app.fantasyfitness.club";
+const DEFAULT_DEMO_BASE_URL = "https://demo.fantasyfitness.club";
 
 const BASE_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -88,13 +89,14 @@ function hasAsciiControlOrWhitespace(value) {
 
 /**
  * @param {string | undefined} raw
+ * @param {string} fallback
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {string}
  */
-export function sanitizeServerAppBaseUrl(raw, env = {}) {
+export function sanitizeServerUrl(raw, fallback, env = {}) {
   const trimmed = typeof raw === "string" ? raw.trim() : "";
   if (trimmed.length === 0 || trimmed.includes("*") || hasAsciiControlOrWhitespace(trimmed)) {
-    return DEFAULT_APP_BASE_URL;
+    return fallback;
   }
   const allowHttp = !env.K_SERVICE;
   try {
@@ -103,18 +105,27 @@ export function sanitizeServerAppBaseUrl(raw, env = {}) {
       parsed.protocol === "https:" ||
       (allowHttp && parsed.protocol === "http:" && isLoopbackHostname(parsed.hostname));
     if (!protocolAllowed) {
-      return DEFAULT_APP_BASE_URL;
+      return fallback;
     }
     if (parsed.username !== "" || parsed.password !== "" || parsed.hostname.length === 0) {
-      return DEFAULT_APP_BASE_URL;
+      return fallback;
     }
     if (!parsed.origin || parsed.origin === "null") {
-      return DEFAULT_APP_BASE_URL;
+      return fallback;
     }
     return parsed.origin;
   } catch {
-    return DEFAULT_APP_BASE_URL;
+    return fallback;
   }
+}
+
+/**
+ * @param {string | undefined} raw
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string}
+ */
+export function sanitizeServerAppBaseUrl(raw, env = {}) {
+  return sanitizeServerUrl(raw, DEFAULT_APP_BASE_URL, env);
 }
 
 /**
@@ -285,7 +296,12 @@ export function createMarketingServer(options = {}) {
 
       if (pathname === "/app-config.js") {
         const appBaseUrl = sanitizeServerAppBaseUrl(serverEnv.APP_BASE_URL, serverEnv);
-        const serialized = escapeJsonForScript(JSON.stringify({ appBaseUrl }));
+        const demoBaseUrl = sanitizeServerUrl(
+          serverEnv.DEMO_BASE_URL,
+          DEFAULT_DEMO_BASE_URL,
+          serverEnv,
+        );
+        const serialized = escapeJsonForScript(JSON.stringify({ appBaseUrl, demoBaseUrl }));
         const script = `window.__FF_MARKETING_CONFIG__ = Object.freeze(${serialized});\n`;
         sendBuffer(
           res,

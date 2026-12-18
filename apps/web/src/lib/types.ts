@@ -10,7 +10,20 @@ import type {
   WeekWindow,
 } from "@fantasy-fitness/scoring-engine";
 
-export type AppTab = "matchup" | "ally-sync" | "standings" | "leagues";
+export type AppTab = "leagues" | "matchup" | "ally-sync" | "standings" | "settings";
+
+export type SyncVerificationMethod = "oauth" | "watch_token" | "snapshot";
+
+export interface SyncVerificationStatus {
+  verified: boolean;
+  methods: SyncVerificationMethod[];
+  connectedProviders: OAuthProvider[];
+  verifiedTokenCount: number;
+  realSnapshotCount: number;
+  latestSnapshotDate: string | null;
+  latestProvenance: string | null;
+  verifiedAt: string | null;
+}
 
 export type OAuthProvider = "strava" | "fitbit";
 
@@ -30,6 +43,14 @@ export interface PublicFirebaseConfig {
 export interface PublicServerConfig {
   authEnabled: boolean;
   firebase: PublicFirebaseConfig | null;
+  hostMode?: "app" | "demo" | undefined;
+  urls?:
+    | {
+        appUrl: string;
+        demoUrl: string;
+        siteUrl: string;
+      }
+    | undefined;
   features: {
     demoMode: boolean;
     appleWatchShortcuts: boolean;

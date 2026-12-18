@@ -3,6 +3,8 @@ import { ArrowRight, ShieldCheck, Trophy, Watch } from "lucide-react";
 import { TeamShield } from "./components/TeamShield.js";
 
 const APP_URL = "https://app.fantasyfitness.club";
+const START_LEAGUE_URL = "https://app.fantasyfitness.club/?tab=leagues";
+const DEMO_URL = "https://demo.fantasyfitness.club";
 const PRIVACY_URL = "https://fantasyfitness.club/privacy";
 
 const RULES = DEFAULT_SCORING_RULESET;
@@ -248,12 +250,12 @@ export function FrontsiteApp() {
               biometric leaks.
             </p>
             <div className="fs-hero-actions">
-              <a href={APP_URL} className="fs-btn fs-btn-primary">
-                Launch App
+              <a href={START_LEAGUE_URL} className="fs-btn fs-btn-primary">
+                Start a League
                 <ArrowRight size={16} aria-hidden="true" />
               </a>
-              <a href="#scoring" className="fs-btn fs-btn-secondary">
-                See Scoring Format
+              <a href={DEMO_URL} className="fs-btn fs-btn-secondary">
+                Try Live Demo
               </a>
             </div>
             <p className="fs-hero-note">
@@ -434,7 +436,7 @@ export function FrontsiteApp() {
             <a href={PRIVACY_URL} className="fs-btn fs-btn-secondary">
               Read Privacy Policy
             </a>
-            <a href={APP_URL} className="fs-btn fs-btn-primary">
+            <a href={START_LEAGUE_URL} className="fs-btn fs-btn-primary">
               Start a League
             </a>
           </div>
@@ -452,6 +454,9 @@ export function FrontsiteApp() {
           <div className="fs-footer-links">
             <a href={APP_URL} className="fs-footer-link">
               Open App
+            </a>
+            <a href={DEMO_URL} className="fs-footer-link">
+              Try Live Demo
             </a>
             <a href={PRIVACY_URL} className="fs-footer-link">
               Privacy Policy

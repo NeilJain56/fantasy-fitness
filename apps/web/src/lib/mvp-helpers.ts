@@ -244,10 +244,11 @@ export function extractJoinCodeFromSearch(search: string): string | null {
 }
 
 const VALID_APP_TABS: ReadonlySet<AppTab> = new Set<AppTab>([
+  "leagues",
   "matchup",
   "ally-sync",
   "standings",
-  "leagues",
+  "settings",
 ]);
 
 export function extractTabFromSearch(search: string): AppTab | null {
@@ -260,6 +261,60 @@ export function extractTabFromSearch(search: string): AppTab | null {
     return normalized as AppTab;
   } catch {
     return null;
+  }
+}
+
+const EXPLICIT_PROD_HOSTS: ReadonlySet<string> = new Set([
+  "app.fantasyfitness.club",
+  "fantasy-fitness.cloud.run",
+]);
+
+export function isDemoHostLocation(
+  hostname: string,
+  search: string,
+  hostMode?: "app" | "demo",
+  options?: { isNative?: boolean },
+): boolean {
+  const normalizedHost = hostname.trim().toLowerCase();
+  if (EXPLICIT_PROD_HOSTS.has(normalizedHost)) {
+    return false;
+  }
+  if (hostMode === "demo") {
+    return true;
+  }
+  if (
+    normalizedHost === "demo.fantasyfitness.club" ||
+    normalizedHost === "demo-fantasy-fitness.cloud.run"
+  ) {
+    return true;
+  }
+  if (options?.isNative) {
+    return false;
+  }
+  if (normalizedHost === "localhost" || normalizedHost === "127.0.0.1") {
+    try {
+      return new URLSearchParams(search).get("demo") === "1";
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export async function runWithFreshToken<T>(
+  getToken: (forceRefresh?: boolean) => Promise<string>,
+  fn: (token: string) => Promise<T>,
+  isUnauthorizedError: (err: unknown) => boolean,
+): Promise<T> {
+  const initialToken = await getToken();
+  try {
+    return await fn(initialToken);
+  } catch (err: unknown) {
+    if (isUnauthorizedError(err)) {
+      const refreshedToken = await getToken(true);
+      return await fn(refreshedToken);
+    }
+    throw err;
   }
 }
 

@@ -58,7 +58,7 @@ describe("resolveServerListenConfig", () => {
 
 describe("sanitizeServerAppBaseUrl & escapeJsonForScript", () => {
   it("allows https always, http only without K_SERVICE, and rejects unsafe values", () => {
-    expect(sanitizeServerAppBaseUrl(undefined, {})).toBe("https://fantasy-fitness.cloud.run");
+    expect(sanitizeServerAppBaseUrl(undefined, {})).toBe("https://app.fantasyfitness.club");
     expect(sanitizeServerAppBaseUrl("https://app.example.com/foo?bar=1", {})).toBe(
       "https://app.example.com",
     );
@@ -74,10 +74,10 @@ describe("sanitizeServerAppBaseUrl & escapeJsonForScript", () => {
     );
     expect(
       sanitizeServerAppBaseUrl("http://127.0.0.1:8080", { K_SERVICE: "fantasy-fitness-site" }),
-    ).toBe("https://fantasy-fitness.cloud.run");
+    ).toBe("https://app.fantasyfitness.club");
     expect(
       sanitizeServerAppBaseUrl("http://localhost:5173", { K_SERVICE: "fantasy-fitness-site" }),
-    ).toBe("https://fantasy-fitness.cloud.run");
+    ).toBe("https://app.fantasyfitness.club");
 
     for (const bad of [
       "javascript:alert(1)",
@@ -90,7 +90,7 @@ describe("sanitizeServerAppBaseUrl & escapeJsonForScript", () => {
       "not-a-url",
       "ftp://app.example.com",
     ]) {
-      expect(sanitizeServerAppBaseUrl(bad, {})).toBe("https://fantasy-fitness.cloud.run");
+      expect(sanitizeServerAppBaseUrl(bad, {})).toBe("https://app.fantasyfitness.club");
     }
   });
 
@@ -221,6 +221,7 @@ describe("createMarketingServer", () => {
     const { distDir } = createFixtureDist();
     const baseUrl = await startServer(distDir, {
       APP_BASE_URL: "https://staging.fantasy-fitness.cloud.run/extra?q=1",
+      DEMO_BASE_URL: "https://demo.staging.example/extra?x=2",
     });
 
     const healthGet = await fetch(`${baseUrl}/healthz`);
@@ -246,8 +247,14 @@ describe("createMarketingServer", () => {
     expect(cfgBody).toContain("https:\\/\\/staging.fantasy-fitness.cloud.run");
     const sandbox: { window: Record<string, unknown> } = { window: {} };
     vm.runInNewContext(cfgBody, sandbox);
-    const cfgObj = sandbox.window.__FF_MARKETING_CONFIG__ as { appBaseUrl: string };
-    expect(cfgObj).toEqual({ appBaseUrl: "https://staging.fantasy-fitness.cloud.run" });
+    const cfgObj = sandbox.window.__FF_MARKETING_CONFIG__ as {
+      appBaseUrl: string;
+      demoBaseUrl: string;
+    };
+    expect(cfgObj).toEqual({
+      appBaseUrl: "https://staging.fantasy-fitness.cloud.run",
+      demoBaseUrl: "https://demo.staging.example",
+    });
     expect(Object.isFrozen(cfgObj)).toBe(true);
 
     const cfgHead = await fetch(`${baseUrl}/app-config.js`, { method: "HEAD" });
@@ -312,6 +319,7 @@ describe("createMarketingServer", () => {
     const baseUrl = await startServer(distDir, {
       K_SERVICE: "fantasy-fitness-site",
       APP_BASE_URL: "http://127.0.0.1:8080",
+      DEMO_BASE_URL: "http://127.0.0.1:8081",
     });
 
     const homeRes = await fetch(`${baseUrl}/`);
@@ -324,7 +332,8 @@ describe("createMarketingServer", () => {
     const sandbox: { window: Record<string, unknown> } = { window: {} };
     vm.runInNewContext(await cfgRes.text(), sandbox);
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
-      appBaseUrl: "https://fantasy-fitness.cloud.run",
+      appBaseUrl: "https://app.fantasyfitness.club",
+      demoBaseUrl: "https://demo.fantasyfitness.club",
     });
   });
 
@@ -427,7 +436,8 @@ describe("createMarketingServer", () => {
     const sandbox: { window: Record<string, unknown> } = { window: {} };
     vm.runInNewContext(await cfgFallback.text(), sandbox);
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
-      appBaseUrl: "https://fantasy-fitness.cloud.run",
+      appBaseUrl: "https://app.fantasyfitness.club",
+      demoBaseUrl: "https://demo.fantasyfitness.club",
     });
 
     const healthQuery = await fetch(`${baseUrl}/healthz?v=1`);

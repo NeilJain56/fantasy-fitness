@@ -12,7 +12,8 @@ import {
   scoreWeeklyZone2,
 } from "@fantasy-fitness/scoring-engine";
 
-export const DEFAULT_APP_BASE_URL = "https://fantasy-fitness.cloud.run";
+export const DEFAULT_APP_BASE_URL = "https://app.fantasyfitness.club";
+export const DEFAULT_DEMO_BASE_URL = "https://demo.fantasyfitness.club";
 
 const ZERO_WIDTH_REGEX = /[\u200B-\u200D\u2060\uFEFF]/g;
 const URL_CANDIDATE_REGEX = /https?:\/\/[^\s<>"']+/gi;
@@ -49,25 +50,26 @@ function hasAsciiControlOrWhitespace(value: string): boolean {
   return false;
 }
 
-export function sanitizeAppBaseUrl(
+function sanitizeBaseUrlWithFallback(
   raw: unknown,
+  fallback: string,
   options?: { allowHttpLocalhost?: boolean | undefined },
 ): string {
   if (typeof raw !== "string") {
-    return DEFAULT_APP_BASE_URL;
+    return fallback;
   }
   const trimmed = raw.trim();
   if (trimmed.length === 0 || trimmed.includes("*") || hasAsciiControlOrWhitespace(trimmed)) {
-    return DEFAULT_APP_BASE_URL;
+    return fallback;
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return DEFAULT_APP_BASE_URL;
+    return fallback;
   }
   if (parsed.username !== "" || parsed.password !== "" || parsed.hostname.length === 0) {
-    return DEFAULT_APP_BASE_URL;
+    return fallback;
   }
   const isHttps = parsed.protocol === "https:";
   const isAllowedLocalHttp =
@@ -75,12 +77,26 @@ export function sanitizeAppBaseUrl(
     parsed.protocol === "http:" &&
     isLocalHostname(parsed.hostname);
   if (!isHttps && !isAllowedLocalHttp) {
-    return DEFAULT_APP_BASE_URL;
+    return fallback;
   }
   if (!parsed.origin || parsed.origin === "null") {
-    return DEFAULT_APP_BASE_URL;
+    return fallback;
   }
   return parsed.origin;
+}
+
+export function sanitizeAppBaseUrl(
+  raw: unknown,
+  options?: { allowHttpLocalhost?: boolean | undefined },
+): string {
+  return sanitizeBaseUrlWithFallback(raw, DEFAULT_APP_BASE_URL, options);
+}
+
+export function sanitizeDemoBaseUrl(
+  raw: unknown,
+  options?: { allowHttpLocalhost?: boolean | undefined },
+): string {
+  return sanitizeBaseUrlWithFallback(raw, DEFAULT_DEMO_BASE_URL, options);
 }
 
 export function resolveAppBaseUrl(): string {
@@ -88,6 +104,15 @@ export function resolveAppBaseUrl(): string {
     globalThis as { __FF_MARKETING_CONFIG__?: { appBaseUrl?: unknown } | undefined }
   ).__FF_MARKETING_CONFIG__;
   return sanitizeAppBaseUrl(runtimeConfig?.appBaseUrl, {
+    allowHttpLocalhost: isLocalBrowserHost(),
+  });
+}
+
+export function resolveDemoBaseUrl(): string {
+  const runtimeConfig = (
+    globalThis as { __FF_MARKETING_CONFIG__?: { demoBaseUrl?: unknown } | undefined }
+  ).__FF_MARKETING_CONFIG__;
+  return sanitizeDemoBaseUrl(runtimeConfig?.demoBaseUrl, {
     allowHttpLocalhost: isLocalBrowserHost(),
   });
 }
@@ -103,8 +128,12 @@ export function buildStartLeagueUrl(baseUrl?: string): string {
   return `${sanitizeBaseForLink(baseUrl)}/?tab=leagues`;
 }
 
-export function buildLiveDemoUrl(baseUrl?: string): string {
-  return `${sanitizeBaseForLink(baseUrl)}/?tab=matchup`;
+export function buildLiveDemoUrl(demoBaseUrl?: string): string {
+  const base =
+    demoBaseUrl === undefined
+      ? resolveDemoBaseUrl()
+      : sanitizeDemoBaseUrl(demoBaseUrl, { allowHttpLocalhost: isLocalBrowserHost() });
+  return `${base}/`;
 }
 
 export function buildPrivacyUrl(baseUrl?: string): string {

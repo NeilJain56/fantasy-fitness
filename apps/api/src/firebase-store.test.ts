@@ -269,17 +269,25 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
     vi.clearAllMocks();
   });
 
-  it("initializes named admin app per projectId and verifies Firebase ID tokens with revocation checks", async () => {
+  it("initializes named admin app per projectId and verifies Firebase ID tokens without revocation check by default", async () => {
     const verifier = new FirebaseAuthVerifier({ projectId: "proj-alpha" });
     expect(initializeApp).toHaveBeenCalledWith({ projectId: "proj-alpha" }, "proj-alpha");
 
     const user = await verifier.verifyUserToken("tok-123");
-    expect(appState.verifyIdToken).toHaveBeenCalledWith("tok-123", true);
+    expect(appState.verifyIdToken).toHaveBeenCalledWith("tok-123", false);
     expect(user).toEqual({
       uid: "verified-tok-123",
       email: "user@example.com",
-      displayName: "Checked User",
+      displayName: "Unchecked User",
     });
+
+    const strictVerifier = new FirebaseAuthVerifier({
+      projectId: "proj-alpha",
+      checkRevoked: true,
+    });
+    const strictUser = await strictVerifier.verifyUserToken("tok-456");
+    expect(appState.verifyIdToken).toHaveBeenCalledWith("tok-456", true);
+    expect(strictUser?.displayName).toBe("Checked User");
 
     const store = new FirestoreAppStore({ projectId: "proj-alpha", firestoreDatabaseId: "ff-db" });
     expect(store).toBeDefined();

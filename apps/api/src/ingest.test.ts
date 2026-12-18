@@ -1326,4 +1326,125 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(lockedWk?.startedAt).toBe("2026-04-06T12:00:00.000Z");
     expect(storedWorkouts.some((w) => w.externalId === "wk-live-1")).toBe(true);
   });
+
+  it("reports GET /api/me/sync-status across unverified, simulator, snapshot, watch_token, and purge", async () => {
+    const { baseUrl } = await startTestServer("2026-04-21T12:00:00.000Z");
+
+    // 1. Fresh user -> unverified
+    const initialRes = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    expect(initialRes.status).toBe(200);
+    await expect(initialRes.json()).resolves.toMatchObject({
+      verified: false,
+      methods: [],
+      connectedProviders: [],
+      verifiedTokenCount: 0,
+      realSnapshotCount: 0,
+      latestSnapshotDate: null,
+      latestProvenance: null,
+      verifiedAt: null,
+    });
+
+    // 2. Simulator-only snapshot does NOT verify a user for real leagues
+    const simRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "simulator",
+        localDate: "2026-04-21",
+        steps: 9000,
+      }),
+    });
+    expect(simRes.status).toBe(200);
+    const afterSim = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    await expect(afterSim.json()).resolves.toMatchObject({
+      verified: false,
+      realSnapshotCount: 0,
+    });
+
+    // 3. Real manual snapshot verifies user with method "snapshot"
+    const manualRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "manual",
+        localDate: "2026-04-21",
+        steps: 8500,
+      }),
+    });
+    expect(manualRes.status).toBe(200);
+    const afterManual = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    await expect(afterManual.json()).resolves.toMatchObject({
+      verified: true,
+      methods: ["snapshot"],
+      realSnapshotCount: 1,
+      latestSnapshotDate: "2026-04-21",
+      latestProvenance: "manual",
+    });
+
+    // 4. Minting without testing stays unverified; testing unlocks watch_token; revoking resets to false
+    const mintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Bob Watch" }),
+    });
+    const minted = (await mintRes.json()) as { token: string; tokenId: string };
+    const bobUnused = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-bob" },
+    });
+    await expect(bobUnused.json()).resolves.toMatchObject({
+      verified: false,
+      verifiedTokenCount: 0,
+    });
+
+    const testRes = await fetch(`${baseUrl}/api/ingest/test`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${minted.token}` },
+    });
+    expect(testRes.status).toBe(200);
+
+    const bobStatus = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-bob" },
+    });
+    await expect(bobStatus.json()).resolves.toMatchObject({
+      verified: true,
+      methods: ["watch_token"],
+      verifiedTokenCount: 1,
+    });
+
+    const revokeRes = await fetch(`${baseUrl}/api/tokens/ingest/${minted.tokenId}`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-bob" },
+    });
+    expect(revokeRes.status).toBe(200);
+    const bobRevoked = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-bob" },
+    });
+    await expect(bobRevoked.json()).resolves.toMatchObject({
+      verified: false,
+      methods: [],
+      verifiedTokenCount: 0,
+    });
+
+    // 5. Purging all user data resets verified back to false
+    const purgeRes = await fetch(`${baseUrl}/api/me/data`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ confirm: "DELETE_MY_DATA" }),
+    });
+    expect(purgeRes.status).toBe(200);
+    const afterPurge = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    await expect(afterPurge.json()).resolves.toMatchObject({
+      verified: false,
+      methods: [],
+      realSnapshotCount: 0,
+    });
+  });
 });

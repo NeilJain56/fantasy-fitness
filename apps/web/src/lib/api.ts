@@ -26,6 +26,7 @@ import type {
   PersonalMetricsResponse,
   PublicServerConfig,
   StandingsResponse,
+  SyncVerificationStatus,
   UpdateLeagueSettingsPayload,
 } from "./types.js";
 
@@ -75,6 +76,10 @@ async function requestJson<T>(
 
 export function fetchPublicConfig(): Promise<PublicServerConfig> {
   return requestJson<PublicServerConfig>("/api/config/public");
+}
+
+export function fetchMySyncStatus(token: string): Promise<SyncVerificationStatus> {
+  return requestJson<SyncVerificationStatus>("/api/me/sync-status", { token });
 }
 
 export function listMyLeagues(token: string): Promise<{ leagues: LeagueRecord[] }> {

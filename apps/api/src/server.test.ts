@@ -589,10 +589,48 @@ describe("createAppServer", () => {
     expect(fallbackRes.body).toContain("Real Workouts. Official Fantasy Matchups.");
     expect(fallbackRes.body).toContain("https://app.fantasyfitness.club");
 
+    // demo subdomain exposes hostMode: "demo", serves SPA on /, and redirects /?join= to app host
+    const demoConfigRes = await rawRequest("/api/config/public", {
+      "x-forwarded-host": "demo.fantasyfitness.club",
+    });
+    expect(demoConfigRes.status).toBe(200);
+    expect(JSON.parse(demoConfigRes.body)).toMatchObject({
+      hostMode: "demo",
+      urls: {
+        appUrl: "https://app.fantasyfitness.club",
+        demoUrl: "https://demo.fantasyfitness.club",
+        siteUrl: "https://fantasyfitness.club",
+      },
+    });
+    const appConfigRes = await rawRequest("/api/config/public", {
+      "x-forwarded-host": "app.fantasyfitness.club",
+    });
+    expect(appConfigRes.status).toBe(200);
+    expect(JSON.parse(appConfigRes.body)).toMatchObject({ hostMode: "app" });
+
+    const demoRootRes = await rawRequest("/", {
+      "x-forwarded-host": "demo.fantasyfitness.club",
+    });
+    expect(demoRootRes.status).toBe(200);
+    expect(demoRootRes.body).toContain("APP_SPA");
+
+    const demoJoinRes = await rawRequest("/?join=ff_inv_999&utm=ignore", {
+      "x-forwarded-host": "demo.fantasyfitness.club",
+    });
+    expect(demoJoinRes.status).toBe(302);
+    expect(demoJoinRes.headers.location).toBe("https://app.fantasyfitness.club/?join=ff_inv_999");
+
+    const demoCloudRunCfg = await rawRequest("/api/config/public", {
+      "x-forwarded-host": "demo-fantasy-fitness.cloud.run",
+    });
+    expect(demoCloudRunCfg.status).toBe(200);
+    expect(JSON.parse(demoCloudRunCfg.body)).toMatchObject({ hostMode: "demo" });
+
     // Strict exact-origin CORS allows canonical HTTPS origins (without PUBLIC_BASE_URL set) and blocks lookalikes/subdomains/http
     for (const okOrigin of [
       "https://fantasyfitness.club",
       "https://app.fantasyfitness.club",
+      "https://demo.fantasyfitness.club",
       "https://fantasy-fitness.cloud.run",
     ]) {
       const pre = await rawRequest(
@@ -609,6 +647,7 @@ describe("createAppServer", () => {
       "https://fantasyfitness.club.evil.com",
       "http://fantasyfitness.club",
       "http://app.fantasyfitness.club",
+      "http://demo.fantasyfitness.club",
     ]) {
       const blocked = await rawRequest(
         "/api/config/public",
