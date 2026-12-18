@@ -9,14 +9,15 @@
   "workspaces": [
     "packages/*",
     "apps/api",
-    "apps/web"
+    "apps/web",
+    "apps/marketing"
   ],
   "scripts": {
     "lint": "biome check .",
     "format": "biome format --write .",
-    "typecheck": "tsc --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/marketing/tsconfig.json --noEmit",
     "test": "vitest run",
-    "build": "tsc -b packages/scoring-engine packages/connectors apps/api && bun run --cwd apps/web build",
+    "build": "tsc -b packages/scoring-engine packages/connectors apps/api && bun run --cwd apps/web build && bun run --cwd apps/marketing build",
     "start": "node apps/api/dist/server.js"
   },
   "devDependencies": {

@@ -99,6 +99,7 @@ import {
 import {
   buildJoinShareUrl,
   extractJoinCodeFromSearch,
+  extractTabFromSearch,
   formatCalendarDate,
   isInAppWebView,
 } from "./lib/mvp-helpers.js";
@@ -177,7 +178,11 @@ const CATEGORY_DISPLAY_NAMES: Record<MetricCategory, string> = {
 };
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<AppTab>("matchup");
+  const [activeTab, setActiveTab] = useState<AppTab>(() =>
+    typeof window !== "undefined"
+      ? (extractTabFromSearch(window.location.search) ?? "matchup")
+      : "matchup",
+  );
   const [serverConfig, setServerConfig] = useState<PublicServerConfig | null>(null);
   const [authSettled, setAuthSettled] = useState<boolean>(false);
   const [session, setSession] = useState<AuthSession | null>(null);
@@ -247,7 +252,7 @@ export function App() {
   const includeProvisionalRef = useRef<boolean>(includeProvisional);
   includeProvisionalRef.current = includeProvisional;
   const mainRef = useRef<HTMLElement>(null);
-  const lastFocusedTabRef = useRef<AppTab>("matchup");
+  const lastFocusedTabRef = useRef<AppTab>(activeTab);
   const oauthHandledRef = useRef<boolean>(false);
   const nativeSyncEpochRef = useRef<number>(0);
   const nativeSyncInFlightRef = useRef<boolean>(false);

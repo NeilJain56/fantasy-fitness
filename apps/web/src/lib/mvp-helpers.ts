@@ -3,6 +3,7 @@ import {
   getShiftedLocalDateInTimeZone,
   type SyncTrustSummary,
 } from "@fantasy-fitness/scoring-engine";
+import type { AppTab } from "./types.js";
 
 export interface TimeZoneOption {
   value: string;
@@ -237,6 +238,26 @@ export function extractJoinCodeFromSearch(search: string): string | null {
     const raw = new URLSearchParams(search).get("join");
     const trimmed = raw?.trim();
     return trimmed && trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+const VALID_APP_TABS: ReadonlySet<AppTab> = new Set<AppTab>([
+  "matchup",
+  "ally-sync",
+  "standings",
+  "leagues",
+]);
+
+export function extractTabFromSearch(search: string): AppTab | null {
+  try {
+    const raw = new URLSearchParams(search).get("tab");
+    const normalized = raw?.trim().toLowerCase();
+    if (!normalized || !VALID_APP_TABS.has(normalized as AppTab)) {
+      return null;
+    }
+    return normalized as AppTab;
   } catch {
     return null;
   }

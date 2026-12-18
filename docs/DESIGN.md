@@ -1,7 +1,7 @@
 # Fantasy Fitness — Official Broadcast Design System (`docs/DESIGN.md`)
 
 **Owners:** Design Team (`designer-lead`) & Read-Only Design Critic (`designer-critic` / `reviewer-design`)  
-**Scope:** All frontend surfaces under `apps/web/` (desktop, tablet, and mobile PWA viewports)
+**Scope:** All frontend surfaces under `apps/web/` and `apps/marketing/` (desktop, tablet, and mobile viewports)
 
 ---
 
@@ -60,7 +60,7 @@ All colors below are canonical tokens implemented and maintained in [`apps/web/s
 - **Display / Broadcast Numerals & Headers (`--font-display`):** **Barlow Condensed** (`600, 700, 800`) — used strictly for scoreboard point totals, team names, dark section header bars, and fixed-width position slot tags. *(When bundled font files or CSP rules allow, prefer self-hosted webfont files over third-party CDNs.)*
 - **UI Body & Dense Tables (`--font-sans`):** **Inter** (`400, 600, 700`) — used for box-score cells, standings tables, Ally Flex controls, forms, and league rules.
 - **Tabular Figures Rule:** **Every** number, score, date, W-L-T record, seed, percentage, step count, and timer MUST carry `font-variant-numeric: tabular-nums` so numbers align vertically down every column.
-- **Heading Discipline:** Exactly **one `<h1>`** per page (`FANTASY FITNESS` in the broadcast topbar); card titles use semantic `<h2>` and `<h3>`.
+- **Heading Discipline:** Exactly **one `<h1>`** per page (`FANTASY FITNESS` in the `apps/web/` broadcast topbar; on `apps/marketing/`, the topbar wordmark uses `<a>`/`<span>` and the sole `<h1>` sits on the hero editorial headline for hierarchy and SEO). Card titles use semantic `<h2>` and `<h3>`.
 
 ---
 
@@ -104,7 +104,7 @@ All views in Fantasy Fitness MUST enforce these architectural UI patterns:
 
 ## 6. Anti-AI-Slop Rules (Hard `REQUEST_CHANGES` Violations)
 
-The Design Critic (`designer-critic` / `reviewer-design`) MUST reject (`REQUEST_CHANGES`) any PR touching `apps/web/` that violates ANY rule below:
+The Design Critic (`designer-critic` / `reviewer-design`) MUST reject (`REQUEST_CHANGES`) any PR touching `apps/web/` or `apps/marketing/` that violates ANY rule below:
 
 1. **No Dark-Slate + Neon SaaS Theme:** Zero `#090d16` / `#111827` dark card stacks paired with `#e11d48` neon rose or `#10b981` neon emerald glows.
 2. **No Purple/Violet Accents on Dark Themes:** Purple/indigo/violet gradients or borders are strictly forbidden.
