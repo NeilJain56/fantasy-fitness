@@ -13,7 +13,10 @@
       "*.ts",
       "!**/node_modules",
       "!**/dist",
-      "!**/*.tsbuildinfo"
+      "!**/*.tsbuildinfo",
+      "!apps/mobile/ios",
+      "!apps/mobile/android",
+      "!apps/mobile/node_modules"
     ]
   },
   "formatter": {
