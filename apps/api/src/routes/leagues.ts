@@ -1263,6 +1263,17 @@ export async function handleLeagueRoutes(
       fallback: auth.displayName ?? "Manager",
     });
 
+    const tokenHash = hashSecretToken(body.inviteCode.trim());
+    const preview = await deps.store.getInvitePreviewByTokenHash(tokenHash);
+    if (preview && !preview.invite.revokedAt && preview.league.memberUids.includes(auth.uid)) {
+      sendJson(res, 200, {
+        ok: true,
+        alreadyMember: true,
+        league: preview.league,
+      });
+      return true;
+    }
+
     const syncStatus = await computeUserSyncVerification(deps.store, auth.uid);
     if (!syncStatus.verified) {
       throw new HttpError(
@@ -1272,7 +1283,6 @@ export async function handleLeagueRoutes(
       );
     }
 
-    const tokenHash = hashSecretToken(body.inviteCode.trim());
     const outcome = await deps.store.joinLeagueWithInvite({
       tokenHash,
       userId: auth.uid,

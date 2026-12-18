@@ -68,6 +68,7 @@ interface AllyAndSyncViewProps {
   onRefreshPersonalMetrics: () => Promise<void>;
   onJumpToLeaguesTab?: (() => void) | undefined;
   onJumpToSettingsTab?: (() => void) | undefined;
+  onLoadCheckInDay?: ((day: Omit<LoadedCheckInDay, "seq">) => void) | undefined;
   onOpenPrivacyModal: () => void;
   onStartOAuthConnect: (provider: OAuthProvider) => Promise<void>;
   onSyncOAuthProvider: (provider: OAuthProvider) => Promise<void>;
@@ -138,6 +139,7 @@ export function AllyAndSyncView({
   onRefreshPersonalMetrics,
   onJumpToLeaguesTab,
   onJumpToSettingsTab,
+  onLoadCheckInDay,
   onOpenPrivacyModal,
   onStartOAuthConnect,
   onSyncOAuthProvider,
@@ -563,8 +565,10 @@ export function AllyAndSyncView({
         <div className="module-subbar">
           <span className="tabular">
             {metricsRange
-              ? `${formatCalendarRange(metricsRange.from, metricsRange.to)} · Tap any day to load into Check-In`
-              : "Tap any day row to load values into Studio Check-In"}
+              ? `${formatCalendarRange(metricsRange.from, metricsRange.to)} · Tap any day to ${showInlineSyncHub ? "load into Check-In" : "edit in Settings"}`
+              : showInlineSyncHub
+                ? "Tap any day row to load values into Studio Check-In"
+                : "Tap any day row to open and edit in Settings"}
           </span>
         </div>
 
@@ -602,12 +606,7 @@ export function AllyAndSyncView({
 
           const loadDayIntoForm = (entry: (typeof ledgerEntries)[number]) => {
             const row = entry.snapshot;
-            if (!showInlineSyncHub) {
-              onJumpToSettingsTab?.();
-              return;
-            }
-            setLoadedDay((prev) => ({
-              seq: (prev?.seq ?? 0) + 1,
+            const payload = {
               localDate: row.localDate,
               steps: row.steps ?? 0,
               sleepMinutes: row.sleepMinutes ?? 0,
@@ -616,6 +615,18 @@ export function AllyAndSyncView({
               workoutMinutes: entry.workoutMinutes,
               vo2Max: row.vo2Max,
               restingHr: row.restingHr,
+            };
+            if (!showInlineSyncHub) {
+              if (onLoadCheckInDay) {
+                onLoadCheckInDay(payload);
+              } else {
+                onJumpToSettingsTab?.();
+              }
+              return;
+            }
+            setLoadedDay((prev) => ({
+              seq: (prev?.seq ?? 0) + 1,
+              ...payload,
             }));
           };
 
@@ -636,8 +647,9 @@ export function AllyAndSyncView({
             return (
               <div className="module-body">
                 <p className="muted small" style={{ margin: 0 }}>
-                  No watch or manual entries logged in the last 7 days yet. Choose any Door above to
-                  populate your ledger.
+                  {showInlineSyncHub
+                    ? "No watch or manual entries logged in the last 7 days yet. Choose any Door above to populate your ledger."
+                    : "No watch or manual entries logged in the last 7 days yet. Open Settings to sync a wearable or log activity."}
                 </p>
               </div>
             );

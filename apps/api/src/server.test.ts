@@ -614,11 +614,17 @@ describe("createAppServer", () => {
     expect(demoRootRes.status).toBe(200);
     expect(demoRootRes.body).toContain("APP_SPA");
 
-    const demoJoinRes = await rawRequest("/?join=ff_inv_999", {
+    const demoJoinRes = await rawRequest("/?join=ff_inv_999&utm=ignore", {
       "x-forwarded-host": "demo.fantasyfitness.club",
     });
     expect(demoJoinRes.status).toBe(302);
     expect(demoJoinRes.headers.location).toBe("https://app.fantasyfitness.club/?join=ff_inv_999");
+
+    const demoCloudRunCfg = await rawRequest("/api/config/public", {
+      "x-forwarded-host": "demo-fantasy-fitness.cloud.run",
+    });
+    expect(demoCloudRunCfg.status).toBe(200);
+    expect(JSON.parse(demoCloudRunCfg.body)).toMatchObject({ hostMode: "demo" });
 
     // Strict exact-origin CORS allows canonical HTTPS origins (without PUBLIC_BASE_URL set) and blocks lookalikes/subdomains/http
     for (const okOrigin of [

@@ -30,6 +30,7 @@ import { PrivacyModal } from "./components/PrivacyModal.js";
 import { ScoreboardTicker } from "./components/ScoreboardTicker.js";
 import { SettingsView } from "./components/SettingsView.js";
 import { StandingsView } from "./components/StandingsView.js";
+import type { LoadedCheckInDay } from "./components/SyncHubPanel.js";
 import { SyncOnboardingView } from "./components/SyncOnboardingView.js";
 import {
   ApiClientError,
@@ -109,6 +110,7 @@ import {
   formatCalendarDate,
   isDemoHostLocation,
   isInAppWebView,
+  runWithFreshToken as runWithFreshTokenHelper,
 } from "./lib/mvp-helpers.js";
 import {
   checkNativeHealthAvailability,
@@ -186,20 +188,15 @@ const PROD_TABS: { id: AppTab; label: string; mobileLabel: string }[] = [
   { id: "settings", label: "Settings", mobileLabel: "Settings" },
 ];
 
-async function runWithFreshToken<T>(
+function runWithFreshToken<T>(
   currentSession: AuthSession,
   fn: (token: string) => Promise<T>,
 ): Promise<T> {
-  const initialToken = await currentSession.getToken();
-  try {
-    return await fn(initialToken);
-  } catch (err: unknown) {
-    if (err instanceof ApiClientError && err.status === 401) {
-      const refreshedToken = await currentSession.getToken(true);
-      return await fn(refreshedToken);
-    }
-    throw err;
-  }
+  return runWithFreshTokenHelper(
+    (forceRefresh) => currentSession.getToken(forceRefresh),
+    fn,
+    (err) => err instanceof ApiClientError && err.status === 401,
+  );
 }
 
 const CATEGORY_DISPLAY_NAMES: Record<MetricCategory, string> = {
@@ -215,6 +212,7 @@ export function App() {
     typeof window !== "undefined" ? window.location.hostname : "",
     typeof window !== "undefined" ? window.location.search : "",
     serverConfig?.hostMode,
+    { isNative: isNativeApp() },
   );
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     if (typeof window === "undefined") {
@@ -224,7 +222,9 @@ export function App() {
     if (fromUrl) {
       return fromUrl;
     }
-    return isDemoHostLocation(window.location.hostname, window.location.search)
+    return isDemoHostLocation(window.location.hostname, window.location.search, undefined, {
+      isNative: isNativeApp(),
+    })
       ? "matchup"
       : "leagues";
   });
@@ -235,6 +235,7 @@ export function App() {
   const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncVerificationStatus | null>(null);
+  const [loadedCheckInDay, setLoadedCheckInDay] = useState<LoadedCheckInDay | null>(null);
 
   const [selectedWeek, setSelectedWeek] = useState<number>(3);
   const [includeProvisional, setIncludeProvisional] = useState<boolean>(false);
@@ -366,6 +367,22 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (isDemoHost && activeTab === "settings") {
+      setActiveTab("ally-sync");
+      return;
+    }
+    if (
+      serverConfig?.hostMode === "demo" &&
+      typeof window !== "undefined" &&
+      !extractTabFromSearch(window.location.search) &&
+      activeTab === "leagues" &&
+      !session
+    ) {
+      setActiveTab("matchup");
+    }
+  }, [isDemoHost, serverConfig?.hostMode, activeTab, session]);
+
+  useEffect(() => {
     if (lastFocusedTabRef.current === activeTab) {
       return;
     }
@@ -473,7 +490,7 @@ export function App() {
           ]),
       );
       if (sessionRef.current?.uid !== currentSession.uid) {
-        return;
+        return null;
       }
       setWorkspaceError(null);
       setLiveLeagues(leaguesRes.leagues);
@@ -497,16 +514,16 @@ export function App() {
         await runWithFreshToken(currentSession, (tok) =>
           loadPersonalMetricsWindow(tok, fallbackTz),
         );
-        return;
+        return leaguesRes.leagues;
       }
 
-      setActiveLeagueId(chosenId);
       const detail = await runWithFreshToken(currentSession, (tok) =>
         fetchLeagueDetail(tok, chosenId),
       );
       if (sessionRef.current?.uid !== currentSession.uid) {
-        return;
+        return null;
       }
+      setActiveLeagueId(chosenId);
       setLiveDetail(detail);
       const mySyncTimeZone =
         detail.league.memberPreferences?.[currentSession.uid]?.timeZone ?? detail.league.timezone;
@@ -533,7 +550,7 @@ export function App() {
           ]),
       );
       if (sessionRef.current?.uid !== currentSession.uid) {
-        return;
+        return null;
       }
       setLiveMatchups(matchups);
       setLiveStandings(standings);
@@ -545,12 +562,13 @@ export function App() {
       if (detail.league.commissionerUid === currentSession.uid) {
         const inv = await runWithFreshToken(currentSession, (tok) => listInvites(tok, chosenId));
         if (sessionRef.current?.uid !== currentSession.uid) {
-          return;
+          return null;
         }
         setLiveInvites(inv.invites);
       } else {
         setLiveInvites([]);
       }
+      return leaguesRes.leagues;
     },
     [recordMatchupPick, loadPersonalMetricsWindow, loadLeagueChat, loadOAuthState],
   );
@@ -651,8 +669,8 @@ export function App() {
       exchangeOAuthCallback(token, { code, state, timeZone: tz }),
     )
       .then(async (result) => {
-        await refreshLiveWorkspace(session);
-        if (!isDemoHost && liveLeagues.length === 0) {
+        const fetchedLeagues = await refreshLiveWorkspace(session);
+        if (!isDemoHost && fetchedLeagues !== null && fetchedLeagues.length === 0) {
           setActiveTab("leagues");
         }
         const label = result.connection.provider === "strava" ? "Strava" : "Fitbit";
@@ -668,7 +686,7 @@ export function App() {
       .finally(() => {
         setBusy(false);
       });
-  }, [authSettled, session, refreshLiveWorkspace, isDemoHost, liveLeagues.length]);
+  }, [authSettled, session, refreshLiveWorkspace, isDemoHost]);
 
   const demoDetail = getDemoLeagueDetail(demoState);
   const effectiveDetail = isLiveAuthenticated && liveDetail ? liveDetail : demoDetail;
@@ -683,7 +701,11 @@ export function App() {
       ? [...liveLeagues, demoDetail.league]
       : [demoDetail.league]
     : liveLeagues;
-  const currentUserId = isLiveAuthenticated && session ? session.uid : DEMO_USER_ID;
+  const currentUserId = isDemoHost
+    ? isLiveAuthenticated && session
+      ? session.uid
+      : DEMO_USER_ID
+    : (session?.uid ?? "");
 
   const savedAllyPicksByWeek: Record<
     number,
@@ -796,12 +818,17 @@ export function App() {
                 includeProvisionalRef.current,
               );
             } else {
-              const idToken = await activeSession.getToken();
-              if (isStale()) return;
-              const tokenRes = await listSyncTokens(idToken);
+              const [tokenRes, nextSync] = await runWithFreshToken(activeSession, async (tok) => {
+                const [toks, status] = await Promise.all([
+                  listSyncTokens(tok),
+                  fetchMySyncStatus(tok),
+                ]);
+                await loadPersonalMetricsWindow(tok, tz);
+                return [toks, status] as const;
+              });
               if (isStale()) return;
               setLiveTokens(tokenRes.tokens);
-              await loadPersonalMetricsWindow(idToken, tz);
+              setSyncStatus(nextSync);
             }
           }
         })
@@ -940,7 +967,12 @@ export function App() {
         lastSyncedAt: result.syncedAt ?? prev.lastSyncedAt,
       }));
       if (isLiveAuthenticated) {
-        await refreshLiveWorkspace(activeSession, activeLeagueId, selectedWeek, includeProvisional);
+        await refreshLiveWorkspace(
+          activeSession,
+          activeLeagueId,
+          selectedWeek,
+          includeProvisionalRef.current,
+        );
       } else {
         const [tokenRes, nextSync] = await runWithFreshToken(activeSession, async (tok) => {
           const [toks, status] = await Promise.all([listSyncTokens(tok), fetchMySyncStatus(tok)]);
@@ -1003,7 +1035,12 @@ export function App() {
         lastSyncedAt: result.syncedAt ?? prev.lastSyncedAt,
       }));
       if (isLiveAuthenticated) {
-        await refreshLiveWorkspace(activeSession, activeLeagueId, selectedWeek, includeProvisional);
+        await refreshLiveWorkspace(
+          activeSession,
+          activeLeagueId,
+          selectedWeek,
+          includeProvisionalRef.current,
+        );
       } else {
         const [tokenRes, nextSync] = await runWithFreshToken(activeSession, async (tok) => {
           const [toks, status] = await Promise.all([listSyncTokens(tok), fetchMySyncStatus(tok)]);
@@ -1045,11 +1082,10 @@ export function App() {
       if (activeSession) {
         const label = getNativeDeviceSyncLabel(getNativePlatform());
         try {
-          const idToken = await activeSession.getToken();
-          const { tokens } = await listSyncTokens(idToken);
+          const { tokens } = await runWithFreshToken(activeSession, listSyncTokens);
           const matchingTokens = tokens.filter((t) => !t.revokedAt && t.label === label);
           for (const matching of matchingTokens) {
-            await revokeSyncToken(idToken, matching.tokenId);
+            await runWithFreshToken(activeSession, (tok) => revokeSyncToken(tok, matching.tokenId));
           }
         } catch (err) {
           revokeFailureMessage =
@@ -1072,7 +1108,7 @@ export function App() {
             activeSession,
             activeLeagueId,
             selectedWeek,
-            includeProvisional,
+            includeProvisionalRef.current,
           );
         } else {
           const [tokenRes, nextSync] = await runWithFreshToken(activeSession, (tok) =>
@@ -1349,8 +1385,8 @@ export function App() {
   async function handleSelectLeague(leagueId: string) {
     clearAlerts();
     setFreshInviteCode(null);
-    setActiveLeagueId(leagueId);
     if (leagueId === "lg_demo" || !session) {
+      setActiveLeagueId(leagueId);
       setDemoOptIn(leagueId === "lg_demo" && session !== null);
       setSelectedWeek(3);
       return;
@@ -1358,7 +1394,7 @@ export function App() {
     setDemoOptIn(false);
     setBusy(true);
     try {
-      await refreshLiveWorkspace(session, leagueId, undefined, includeProvisional);
+      await refreshLiveWorkspace(session, leagueId, undefined, includeProvisionalRef.current);
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to switch league.");
     } finally {
@@ -1732,10 +1768,13 @@ export function App() {
     clearAlerts();
     setBusy(true);
     try {
-      const token = await session.getToken();
-      await revokeSyncToken(token, tokenId);
+      await runWithFreshToken(session, (tok) => revokeSyncToken(tok, tokenId));
       setFreshTokenSecret(null);
-      setLiveTokens((await listSyncTokens(token)).tokens);
+      const [tokensRes, nextSync] = await runWithFreshToken(session, (tok) =>
+        Promise.all([listSyncTokens(tok), fetchMySyncStatus(tok)]),
+      );
+      setLiveTokens(tokensRes.tokens);
+      setSyncStatus(nextSync);
       setBannerSuccess("Revoked sync token.");
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to revoke sync token.");
@@ -2023,18 +2062,35 @@ export function App() {
     if (!session) {
       return;
     }
+    const originalUid = session.uid;
     clearAlerts();
     setBusy(true);
+    let disconnected = false;
     try {
+      await runWithFreshToken(session, (tok) => disconnectOAuthProvider(tok, provider));
+      disconnected = true;
+      if (sessionRef.current?.uid !== originalUid) {
+        return;
+      }
       const nextSync = await runWithFreshToken(session, async (tok) => {
-        await disconnectOAuthProvider(tok, provider);
         const [, status] = await Promise.all([loadOAuthState(tok), fetchMySyncStatus(tok)]);
         return status;
       });
-      setSyncStatus(nextSync);
+      if (sessionRef.current?.uid === originalUid) {
+        setSyncStatus(nextSync);
+      }
       setBannerSuccess(`Disconnected ${provider === "strava" ? "Strava" : "Fitbit"}.`);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : `Failed to disconnect ${provider}.`);
+      if (sessionRef.current?.uid !== originalUid) {
+        return;
+      }
+      if (disconnected) {
+        setBannerSuccess(
+          `Disconnected ${provider === "strava" ? "Strava" : "Fitbit"}. Refresh status to update the view.`,
+        );
+      } else {
+        setBannerError(err instanceof Error ? err.message : `Failed to disconnect ${provider}.`);
+      }
     } finally {
       setBusy(false);
     }
@@ -2067,13 +2123,18 @@ export function App() {
     if (!session) {
       return false;
     }
+    const originalUid = session.uid;
     clearAlerts();
     nativeSyncEpochRef.current += 1;
+    const purgeEpoch = nativeSyncEpochRef.current;
     nativeSyncInFlightRef.current = false;
     setBusy(true);
     try {
       await runWithFreshToken(session, purgeAllMyHealthData);
       await clearAllNativeWatchPrefs().catch(() => undefined);
+      if (sessionRef.current?.uid !== originalUid || nativeSyncEpochRef.current !== purgeEpoch) {
+        return true;
+      }
       setNativeWatchState((prev) => ({
         ...prev,
         connected: false,
@@ -2087,18 +2148,44 @@ export function App() {
       setFreshTokenSecret(null);
       setOauthConnections([]);
       setMetricsRange(null);
-      if (isLiveAuthenticated) {
-        await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
-      } else {
-        const nextSync = await runWithFreshToken(session, fetchMySyncStatus);
-        setSyncStatus(nextSync);
+      setSyncStatus({
+        verified: false,
+        methods: [],
+        connectedProviders: [],
+        verifiedTokenCount: 0,
+        realSnapshotCount: 0,
+        latestSnapshotDate: null,
+        latestProvenance: null,
+        verifiedAt: null,
+      });
+      try {
+        if (isLiveAuthenticated) {
+          await refreshLiveWorkspace(
+            session,
+            activeLeagueId,
+            selectedWeek,
+            includeProvisionalRef.current,
+          );
+        } else {
+          const nextSync = await runWithFreshToken(session, fetchMySyncStatus);
+          if (
+            sessionRef.current?.uid === originalUid &&
+            nativeSyncEpochRef.current === purgeEpoch
+          ) {
+            setSyncStatus(nextSync);
+          }
+        }
+      } catch {
+        // Server deletion succeeded; optimistic unverified reset is already applied.
       }
       setBannerSuccess(
         "All personal health data, watch links, and sync tokens have been permanently deleted.",
       );
       return true;
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Failed to purge health data.");
+      if (sessionRef.current?.uid === originalUid) {
+        setBannerError(err instanceof Error ? err.message : "Failed to purge health data.");
+      }
       return false;
     } finally {
       setBusy(false);
@@ -2143,8 +2230,9 @@ export function App() {
         ? "Loading account..."
         : isProdApp && syncStatus !== null && !syncStatus.verified
           ? "Verify Data Sync"
-          : isProdApp && liveLeagues.length === 0
-            ? "My Leagues"
+          : isProdApp
+            ? (liveDetail?.league.name ??
+              (liveLeagues.length > 0 ? "Loading league..." : "My Leagues"))
             : isDemoHost && showZeroLeagueLaunchpad
               ? "No league joined yet"
               : effectiveDetail.league.name;
@@ -2952,6 +3040,10 @@ export function App() {
             onRefreshPersonalMetrics={handleRefreshPersonalMetrics}
             onJumpToLeaguesTab={() => setActiveTab("leagues")}
             onJumpToSettingsTab={() => setActiveTab("settings")}
+            onLoadCheckInDay={(day) => {
+              setLoadedCheckInDay((prev) => ({ seq: (prev?.seq ?? 0) + 1, ...day }));
+              setActiveTab("settings");
+            }}
             onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
             onStartOAuthConnect={handleStartOAuthConnect}
             onSyncOAuthProvider={handleSyncOAuthProvider}
@@ -3021,6 +3113,7 @@ export function App() {
             timezone={activeSyncTimeZone}
             dayResetHour={activeDayResetHour}
             syncStatus={syncStatus}
+            loadedDay={loadedCheckInDay}
             tokens={liveTokens}
             freshTokenSecret={freshTokenSecret}
             oauthAvailable={oauthAvailable}

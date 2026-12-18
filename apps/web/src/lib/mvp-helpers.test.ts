@@ -20,6 +20,7 @@ import {
   isDemoHostLocation,
   isInAppWebView,
   resolvePersonalLedgerRows,
+  runWithFreshToken,
   sleepMinutesToHoursMinutes,
 } from "./mvp-helpers.js";
 
@@ -270,12 +271,62 @@ describe("MVP web helpers", () => {
   it("detects dedicated demo host and local ?demo=1 mode safely", () => {
     expect(isDemoHostLocation("demo.fantasyfitness.club", "")).toBe(true);
     expect(isDemoHostLocation("demo-fantasy-fitness.cloud.run", "")).toBe(true);
-    expect(isDemoHostLocation("app.fantasyfitness.club", "", "demo")).toBe(true);
+    expect(isDemoHostLocation("custom.example", "", "demo")).toBe(true);
+    expect(isDemoHostLocation("app.fantasyfitness.club", "", "demo")).toBe(false);
+    expect(isDemoHostLocation("fantasy-fitness.cloud.run", "", "demo")).toBe(false);
     expect(isDemoHostLocation("app.fantasyfitness.club", "?demo=1", "app")).toBe(false);
     expect(isDemoHostLocation("fantasy-fitness.cloud.run", "?demo=1", "app")).toBe(false);
     expect(isDemoHostLocation("localhost", "?demo=1")).toBe(true);
     expect(isDemoHostLocation("127.0.0.1", "?demo=1")).toBe(true);
+    expect(isDemoHostLocation("localhost", "?demo=1", "app", { isNative: true })).toBe(false);
     expect(isDemoHostLocation("127.0.0.1", "")).toBe(false);
     expect(isDemoHostLocation("localhost", "?demo=true")).toBe(false);
+  });
+
+  it("runWithFreshToken retries once on 401, rethrows non-401 immediately, and stops on double 401", async () => {
+    const getToken = vi.fn(async (forceRefresh?: boolean) => (forceRefresh ? "fresh" : "stale"));
+    const isUnauth = (err: unknown) => err instanceof Error && err.message === "401";
+
+    // Recovers once on 401
+    let calls = 0;
+    const recovered = await runWithFreshToken(
+      getToken,
+      async (tok) => {
+        calls += 1;
+        if (tok === "stale") throw new Error("401");
+        return `ok:${tok}`;
+      },
+      isUnauth,
+    );
+    expect(recovered).toBe("ok:fresh");
+    expect(calls).toBe(2);
+    expect(getToken).toHaveBeenNthCalledWith(1);
+    expect(getToken).toHaveBeenNthCalledWith(2, true);
+
+    // Does not retry non-401
+    getToken.mockClear();
+    await expect(
+      runWithFreshToken(
+        getToken,
+        async () => {
+          throw new Error("500");
+        },
+        isUnauth,
+      ),
+    ).rejects.toThrow("500");
+    expect(getToken).toHaveBeenCalledTimes(1);
+
+    // Stops after 1 retry on consecutive 401s
+    getToken.mockClear();
+    await expect(
+      runWithFreshToken(
+        getToken,
+        async () => {
+          throw new Error("401");
+        },
+        isUnauth,
+      ),
+    ).rejects.toThrow("401");
+    expect(getToken).toHaveBeenCalledTimes(2);
   });
 });

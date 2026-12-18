@@ -66,7 +66,7 @@ export async function resolveRequestAuth(params: {
   try {
     user = await params.authVerifier.verifyUserToken(token);
   } catch (err: unknown) {
-    const code =
+    const rawCode =
       typeof err === "object" &&
       err !== null &&
       "code" in err &&
@@ -75,7 +75,8 @@ export async function resolveRequestAuth(params: {
         : err instanceof Error
           ? err.name
           : "unknown";
-    console.warn("[auth] verifyUserToken failed:", code);
+    const safeCode = /^[a-zA-Z0-9/_-]{1,64}$/.test(rawCode) ? rawCode : "unknown";
+    console.warn("[auth] verifyUserToken failed:", safeCode);
     throw new HttpError(401, "UNAUTHORIZED", "Invalid or expired user authentication token.");
   }
   if (!user?.uid) {

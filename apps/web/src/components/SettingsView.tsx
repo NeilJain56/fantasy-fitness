@@ -8,7 +8,7 @@ import type {
   SyncVerificationMethod,
   SyncVerificationStatus,
 } from "../lib/types.js";
-import { SyncHubPanel } from "./SyncHubPanel.js";
+import { type LoadedCheckInDay, SyncHubPanel } from "./SyncHubPanel.js";
 
 const METHOD_LABELS: Record<SyncVerificationMethod, string> = {
   oauth: "OAuth Wearable",
@@ -21,6 +21,7 @@ export interface SettingsViewProps {
   timezone: string;
   dayResetHour?: number | undefined;
   syncStatus: SyncVerificationStatus | null;
+  loadedDay?: LoadedCheckInDay | null | undefined;
   tokens: IngestTokenSummary[];
   freshTokenSecret: string | null;
   oauthAvailable: { strava: boolean; fitbit: boolean };
@@ -79,6 +80,7 @@ export function SettingsView({
   timezone,
   dayResetHour = 0,
   syncStatus,
+  loadedDay,
   tokens,
   freshTokenSecret,
   oauthAvailable,
@@ -207,6 +209,7 @@ export function SettingsView({
         onTestSyncToken={onTestSyncToken}
         onImportHealthBatches={onImportHealthBatches}
         onRequireSignIn={() => undefined}
+        loadedDay={loadedDay}
         busy={busy}
       />
 

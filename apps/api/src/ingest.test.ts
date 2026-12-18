@@ -1387,13 +1387,21 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       latestProvenance: "manual",
     });
 
-    // 4. Minting and testing a watch sync token adds "watch_token"
+    // 4. Minting without testing stays unverified; testing unlocks watch_token; revoking resets to false
     const mintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
       method: "POST",
       headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
       body: JSON.stringify({ label: "Bob Watch" }),
     });
-    const minted = (await mintRes.json()) as { token: string };
+    const minted = (await mintRes.json()) as { token: string; tokenId: string };
+    const bobUnused = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-bob" },
+    });
+    await expect(bobUnused.json()).resolves.toMatchObject({
+      verified: false,
+      verifiedTokenCount: 0,
+    });
+
     const testRes = await fetch(`${baseUrl}/api/ingest/test`, {
       method: "POST",
       headers: { authorization: `Bearer ${minted.token}` },
@@ -1407,6 +1415,20 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       verified: true,
       methods: ["watch_token"],
       verifiedTokenCount: 1,
+    });
+
+    const revokeRes = await fetch(`${baseUrl}/api/tokens/ingest/${minted.tokenId}`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-bob" },
+    });
+    expect(revokeRes.status).toBe(200);
+    const bobRevoked = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-bob" },
+    });
+    await expect(bobRevoked.json()).resolves.toMatchObject({
+      verified: false,
+      methods: [],
+      verifiedTokenCount: 0,
     });
 
     // 5. Purging all user data resets verified back to false

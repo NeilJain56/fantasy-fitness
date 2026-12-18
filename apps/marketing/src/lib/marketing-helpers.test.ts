@@ -58,7 +58,7 @@ describe("marketing app URL sanitization & builders", () => {
   });
 
   it("validates strict app base URLs and strips path/query/hash", () => {
-    expect(DEFAULT_APP_BASE_URL).toBe("https://fantasy-fitness.cloud.run");
+    expect(DEFAULT_APP_BASE_URL).toBe("https://app.fantasyfitness.club");
     expect(sanitizeAppBaseUrl("https://app.example.com/some/path?x=1#frag")).toBe(
       "https://app.example.com",
     );
@@ -161,7 +161,7 @@ describe("marketing app URL sanitization & builders", () => {
       "https://app.example.com/privacy",
     );
     expect(buildStartLeagueUrl("javascript:alert(1)")).toBe(
-      "https://fantasy-fitness.cloud.run/?tab=leagues",
+      "https://app.fantasyfitness.club/?tab=leagues",
     );
   });
 });
@@ -234,7 +234,7 @@ describe("parseInviteCodeInput & buildInviteRedeemUrl", () => {
       ),
     ).toBe("https://fantasy-fitness.cloud.run/?join=ff_inv_AbC-12_xYz_");
     expect(buildInviteRedeemUrl("javascript:alert(1)", "ff_inv_AbC-12_xYz987654")).toBe(
-      "https://fantasy-fitness.cloud.run/?join=ff_inv_AbC-12_xYz987654",
+      "https://app.fantasyfitness.club/?join=ff_inv_AbC-12_xYz987654",
     );
   });
 

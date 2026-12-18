@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const DEFAULT_APP_BASE_URL = "https://fantasy-fitness.cloud.run";
+const DEFAULT_APP_BASE_URL = "https://app.fantasyfitness.club";
 const DEFAULT_DEMO_BASE_URL = "https://demo.fantasyfitness.club";
 
 const BASE_CSP =

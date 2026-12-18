@@ -2845,7 +2845,7 @@ table.data-table tbody tr.row-clickable:hover td {
   font-size: 0.88rem;
   font-weight: 700;
   text-decoration: none;
-  min-height: 40px;
+  min-height: 44px;
 }
 
 .auth-demo-link:hover {
@@ -2937,10 +2937,15 @@ table.data-table tbody tr.row-clickable:hover td {
   border-bottom: 1px solid var(--border-dark);
 }
 
+.league-switcher-bar :focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
 .league-switcher-inner {
-  max-width: 1180px;
+  max-width: 1240px;
   margin: 0 auto;
-  padding: 8px 16px;
+  padding: 8px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2960,7 +2965,7 @@ table.data-table tbody tr.row-clickable:hover td {
 }
 
 .league-switcher-select {
-  min-height: 34px;
+  min-height: 36px;
   max-width: 300px;
   padding: 4px 10px;
   border-radius: var(--radius-xs);
@@ -3020,6 +3025,7 @@ table.data-table tbody tr.row-clickable:hover td {
     padding: 22px 18px;
   }
   .league-switcher-select {
+    min-height: 44px;
     max-width: 210px;
   }
 }

@@ -286,10 +286,15 @@ export function SyncHubPanel({
     }
     setTestTokenInput("");
     setTestResult(null);
-    setImportResult(null);
-    setImportFileName(null);
-    setImportError(null);
   }, [freshTokenSecret, isDemoSession]);
+
+  useEffect(() => {
+    if (isDemoSession) {
+      setImportResult(null);
+      setImportFileName(null);
+      setImportError(null);
+    }
+  }, [isDemoSession]);
 
   useEffect(() => {
     if (activeTokenCount === 0) {
@@ -420,7 +425,7 @@ export function SyncHubPanel({
           </h2>
           {nativeWatchState?.connected || oauthConnectedCount > 0 ? (
             <span className="stamp stamp-turf">GEAR CONNECTED</span>
-          ) : testResult?.ok ? (
+          ) : testResult?.ok || tokens.some((t) => !t.revokedAt && Boolean(t.lastUsedAt)) ? (
             <span className="stamp stamp-turf">SYNC VERIFIED</span>
           ) : activeTokenCount > 0 ? (
             <span className="stamp stamp-navy">AUTO-SYNC READY</span>

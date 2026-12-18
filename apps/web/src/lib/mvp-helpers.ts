@@ -264,20 +264,32 @@ export function extractTabFromSearch(search: string): AppTab | null {
   }
 }
 
+const EXPLICIT_PROD_HOSTS: ReadonlySet<string> = new Set([
+  "app.fantasyfitness.club",
+  "fantasy-fitness.cloud.run",
+]);
+
 export function isDemoHostLocation(
   hostname: string,
   search: string,
   hostMode?: "app" | "demo",
+  options?: { isNative?: boolean },
 ): boolean {
+  const normalizedHost = hostname.trim().toLowerCase();
+  if (EXPLICIT_PROD_HOSTS.has(normalizedHost)) {
+    return false;
+  }
   if (hostMode === "demo") {
     return true;
   }
-  const normalizedHost = hostname.trim().toLowerCase();
   if (
     normalizedHost === "demo.fantasyfitness.club" ||
     normalizedHost === "demo-fantasy-fitness.cloud.run"
   ) {
     return true;
+  }
+  if (options?.isNative) {
+    return false;
   }
   if (normalizedHost === "localhost" || normalizedHost === "127.0.0.1") {
     try {
@@ -287,6 +299,23 @@ export function isDemoHostLocation(
     }
   }
   return false;
+}
+
+export async function runWithFreshToken<T>(
+  getToken: (forceRefresh?: boolean) => Promise<string>,
+  fn: (token: string) => Promise<T>,
+  isUnauthorizedError: (err: unknown) => boolean,
+): Promise<T> {
+  const initialToken = await getToken();
+  try {
+    return await fn(initialToken);
+  } catch (err: unknown) {
+    if (isUnauthorizedError(err)) {
+      const refreshedToken = await getToken(true);
+      return await fn(refreshedToken);
+    }
+    throw err;
+  }
 }
 
 export function buildJoinShareUrl(origin: string, inviteCode: string): string {

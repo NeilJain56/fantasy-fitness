@@ -3463,6 +3463,19 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       code: "SYNC_VERIFICATION_REQUIRED",
     });
 
+    // Simulator-only data does NOT unlock joining
+    await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ source: "simulator", localDate: "2026-04-21", steps: 10000 }),
+    });
+    const blockedSimBob = await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode }),
+    });
+    expect(blockedSimBob.status).toBe(403);
+
     // Bob syncs one real snapshot -> allowed to join
     const snapRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
@@ -3478,18 +3491,68 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     });
     expect(joinedBob.status).toBe(200);
 
-    // Carol verifies a watch sync token -> allowed to join
+    // Existing member who purges data still gets idempotent alreadyMember: true on retry
+    const purgeBob = await fetch(`${baseUrl}/api/me/data`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ confirm: "DELETE_MY_DATA" }),
+    });
+    expect(purgeBob.status).toBe(200);
+    const repeatBob = await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode }),
+    });
+    expect(repeatBob.status).toBe(200);
+    await expect(repeatBob.json()).resolves.toMatchObject({ ok: true, alreadyMember: true });
+
+    // Carol: minted-but-unused watch token stays 403; verified token unlocks 200
     const mintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
       method: "POST",
       headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
       body: JSON.stringify({ label: "Carol Watch" }),
     });
-    const { token: carolSyncToken } = (await mintRes.json()) as { token: string };
+    const { token: carolSyncToken, tokenId: carolTokenId } = (await mintRes.json()) as {
+      token: string;
+      tokenId: string;
+    };
+    const blockedUnusedCarol = await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode }),
+    });
+    expect(blockedUnusedCarol.status).toBe(403);
+
     const testTokRes = await fetch(`${baseUrl}/api/ingest/test`, {
       method: "POST",
       headers: { authorization: `Bearer ${carolSyncToken}` },
     });
     expect(testTokRes.status).toBe(200);
+
+    // Revoking Carol's only verified token re-locks joining (403)
+    const revokeCarol = await fetch(`${baseUrl}/api/tokens/ingest/${carolTokenId}`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-carol" },
+    });
+    expect(revokeCarol.status).toBe(200);
+    const blockedRevokedCarol = await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode }),
+    });
+    expect(blockedRevokedCarol.status).toBe(403);
+
+    // Re-minting and testing unlocks Carol to join (200)
+    const mint2Res = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Carol Watch 2" }),
+    });
+    const { token: carolSyncToken2 } = (await mint2Res.json()) as { token: string };
+    await fetch(`${baseUrl}/api/ingest/test`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${carolSyncToken2}` },
+    });
 
     const joinedCarol = await fetch(`${baseUrl}/api/leagues/join`, {
       method: "POST",
