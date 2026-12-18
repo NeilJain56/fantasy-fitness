@@ -257,7 +257,8 @@ export function buildAllyHypeMessage(params: {
 }
 
 const LEDGER_PROVENANCE_RANK: Record<string, number> = {
-  oauth: 4,
+  oauth: 5,
+  watch: 4,
   shortcut: 3,
   manual: 2,
   simulator: 1,

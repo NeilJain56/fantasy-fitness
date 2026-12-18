@@ -11,6 +11,10 @@
     "./import-parser": {
       "types": "./dist/import-parser.d.ts",
       "import": "./dist/import-parser.js"
+    },
+    "./native-health": {
+      "types": "./dist/native-health.d.ts",
+      "import": "./dist/native-health.js"
     }
   },
   "dependencies": {

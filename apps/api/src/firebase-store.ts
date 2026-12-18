@@ -271,6 +271,33 @@ export class FirestoreAppStore implements AppStore {
     return sawManualLock ? "MANUAL_WINDOW_CLOSED" : null;
   }
 
+  async listFinalizedMemberWindows(userId: string, nowUtcIso: string): Promise<WeekWindow[]> {
+    const leagues = await this.listLeaguesForUser(userId);
+    const finalized: WeekWindow[] = [];
+    for (const league of leagues) {
+      const pref = league.memberPreferences?.[userId];
+      const windows = buildSeasonWeeks({
+        seasonStartDate: league.seasonStartDate,
+        totalWeeks: league.totalWeeks,
+        timeZone: league.timezone,
+        statCorrectionHours: league.statCorrectionHours,
+      });
+      for (const rawWindow of windows) {
+        if (getMatchupWindowStatus(rawWindow, nowUtcIso) !== "final") continue;
+        finalized.push(
+          pref && (pref.timeZone !== undefined || pref.dayResetHour !== undefined)
+            ? buildMemberWeekWindow(
+                rawWindow,
+                pref.timeZone ?? league.timezone,
+                pref.dayResetHour ?? 0,
+              )
+            : rawWindow,
+        );
+      }
+    }
+    return finalized;
+  }
+
   async createIngestToken(record: IngestTokenRecord): Promise<void> {
     await this.db
       .collection("ingestTokens")

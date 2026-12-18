@@ -173,6 +173,7 @@ describe("MVP web helpers", () => {
       snapshots: [
         { userId: "u1", localDate: "2026-12-17", steps: 4200, provenance: "manual" },
         { userId: "u1", localDate: "2026-12-17", steps: 11200, provenance: "shortcut" },
+        { userId: "u1", localDate: "2026-12-17", steps: 12100, provenance: "watch" },
         { userId: "u1", localDate: "2026-12-16", steps: 9100, provenance: "manual" },
         { userId: "u1", localDate: "2026-12-15", steps: 8000, provenance: "manual" },
         { userId: "u1", localDate: "2026-12-14", steps: 7500, provenance: "manual" },
@@ -187,8 +188,8 @@ describe("MVP web helpers", () => {
 
     expect(resolved).toHaveLength(7);
     expect(resolved[0]?.snapshot.localDate).toBe("2026-12-17");
-    expect(resolved[0]?.snapshot.provenance).toBe("shortcut");
-    expect(resolved[0]?.snapshot.steps).toBe(11200);
+    expect(resolved[0]?.snapshot.provenance).toBe("watch");
+    expect(resolved[0]?.snapshot.steps).toBe(12100);
     expect(resolved[0]?.workoutCount).toBe(0);
     expect(resolved[0]?.workoutMinutes).toBe(0);
 

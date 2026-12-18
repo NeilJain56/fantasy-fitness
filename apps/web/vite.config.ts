@@ -13,6 +13,10 @@ export default defineConfig({
         currentDir,
         "../../packages/connectors/src/import-parser.ts",
       ),
+      "@fantasy-fitness/connectors/native-health": resolve(
+        currentDir,
+        "../../packages/connectors/src/native-health.ts",
+      ),
       "@fantasy-fitness/scoring-engine": resolve(
         currentDir,
         "../../packages/scoring-engine/src/index.ts",

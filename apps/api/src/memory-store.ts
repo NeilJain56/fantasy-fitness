@@ -251,6 +251,38 @@ export class InMemoryAppStore implements AppStore {
     return sawManualLock ? "MANUAL_WINDOW_CLOSED" : null;
   }
 
+  async listFinalizedMemberWindows(userId: string, nowUtcIso: string): Promise<WeekWindow[]> {
+    const finalized: WeekWindow[] = [];
+    for (const w of this.userWeekWindows.get(userId) ?? []) {
+      if (getMatchupWindowStatus(w, nowUtcIso) === "final") {
+        finalized.push(w);
+      }
+    }
+    for (const league of this.leagues.values()) {
+      if (!league.memberUids.includes(userId)) continue;
+      const pref = league.memberPreferences?.[userId];
+      const leagueWindows = buildSeasonWeeks({
+        seasonStartDate: league.seasonStartDate,
+        totalWeeks: league.totalWeeks,
+        timeZone: league.timezone,
+        statCorrectionHours: league.statCorrectionHours,
+      });
+      for (const rawWindow of leagueWindows) {
+        if (getMatchupWindowStatus(rawWindow, nowUtcIso) !== "final") continue;
+        finalized.push(
+          pref && (pref.timeZone !== undefined || pref.dayResetHour !== undefined)
+            ? buildMemberWeekWindow(
+                rawWindow,
+                pref.timeZone ?? league.timezone,
+                pref.dayResetHour ?? 0,
+              )
+            : rawWindow,
+        );
+      }
+    }
+    return finalized;
+  }
+
   async createIngestToken(record: IngestTokenRecord): Promise<void> {
     this.tokensById.set(record.tokenId, { ...record });
     this.tokenIdByHash.set(record.tokenHash, record.tokenId);

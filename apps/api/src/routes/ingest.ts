@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  AppleHealthKitConnector,
   AppleShortcutConnector,
   assertCleanObjectKeys,
   buildAppleShortcutTemplate,
@@ -8,6 +9,7 @@ import {
   buildWorkoutKey,
   ConnectorValidationError,
   HealthAutoExportConnector,
+  HealthConnectConnector,
   hashSecretToken,
   isHealthAutoExportPayload,
   ManualConnector,
@@ -37,7 +39,10 @@ import type { AppStore } from "../store.js";
 
 const HEALTH_AUTO_EXPORT_MAX_BYTES = 512 * 1024;
 const MAX_CLEAR_WORKOUT_DATES = 14;
+const MAX_ACTIVE_INGEST_TOKENS = 10;
 
+const appleHealthKitConnector = new AppleHealthKitConnector();
+const healthConnectConnector = new HealthConnectConnector();
 const appleShortcutConnector = new AppleShortcutConnector();
 const healthAutoExportConnector = new HealthAutoExportConnector();
 const manualConnector = new ManualConnector();
@@ -49,6 +54,8 @@ const USER_ALLOWED_CONNECTORS: Record<string, WearableConnector> = {
 };
 
 const WEARABLE_ONLY_SOURCES = new Set([
+  "apple_healthkit",
+  "health_connect",
   "apple_shortcut",
   "health_auto_export",
   "oauth",
@@ -131,6 +138,7 @@ async function applyNormalizedIngest(params: {
   snapshotsUpserted: number;
   workoutsUpserted: number;
   workoutsDeleted: number;
+  skippedLockedCount: number;
 }> {
   const nowDate = params.now();
   const nowMs = nowDate.getTime();
@@ -193,6 +201,7 @@ async function applyNormalizedIngest(params: {
     allLookupKeys.length > 0
       ? await params.store.listWorkoutsByKeys(allLookupKeys, params.auth.uid)
       : [];
+  const existingWorkoutByKey = new Map(existingWorkouts.map((w) => [w.idempotencyKey, w]));
 
   const allLocalDates = [...new Set([...snapshots.map((s) => s.localDate), ...clearManualDates])];
   const allWorkoutTimestamps = [
@@ -200,6 +209,7 @@ async function applyNormalizedIngest(params: {
     ...existingWorkouts.map((w) => w.startedAt),
   ];
 
+  const provenance = params.normalized?.provenance ?? "manual";
   const lockReason = await params.store.isIngestTargetLockedForUser(
     params.auth.uid,
     {
@@ -207,7 +217,7 @@ async function applyNormalizedIngest(params: {
       workoutTimestamps: allWorkoutTimestamps,
     },
     nowUtcIso,
-    { provenance: params.normalized?.provenance ?? "manual" },
+    { provenance },
   );
   if (lockReason === "MANUAL_WINDOW_CLOSED") {
     throw new HttpError(
@@ -216,12 +226,57 @@ async function applyNormalizedIngest(params: {
       "Manual weekly logs locked at Sunday night; automated wearable sync remains open during the correction period.",
     );
   }
+
+  let snapshotsToWrite = snapshots;
+  let workoutsToWrite = workouts;
+  let skippedLockedCount = 0;
+
   if (lockReason === "FINALIZED_WEEK_LOCKED") {
-    throw new HttpError(
-      409,
-      "FINALIZED_WEEK_LOCKED",
-      "Stat correction window has closed for one or more submitted dates.",
+    if (params.auth.kind !== "ingest_token") {
+      throw new HttpError(
+        409,
+        "FINALIZED_WEEK_LOCKED",
+        "Stat correction window has closed for one or more submitted dates.",
+      );
+    }
+
+    const finalizedWindows = await params.store.listFinalizedMemberWindows(
+      params.auth.uid,
+      nowUtcIso,
     );
+
+    const filteredSnapshots = [];
+    for (const snap of snapshots) {
+      if (finalizedWindows.some((w) => isLocalDateInWeek(snap.localDate, w))) {
+        skippedLockedCount += 1;
+        continue;
+      }
+      filteredSnapshots.push(snap);
+    }
+
+    const filteredWorkouts = [];
+    for (const workout of workouts) {
+      const existing = existingWorkoutByKey.get(workout.idempotencyKey);
+      const timestampsToCheck = existing
+        ? [workout.startedAt, existing.startedAt]
+        : [workout.startedAt];
+      if (finalizedWindows.some((w) => timestampsToCheck.some((ts) => isTimestampInWeek(ts, w)))) {
+        skippedLockedCount += 1;
+        continue;
+      }
+      filteredWorkouts.push(workout);
+    }
+
+    if (filteredSnapshots.length === 0 && filteredWorkouts.length === 0) {
+      throw new HttpError(
+        409,
+        "FINALIZED_WEEK_LOCKED",
+        "Stat correction window has closed for one or more submitted dates.",
+      );
+    }
+
+    snapshotsToWrite = filteredSnapshots;
+    workoutsToWrite = filteredWorkouts;
   }
 
   let workoutsDeleted = 0;
@@ -232,10 +287,10 @@ async function applyNormalizedIngest(params: {
     }
   }
 
-  for (const snap of snapshots) {
+  for (const snap of snapshotsToWrite) {
     await params.store.upsertDailySnapshot(snap);
   }
-  for (const workout of workouts) {
+  for (const workout of workoutsToWrite) {
     await params.store.upsertWorkout(workout);
   }
   if (params.auth.kind === "ingest_token") {
@@ -243,9 +298,10 @@ async function applyNormalizedIngest(params: {
   }
 
   return {
-    snapshotsUpserted: snapshots.length,
-    workoutsUpserted: workouts.length,
+    snapshotsUpserted: snapshotsToWrite.length,
+    workoutsUpserted: workoutsToWrite.length,
     workoutsDeleted,
+    skippedLockedCount,
   };
 }
 
@@ -274,6 +330,7 @@ export async function handleIngestRoutes(
 
     if (method === "POST") {
       let label = "iPhone Apple Watch Shortcut";
+      let replaceExistingWithLabel = false;
       const body = await readJsonBody(req, { allowEmpty: true });
       if (body !== undefined) {
         if (!isPlainRecord(body)) {
@@ -293,11 +350,39 @@ export async function handleIngestRoutes(
           }
           label = body.label.trim();
         }
+        if (body.replaceExistingWithLabel !== undefined) {
+          if (typeof body.replaceExistingWithLabel !== "boolean") {
+            throw new HttpError(
+              400,
+              "INVALID_PAYLOAD",
+              "replaceExistingWithLabel must be a boolean when provided.",
+            );
+          }
+          replaceExistingWithLabel = body.replaceExistingWithLabel;
+        }
+      }
+
+      const existingTokens = await deps.store.listIngestTokens(auth.uid);
+      const activeTokens = existingTokens.filter((t) => t.revokedAt === undefined);
+      const matchingActiveTokens = replaceExistingWithLabel
+        ? activeTokens.filter((t) => t.label === label)
+        : [];
+      const remainingActiveCount = activeTokens.length - matchingActiveTokens.length;
+      if (remainingActiveCount >= MAX_ACTIVE_INGEST_TOKENS) {
+        throw new HttpError(
+          409,
+          "TOKEN_LIMIT_REACHED",
+          `You can have at most ${MAX_ACTIVE_INGEST_TOKENS} active sync tokens. Revoke an unused token first.`,
+        );
+      }
+
+      const createdAt = deps.now().toISOString();
+      for (const oldToken of matchingActiveTokens) {
+        await deps.store.revokeIngestToken(oldToken.tokenId, auth.uid, createdAt);
       }
 
       const rawToken = `${INGEST_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
       const tokenId = `tok_${randomUUID()}`;
-      const createdAt = deps.now().toISOString();
 
       await deps.store.createIngestToken({
         tokenId,
@@ -313,6 +398,9 @@ export async function handleIngestRoutes(
         token: rawToken,
         label,
         createdAt,
+        ...(matchingActiveTokens.length > 0
+          ? { rotatedTokenIds: matchingActiveTokens.map((t) => t.tokenId) }
+          : {}),
         shortcutGuide: buildAppleShortcutTemplate(baseUrl),
         healthAutoExportGuide: buildHealthAutoExportGuide(baseUrl),
       });
@@ -480,6 +568,7 @@ export async function handleIngestRoutes(
       provenance: normalized.provenance,
       snapshotsUpserted: result.snapshotsUpserted,
       workoutsUpserted: result.workoutsUpserted,
+      ...(result.skippedLockedCount > 0 ? { skippedLockedCount: result.skippedLockedCount } : {}),
     });
     return true;
   }
@@ -510,6 +599,10 @@ export async function handleIngestRoutes(
         connector = isHealthAutoExportPayload(body)
           ? healthAutoExportConnector
           : appleShortcutConnector;
+      } else if (body.source === "apple_healthkit") {
+        connector = appleHealthKitConnector;
+      } else if (body.source === "health_connect") {
+        connector = healthConnectConnector;
       } else if (body.source === "apple_shortcut") {
         connector = appleShortcutConnector;
       } else if (body.source === "health_auto_export") {
@@ -518,7 +611,7 @@ export async function handleIngestRoutes(
         throw new HttpError(
           403,
           "FORBIDDEN_SOURCE",
-          "Personal sync tokens may only submit apple_shortcut or health_auto_export metrics.",
+          "Personal sync tokens may only submit apple_healthkit, health_connect, apple_shortcut, or health_auto_export metrics.",
         );
       }
     } else {
@@ -590,6 +683,7 @@ export async function handleIngestRoutes(
       snapshotsUpserted: result.snapshotsUpserted,
       workoutsUpserted: result.workoutsUpserted,
       ...(clearManualDates.length > 0 ? { workoutsDeleted: result.workoutsDeleted } : {}),
+      ...(result.skippedLockedCount > 0 ? { skippedLockedCount: result.skippedLockedCount } : {}),
     });
     return true;
   }

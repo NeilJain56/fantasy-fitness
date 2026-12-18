@@ -897,3 +897,258 @@ describe("Beta PMF v2: field-level merge, presets, SyncTrustSummary, OAuth worko
     expect(res.dailyBreakdowns[6]?.qualifyingWorkoutCount).toBe(1); // Sunday night shift!
   });
 });
+
+describe("watch provenance precedence & dual-connector rollover", () => {
+  const [week1] = buildSeasonWeeks({
+    seasonStartDate: "2026-04-06",
+    totalWeeks: 1,
+    timeZone: "UTC",
+  });
+  if (!week1) {
+    throw new Error("Expected week1");
+  }
+
+  it("ranks oauth > watch > shortcut > manual > simulator and sets watch_synced tier for pure watch days", () => {
+    const watchBeatsShortcut = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [
+        makeSnapshot({
+          idempotencyKey: "k-manual",
+          source: "manual",
+          provenance: "manual",
+          steps: 15000,
+          activeMinutes: 60,
+          sleepMinutes: 480,
+          zone2Minutes: 45,
+        }),
+        makeSnapshot({
+          idempotencyKey: "k-shortcut",
+          source: "apple_shortcut",
+          provenance: "shortcut",
+          steps: 7000,
+          activeMinutes: 25,
+          sleepMinutes: 400,
+          zone2Minutes: 10,
+        }),
+        makeSnapshot({
+          idempotencyKey: "k-watch",
+          source: "apple_healthkit",
+          provenance: "watch",
+          steps: 11000,
+          activeMinutes: 55,
+          sleepMinutes: 450,
+          zone2Minutes: 35,
+        }),
+      ],
+    });
+    expect(watchBeatsShortcut.dailyBreakdowns[0]?.steps).toBe(11000);
+    expect(watchBeatsShortcut.dailyBreakdowns[0]?.activeMinutes).toBe(55);
+    expect(watchBeatsShortcut.dailyBreakdowns[0]?.sleepMinutes).toBe(450);
+    expect(watchBeatsShortcut.dailyBreakdowns[0]?.zone2Minutes).toBe(35);
+    expect(watchBeatsShortcut.dailyBreakdowns[0]?.provenance).toBe("watch");
+    expect(watchBeatsShortcut.syncTrust).toEqual({
+      oauthDays: 0,
+      watchDays: 1,
+      manualDays: 0,
+      patchedDays: 0,
+      simulatorDays: 0,
+      scoredDays: 1,
+      tier: "watch_synced",
+    });
+
+    const oauthBeatsWatch = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [
+        makeSnapshot({
+          idempotencyKey: "k-watch-2",
+          source: "apple_healthkit",
+          provenance: "watch",
+          steps: 12000,
+          activeMinutes: 55,
+          sleepMinutes: 460,
+          zone2Minutes: 35,
+        }),
+        makeSnapshot({
+          idempotencyKey: "k-oauth-2",
+          source: "fitbit",
+          provenance: "oauth",
+          steps: 9000,
+          activeMinutes: 45,
+          sleepMinutes: 430,
+          zone2Minutes: 25,
+        }),
+      ],
+    });
+    expect(oauthBeatsWatch.dailyBreakdowns[0]?.steps).toBe(9000);
+    expect(oauthBeatsWatch.dailyBreakdowns[0]?.provenance).toBe("oauth");
+    expect(oauthBeatsWatch.syncTrust?.tier).toBe("verified_oauth");
+  });
+
+  it("blocks manual workout override when a watch snapshot owns activeMinutes/workoutCount and marks watch+manual gap-fill as hybrid", () => {
+    const res = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [
+        makeSnapshot({
+          idempotencyKey: "k-watch-lock",
+          source: "health_connect",
+          provenance: "watch",
+          steps: 8000,
+          activeMinutes: 30,
+          workoutCount: 0,
+        }),
+      ],
+      workouts: [
+        {
+          idempotencyKey: "w-manual",
+          externalId: "w-manual",
+          userId: "u-alice",
+          source: "manual",
+          type: "run",
+          startedAt: "2026-04-06T12:00:00.000Z",
+          durationSec: 3600,
+          provenance: "manual",
+        },
+      ],
+    });
+    expect(res.dailyBreakdowns[0]?.qualifyingWorkoutCount).toBe(0);
+    expect(res.syncTrust?.patchedDays).toBe(0);
+    expect(res.syncTrust?.watchDays).toBe(1);
+
+    const hybrid = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [
+        makeSnapshot({
+          idempotencyKey: "k-watch-day",
+          source: "apple_healthkit",
+          provenance: "watch",
+          localDate: "2026-04-06",
+          steps: 9000,
+          activeMinutes: 35,
+        }),
+        makeSnapshot({
+          idempotencyKey: "k-manual-gap",
+          source: "manual",
+          provenance: "manual",
+          localDate: "2026-04-07",
+          steps: 8000,
+          activeMinutes: 25,
+        }),
+      ],
+    });
+    expect(hybrid.syncTrust?.tier).toBe("hybrid");
+    expect(hybrid.syncTrust?.watchDays).toBe(1);
+    expect(hybrid.syncTrust?.manualDays).toBe(1);
+  });
+
+  it("preserves higher watch activeMinutes and zone2Minutes when OAuth workouts are shorter, upgrades when OAuth is higher, and overrides manual", () => {
+    const oauthShorter = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [
+        makeSnapshot({
+          idempotencyKey: "k-watch-dual",
+          source: "apple_healthkit",
+          provenance: "watch",
+          steps: 10000,
+          activeMinutes: 55,
+          zone2Minutes: 35,
+          workoutCount: 0,
+        }),
+      ],
+      workouts: [
+        {
+          idempotencyKey: "w-strava-short",
+          externalId: "w-strava-short",
+          userId: "u-alice",
+          source: "strava",
+          type: "run",
+          startedAt: "2026-04-06T14:00:00.000Z",
+          durationSec: 1800, // 30m < 55m
+          zone2Minutes: 20, // 20m < 35m
+          provenance: "oauth",
+        },
+      ],
+    });
+    expect(oauthShorter.dailyBreakdowns[0]?.activeMinutes).toBe(55);
+    expect(oauthShorter.dailyBreakdowns[0]?.fieldProvenance?.activeMinutes).toBe("watch");
+    expect(oauthShorter.dailyBreakdowns[0]?.zone2Minutes).toBe(35);
+    expect(oauthShorter.dailyBreakdowns[0]?.fieldProvenance?.zone2Minutes).toBe("watch");
+
+    const oauthLonger = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [
+        makeSnapshot({
+          idempotencyKey: "k-watch-dual-2",
+          source: "apple_healthkit",
+          provenance: "watch",
+          steps: 10000,
+          activeMinutes: 30,
+          zone2Minutes: 15,
+          workoutCount: 0,
+        }),
+      ],
+      workouts: [
+        {
+          idempotencyKey: "w-strava-long",
+          externalId: "w-strava-long",
+          userId: "u-alice",
+          source: "strava",
+          type: "ride",
+          startedAt: "2026-04-06T14:00:00.000Z",
+          durationSec: 3900, // 65m > 30m
+          zone2Minutes: 40, // 40m > 15m
+          provenance: "oauth",
+        },
+      ],
+    });
+    expect(oauthLonger.dailyBreakdowns[0]?.activeMinutes).toBe(65);
+    expect(oauthLonger.dailyBreakdowns[0]?.fieldProvenance?.activeMinutes).toBe("oauth");
+    expect(oauthLonger.dailyBreakdowns[0]?.zone2Minutes).toBe(40);
+    expect(oauthLonger.dailyBreakdowns[0]?.fieldProvenance?.zone2Minutes).toBe("oauth");
+
+    const oauthOverridesManual = scoreUserWeek({
+      userId: "u-alice",
+      window: week1,
+      timeZone: "UTC",
+      snapshots: [
+        makeSnapshot({
+          idempotencyKey: "k-manual-cheat",
+          source: "manual",
+          provenance: "manual",
+          steps: 5000,
+          activeMinutes: 90,
+          zone2Minutes: 60,
+          workoutCount: 0,
+        }),
+      ],
+      workouts: [
+        {
+          idempotencyKey: "w-strava-truth",
+          externalId: "w-strava-truth",
+          userId: "u-alice",
+          source: "strava",
+          type: "run",
+          startedAt: "2026-04-06T14:00:00.000Z",
+          durationSec: 1800,
+          zone2Minutes: 20,
+          provenance: "oauth",
+        },
+      ],
+    });
+    expect(oauthOverridesManual.dailyBreakdowns[0]?.activeMinutes).toBe(30);
+    expect(oauthOverridesManual.dailyBreakdowns[0]?.fieldProvenance?.activeMinutes).toBe("oauth");
+    expect(oauthOverridesManual.dailyBreakdowns[0]?.zone2Minutes).toBe(20);
+    expect(oauthOverridesManual.dailyBreakdowns[0]?.fieldProvenance?.zone2Minutes).toBe("oauth");
+  });
+});

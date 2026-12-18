@@ -1667,7 +1667,7 @@ export function AllyAndSyncView({
           };
 
           const provBadge = (prov: string) => {
-            if (prov === "shortcut" || prov === "oauth") {
+            if (prov === "watch" || prov === "shortcut" || prov === "oauth") {
               return { cls: "stamp stamp-turf", label: "Watch" };
             }
             if (prov === "manual") {
