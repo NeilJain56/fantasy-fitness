@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestones:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & `club.fantasyfitness.app` Migration (`in progress`) · Milestone 9 — Standalone Broadcast Marketing Front-Site (`in progress` — Slice 02/02)
-- **Latest Production Release:** Milestone 7 (`PR #26`–`#29`, `9bac53b`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`), deploying standalone marketing site `fantasy-fitness-site` in Milestone 9
+- **Active Milestones:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & `club.fantasyfitness.app` Migration (`in progress`)
+- **Latest Production Release:** Milestone 7 app (`PR #26`–`#29`, `9bac53b`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`) · Milestone 9 standalone marketing site `fantasy-fitness-site` (`PR #30`, `PR #32`, `6207248`) live at `https://get-fantasy-fitness.cloud.run`
 
 ---
 
@@ -66,7 +66,8 @@
 - [x] Add broadcast-styled public frontsite (`apps/web/frontsite.html`), host-based routing & strict exact-origin CORS (`apps/api/src/server.ts`), and updated web/share-card defaults
 - [ ] Complete 1-click Cloudflare Registrar checkout for `fantasyfitness.club` (`$15.20/yr` standard), attach 4 Workers Custom Domains, flip `PUBLIC_BASE_URL=https://app.fantasyfitness.club`, and verify live multi-domain browser QA
 
-## Milestone 9: Standalone Broadcast Marketing Front-Site (`in progress` — PR #30 + Slice 02)
+## Milestone 9: Standalone Broadcast Marketing Front-Site (`done` — PR #30 & #32)
 
 - [x] `stack/marketing-site/01-deep-links-and-marketing-foundation` (PR #30 `9562c54`): `ADR-0004`, `docs/specs/marketing-frontsite.md`, `apps/web` `?tab=` deep-link support, zero-runtime-dependency `apps/marketing/` scaffold, `marketing-helpers.ts` (invite parser + real scoring calculator), hardened `server.mjs`, two-way `.gcloudignore` isolation (`3/3 APPROVE`)
-- [x] `stack/marketing-site/02-broadcast-frontsite-and-user-testing`: `activeDaysPerWeek` calculator hardening, dot-segment `404` defense-in-depth, full Broadcast editorial front-site (`apps/marketing/`), SSR + Anti-AI-Slop contract tests (`197` tests), desktop/tablet/mobile `browser` QA, 4-round 5-Persona User Testing Swarm (`4/4 APPROVE`, pending Cloud Run deploy)
+- [x] `stack/marketing-site/02-broadcast-frontsite-and-user-testing` (PR #32 `6207248`): `activeDaysPerWeek` calculator hardening, dot-segment `404` defense-in-depth, full Broadcast editorial front-site (`apps/marketing/`), SSR + Anti-AI-Slop contract tests (`197` tests), desktop/tablet/mobile `browser` QA, 4-round 5-Persona User Testing Swarm (`4/4 APPROVE`), live cross-site E2E passed
+- [x] Deployed separately on Google Cloud Run as `fantasy-fitness-site` at **`https://get-fantasy-fitness.cloud.run`**, pointing to `https://fantasy-fitness.cloud.run` (`join-fantasy-fitness.cloud.run` was rejected because `join` is prohibited in `.cloud.run` subdomains; switchable later via `APP_BASE_URL=https://app.fantasyfitness.club` with zero rebuild)
