@@ -1456,7 +1456,7 @@ export function AllyAndSyncView({
 
             const ledgerEntries = resolvePersonalLedgerRows({
               snapshots: isDemoLedgerView ? fallbackDemoRows : personalMetrics,
-              workouts: personalWorkouts,
+              workouts: isDemoLedgerView ? [] : personalWorkouts,
               timeZone: ledgerTimeZone,
               fallbackWorkoutCounts: isDemoLedgerView ? fallbackWorkoutCountByDate : undefined,
               maxDays: 7,

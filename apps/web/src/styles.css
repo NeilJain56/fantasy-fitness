@@ -1699,11 +1699,6 @@ table.data-table tbody tr.row-clickable:hover td {
   outline-offset: 2px;
 }
 
-.watch-tab[aria-selected="true"]:focus-visible {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
-}
-
 .danger-zone {
   margin-top: 14px;
   padding: 14px;
