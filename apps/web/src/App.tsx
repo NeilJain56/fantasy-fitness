@@ -4,11 +4,12 @@ import {
   type ScoringRuleset,
 } from "@fantasy-fitness/scoring-engine";
 import { onAuthStateChanged } from "firebase/auth";
-import { Activity, Award, LogIn, LogOut, RotateCcw, Shield, Trophy, Watch } from "lucide-react";
+import { Award, LogIn, LogOut, RotateCcw, Shield, Trophy, Watch } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllyAndSyncView } from "./components/AllyAndSyncView.js";
 import { LeaguesView } from "./components/LeaguesView.js";
 import { MatchupView } from "./components/MatchupView.js";
+import { ScoreboardTicker } from "./components/ScoreboardTicker.js";
 import { StandingsView } from "./components/StandingsView.js";
 import {
   createPrivateLeague,
@@ -64,9 +65,9 @@ import type {
 
 const TABS: { id: AppTab; label: string; mobileLabel: string }[] = [
   { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
-  { id: "ally-sync", label: "Ally & Sync", mobileLabel: "Ally/Sync" },
-  { id: "standings", label: "Standings & Playoffs", mobileLabel: "Standings" },
-  { id: "leagues", label: "Leagues & Rules", mobileLabel: "Leagues" },
+  { id: "ally-sync", label: "Roster & Sync", mobileLabel: "Roster" },
+  { id: "standings", label: "Standings", mobileLabel: "Standings" },
+  { id: "leagues", label: "League", mobileLabel: "League" },
 ];
 
 export function App() {
@@ -660,10 +661,24 @@ export function App() {
       <header className="top-header">
         <div className="header-inner">
           <div className="brand-group">
-            <div className="brand-badge">
-              <Activity size={20} color="#ffffff" aria-hidden="true" />
+            <div className="brand-crest">
+              <svg width="34" height="34" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <path
+                  d="M32 6L54 14V30C54 44.2 44.6 54.4 32 59C19.4 54.4 10 44.2 10 30V14L32 6Z"
+                  fill="#1D2025"
+                  stroke="#CC0000"
+                  strokeWidth="3.5"
+                />
+                <path
+                  d="M19 34H25.5L29.5 22L35 42L39 30H45"
+                  stroke="#FFFFFF"
+                  strokeWidth="3.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </div>
-            <div>
+            <div className="brand-text">
               <h1 className="brand-title">Fantasy Fitness</h1>
               <p className="brand-sub">{effectiveDetail.league.name}</p>
             </div>
@@ -674,7 +689,7 @@ export function App() {
               <button
                 key={t.id}
                 type="button"
-                className="nav-pill"
+                className="nav-tab"
                 aria-current={activeTab === t.id ? "page" : undefined}
                 onClick={() => setActiveTab(t.id)}
               >
@@ -685,7 +700,7 @@ export function App() {
 
           <div className="header-actions">
             {!isLiveAuthenticated ? (
-              <button type="button" className="btn btn-secondary btn-sm" onClick={handleResetDemo}>
+              <button type="button" className="btn btn-dark btn-sm" onClick={handleResetDemo}>
                 <RotateCcw size={14} aria-hidden="true" />
                 Reset Demo
               </button>
@@ -694,7 +709,7 @@ export function App() {
             {session ? (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-dark btn-sm"
                 onClick={() => void handleSignOut()}
               >
                 <LogOut size={14} aria-hidden="true" />
@@ -703,7 +718,7 @@ export function App() {
             ) : (
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className="btn btn-red btn-sm"
                 disabled={busy}
                 onClick={() => void handleSignIn()}
               >
@@ -715,17 +730,27 @@ export function App() {
         </div>
 
         {!isLiveAuthenticated ? (
-          <div className="demo-banner">
-            <div className="demo-banner-inner">
+          <div className="demo-strip">
+            <div className="demo-strip-inner">
+              <span className="stamp-demo">DEMO</span>
               <span>
-                <strong>Interactive Demo Mode</strong> · Instant 16-week sportsbook sandbox. Sign in
-                with Google to save private leagues and connect Apple Watch Shortcuts.
+                Interactive 16-week sandbox · Sign in with Google above to save private leagues and
+                sync Watch data.
               </span>
-              <span className="badge badge-sky">DEMO SANDBOX</span>
             </div>
           </div>
         ) : null}
       </header>
+
+      <ScoreboardTicker
+        selectedWeek={selectedWeek}
+        totalWeeks={effectiveDetail.league.totalWeeks}
+        matchupsData={effectiveMatchups}
+        memberProfiles={effectiveDetail.league.memberProfiles}
+        currentUserId={currentUserId}
+        onSelectWeek={(w) => void handleSelectWeek(w)}
+        onJumpToMatchup={() => setActiveTab("matchup")}
+      />
 
       <main className="main-container">
         {bannerError ? (
@@ -754,6 +779,7 @@ export function App() {
           <MatchupView
             detail={effectiveDetail}
             matchupsData={effectiveMatchups}
+            standingsData={effectiveStandings}
             selectedWeek={selectedWeek}
             onSelectWeek={(w) => void handleSelectWeek(w)}
             currentUserId={currentUserId}

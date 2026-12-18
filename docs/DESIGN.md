@@ -15,7 +15,7 @@ Every view must feel like an **official league broadcast command center**, never
 
 ## 2. Color System (Broadcast Light Canvas + Obsidian Chrome)
 
-All colors below are canonical target tokens to be implemented and maintained in [`apps/web/src/styles.css`](../apps/web/src/styles.css).
+All colors below are canonical tokens implemented and maintained in [`apps/web/src/styles.css`](../apps/web/src/styles.css).
 
 ### Topbar & Broadcast Module Chrome (Dark Anchors)
 | Token | Hex | Role |

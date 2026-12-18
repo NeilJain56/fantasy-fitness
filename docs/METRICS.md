@@ -25,6 +25,8 @@ Maintained by the **Metrics & Workflow Retro Team** ([`metrics-analyst`](../.age
 | 2026-12-17 | PR #14 (`stack/mvp/04-leagues-rules`) | Stack 4/5 | 1 | 3 | Yes | No | Private leagues, revocable invites, atomic versioned rulesets, playoff Ally Flex locks, `firestore.rules` (`5/5`), simulator isolation; 73 tests (`23e5bf8`) |
 | 2026-12-18 | PR #15 (`stack/mvp/05-web-mvp-deploy`) | Stack 5/5 | 2 | 2 | Yes | No | ESPN dark broadcast React/Vite PWA, static SPA serving with path/symlink guards; interactive `browser` QA + API contract audit caught live standings `isFinal`, Ally pick persistence, and `startedAt` payload; 80 tests (`62e1635`) |
 | 2026-12-18 | PR #16 (`chore/cloud-run-gcloudignore`) | Single PR | 1 | — | Yes | No | Cloud Run `--no-build` packaging exclusions & Firebase config runtime bundling (`d03e486`) |
+| 2026-12-18 | PR #17 (`feat/design-team-and-spec`) | Single PR | 1 | 2 | Yes | No | Added Broadcast Design Team (`design-director`, `design-studio`, `reviewer-design` lens) & `docs/DESIGN.md` (`e5bd146`) |
+| 2026-12-18 | `feat/fantasy-football-ui-revamp` | Single PR | 2 | 1 | Pending | No | Official ESPN Fantasy Football UI revamp (`#EDEFF2` canvas, `#121316` chrome, `#CC0000` accent, self-hosted Barlow Condensed/Inter, `ScoreboardTicker`, `TeamShield`, symmetrical box score); `browser` QA caught unused Inter-500 403 & mobile shield/cutoff polish; 84 tests |
 
 ---
 

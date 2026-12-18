@@ -1,16 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <title>Fantasy Fitness Shield</title>
-  <rect width="64" height="64" rx="14" fill="#090d16" />
+  <title>Fantasy Fitness League Crest</title>
+  <rect width="64" height="64" rx="10" fill="#121316" />
+  <rect x="0" y="0" width="64" height="5" fill="#CC0000" />
   <path
-    d="M32 8L52 16V30C52 43.2 43.4 52.8 32 57C20.6 52.8 12 43.2 12 30V16L32 8Z"
-    fill="#111827"
-    stroke="#e11d48"
-    stroke-width="3"
+    d="M32 10L51 17V31C51 43.2 42.8 52.2 32 56C21.2 52.2 13 43.2 13 31V17L32 10Z"
+    fill="#1D2025"
+    stroke="#CC0000"
+    stroke-width="2.75"
   />
   <path
-    d="M19 34H25L29 22L35 42L39 30H45"
-    stroke="#10b981"
-    stroke-width="3.5"
+    d="M20 34H26L29.5 23L34.5 41L38.5 30H44"
+    stroke="#FFFFFF"
+    stroke-width="3.25"
     stroke-linecap="round"
     stroke-linejoin="round"
   />
