@@ -10,6 +10,9 @@ export default defineConfig({
       "@fantasy-fitness/connectors/import-parser": fileURLToPath(
         new URL("./packages/connectors/src/import-parser.ts", import.meta.url),
       ),
+      "@fantasy-fitness/connectors/native-health": fileURLToPath(
+        new URL("./packages/connectors/src/native-health.ts", import.meta.url),
+      ),
       "@fantasy-fitness/connectors": fileURLToPath(
         new URL("./packages/connectors/src/index.ts", import.meta.url),
       ),

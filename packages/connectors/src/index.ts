@@ -5,7 +5,14 @@ import type {
 } from "@fantasy-fitness/scoring-engine";
 
 export type WearableSource =
-  "apple_shortcut" | "health_auto_export" | "manual" | "simulator" | "fitbit" | "strava";
+  | "apple_healthkit"
+  | "health_connect"
+  | "apple_shortcut"
+  | "health_auto_export"
+  | "manual"
+  | "simulator"
+  | "fitbit"
+  | "strava";
 
 export interface ConnectorContext {
   userId: string;
@@ -48,6 +55,23 @@ export {
 } from "./import-parser.js";
 export { buildDailySnapshotKey, buildWorkoutKey, hashSecretToken } from "./keys.js";
 export { ManualConnector } from "./manual.js";
+export { AppleHealthKitConnector, HealthConnectConnector } from "./native-connectors.js";
+export {
+  type NativeHealthDayPayload,
+  type NativeHealthEntryMetadata,
+  type NativeHealthExerciseBucket,
+  type NativeHealthIngestBatch,
+  type NativeHealthQuantitySample,
+  type NativeHealthRawData,
+  type NativeHealthSleepSample,
+  type NativeHealthSource,
+  type NativeHealthStepBucket,
+  type NativeHealthWorkoutPayload,
+  type NativeHealthWorkoutSample,
+  type NormalizeNativeHealthOptions,
+  type NormalizeNativeHealthResult,
+  normalizeNativeHealthSamples,
+} from "./native-health.js";
 export {
   type DemoArchetype,
   type GenerateDemoWeekInput,

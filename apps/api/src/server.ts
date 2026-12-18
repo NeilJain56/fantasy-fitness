@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname, extname, posix, resolve, sep } from "node:path";
+import { dirname, extname, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_SCORING_RULESET } from "@fantasy-fitness/scoring-engine";
 import type { AuthVerifier } from "./auth.js";
@@ -90,27 +90,65 @@ function tryServeStaticAsset(
   if (candidate !== rootDir && !candidate.startsWith(rootDir + sep)) {
     throw new HttpError(400, "INVALID_PATH", "Invalid request path.");
   }
+  const canonicalPath =
+    candidate === rootDir ? "/" : `/${relative(rootDir, candidate).split(sep).join("/")}`;
+  if (
+    canonicalPath === "/healthz" ||
+    canonicalPath === "/api" ||
+    canonicalPath.startsWith("/api/")
+  ) {
+    return false;
+  }
+
+  const isWellKnownJsonPath = (p: string): boolean =>
+    p === "/.well-known/apple-app-site-association" || p === "/.well-known/assetlinks.json";
 
   if (candidate !== rootDir && existsSync(candidate)) {
     const realCandidate = realpathSync(candidate);
     if (realCandidate !== realRoot && !realCandidate.startsWith(realRoot + sep)) {
       throw new HttpError(400, "INVALID_PATH", "Invalid request path.");
     }
+    const canonicalRealPath =
+      realCandidate === realRoot
+        ? "/"
+        : `/${relative(realRoot, realCandidate).split(sep).join("/")}`;
     if (statSync(realCandidate).isFile()) {
       const isIndexHtml =
-        decodedPath === "/index.html" || realCandidate === resolve(realRoot, "index.html");
+        canonicalPath === "/index.html" ||
+        canonicalRealPath === "/index.html" ||
+        realCandidate === resolve(realRoot, "index.html");
       const cacheControl = isIndexHtml
         ? "no-cache"
-        : decodedPath.startsWith("/assets/")
+        : canonicalPath.startsWith("/assets/") || canonicalRealPath.startsWith("/assets/")
           ? "public, max-age=31536000, immutable"
           : "public, max-age=300";
+      if (isWellKnownJsonPath(canonicalPath) || isWellKnownJsonPath(canonicalRealPath)) {
+        const content = readFileSync(realCandidate);
+        res.writeHead(200, {
+          "content-type": "application/json; charset=utf-8",
+          "content-length": String(content.byteLength),
+          "cache-control": cacheControl,
+          "x-content-type-options": "nosniff",
+        });
+        if (method === "HEAD") {
+          res.end();
+        } else {
+          res.end(content);
+        }
+        return true;
+      }
       sendStaticFile(res, realCandidate, method, cacheControl);
       return true;
     }
   }
 
+  // Never fall back missing /.well-known/* files (e.g., apple-app-site-association) to SPA index.html.
+  if (canonicalPath === "/.well-known" || canonicalPath.startsWith("/.well-known/")) {
+    return false;
+  }
+
   // Only extensionless non-API routes fall back to index.html for SPA client routing.
-  if (posix.extname(decodedPath) !== "") {
+  if (posix.extname(canonicalPath) !== "") {
     return false;
   }
 
@@ -149,6 +187,131 @@ function sanitizeAppleShortcutUrl(raw: string | undefined): string | null {
   return APPLE_SHORTCUT_URL_REGEX.test(trimmed) ? trimmed : null;
 }
 
+function sanitizeOptionalHttpsUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username !== "" || parsed.password !== "") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+const BASE_NATIVE_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
+const DEV_VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+
+function normalizeAllowedOrigin(raw: string, allowHttp: boolean): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.includes("*")) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== "https:" &&
+      parsed.protocol !== "capacitor:" &&
+      !(allowHttp && parsed.protocol === "http:")
+    ) {
+      return null;
+    }
+    if (parsed.username !== "" || parsed.password !== "") return null;
+    if (parsed.protocol === "capacitor:") {
+      return parsed.hostname ? `capacitor://${parsed.hostname}` : null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function buildAllowedCorsOrigins(env: NodeJS.ProcessEnv): Set<string> {
+  const allowed = new Set<string>(BASE_NATIVE_ORIGINS);
+  const allowHttp = !env.K_SERVICE;
+  if (allowHttp) {
+    for (const devOrigin of DEV_VITE_ORIGINS) {
+      allowed.add(devOrigin);
+    }
+  }
+  if (env.PUBLIC_BASE_URL) {
+    const normalized = normalizeAllowedOrigin(env.PUBLIC_BASE_URL, allowHttp);
+    if (normalized) allowed.add(normalized);
+  }
+  if (env.CORS_ALLOWED_ORIGINS) {
+    for (const part of env.CORS_ALLOWED_ORIGINS.split(",")) {
+      const normalized = normalizeAllowedOrigin(part, allowHttp);
+      if (normalized) allowed.add(normalized);
+    }
+  }
+  return allowed;
+}
+
+const PRIVACY_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy — Fantasy Fitness</title>
+    <style>
+      :root { color-scheme: light; }
+      body {
+        margin: 0;
+        background: #f5f5f5;
+        color: #15171a;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.55;
+      }
+      header {
+        background: #15171a;
+        color: #ffffff;
+        padding: 16px 24px;
+        border-bottom: 3px solid #cc0000;
+      }
+      header strong { font-size: 16px; letter-spacing: 0.04em; text-transform: uppercase; }
+      main {
+        max-width: 760px;
+        margin: 24px auto;
+        background: #ffffff;
+        border: 1px solid #d9dce0;
+        border-radius: 6px;
+        padding: 28px;
+      }
+      h1 { margin: 0 0 8px; font-size: 26px; }
+      h2 { margin: 24px 0 8px; font-size: 18px; border-bottom: 1px solid #e6e8ec; padding-bottom: 4px; }
+      p, li { font-size: 15px; color: #2b2f36; }
+      .meta { font-size: 13px; color: #5c6370; margin-bottom: 20px; }
+      a { color: #cc0000; text-decoration: none; font-weight: 600; }
+      a:hover { text-decoration: underline; }
+      @media (max-width: 640px) { main { margin: 12px; padding: 20px; } }
+    </style>
+  </head>
+  <body>
+    <header><strong>Fantasy Fitness</strong></header>
+    <main>
+      <h1>Privacy Policy &amp; Health Data Limited Use</h1>
+      <p class="meta">Effective date: December 18, 2026 &middot; Applies to the Fantasy Fitness web app, iOS app (Apple HealthKit), and Android app (Google Health Connect).</p>
+      <p>Fantasy Fitness helps private friend leagues compete fairly in weekly head-to-head fitness matchups using metrics synced from your wearable (Apple Watch, Garmin, or Pixel Watch).</p>
+      <h2>Health &amp; Fitness Data We Read</h2>
+      <ul>
+        <li><strong>Daily steps, sleep duration (asleep stages only), active/exercise minutes, and workout sessions</strong> to compute weekly matchup scores.</li>
+        <li><strong>Heart-rate samples during workouts or daily readings</strong> solely to compute capped Zone 2 aerobic minutes.</li>
+        <li><strong>Optional resting heart rate and VO2 Max</strong> solely to calculate personal cardio trend bonuses.</li>
+        <li>We <strong>do not</strong> request write access to Apple HealthKit or Google Health Connect.</li>
+      </ul>
+      <h2>Apple HealthKit Commitment</h2>
+      <p>Data read from Apple HealthKit is used exclusively to power your Fantasy Fitness scores inside leagues you choose to join. We never use HealthKit data for advertising, marketing, or analytics profiling, and we never sell or transfer HealthKit data to third-party data brokers.</p>
+      <h2>Google Health Connect Limited Use</h2>
+      <p>Fantasy Fitness's use and transfer of information received from Health Connect adheres to the Health Connect Permissions policy, including the Limited Use requirements. Health Connect data is used strictly to provide user-facing fantasy league scoring, weekly matchup breakdowns, and optional Ally Flex metric picks that you explicitly join.</p>
+      <h2>What League Members Can See</h2>
+      <p>Only members inside your private league can see your weekly category totals and matchup score. Raw minute-by-minute heart-rate samples remain on your device and are never uploaded to our servers; only aggregated daily totals and summarized workout durations are synced.</p>
+      <h2>Data Retention &amp; Permanent Deletion</h2>
+      <p>Your synced health metrics and workout summaries are retained only while your account is active, until you delete them. You can revoke watch access at any time in Apple Health (iOS Settings &rarr; Privacy &amp; Security &rarr; Health) or Google Health Connect settings. To permanently erase all stored metrics, workouts, sync tokens, and OAuth connections from our servers, use the <strong>Delete My Health Data</strong> action inside the Sync tab (or send an authenticated <code>DELETE /api/me/data</code> request).</p>
+      <h2>Back to App</h2>
+      <p><a href="/">Return to Fantasy Fitness &rarr;</a></p>
+    </main>
+  </body>
+</html>`;
+
 export function resolveServerListenConfig(env: NodeJS.ProcessEnv): ServerListenConfig {
   const rawPort = env.PORT;
   let port = 8080;
@@ -174,12 +337,58 @@ export function createAppServer(options: AppServerOptions = {}): Server {
   const firebaseConfig = options.firebaseConfig ?? { enabled: false, publicConfig: null };
   const staticDir = options.staticDir ?? null;
   const serverEnv = options.env ?? process.env;
+  const allowedCorsOrigins = buildAllowedCorsOrigins(serverEnv);
 
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
       const method = req.method ?? "GET";
-      const parsedUrl = new URL(req.url ?? "/", "http://localhost");
+      const rawOrigin = req.headers.origin;
+      const originHeader = typeof rawOrigin === "string" ? rawOrigin : undefined;
+      const allowedOrigin =
+        originHeader !== undefined && allowedCorsOrigins.has(originHeader) ? originHeader : null;
+
+      res.setHeader("vary", "Origin");
+      if (allowedOrigin !== null) {
+        res.setHeader("access-control-allow-origin", allowedOrigin);
+      }
+
+      if (method === "OPTIONS") {
+        if (allowedOrigin !== null) {
+          res.writeHead(204, {
+            "access-control-allow-origin": allowedOrigin,
+            "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+            "access-control-allow-headers": "Authorization, Content-Type",
+            "access-control-max-age": "600",
+          });
+          res.end();
+          return;
+        }
+        sendJson(res, 403, { error: "Origin not allowed", code: "CORS_ORIGIN_FORBIDDEN" });
+        return;
+      }
+
+      const rawReqUrl = req.url ?? "/";
+      const safeReqUrl = rawReqUrl.startsWith("//")
+        ? `/${rawReqUrl.replace(/^\/+/, "")}`
+        : rawReqUrl;
+      const parsedUrl = new URL(safeReqUrl, "http://localhost");
       const pathname = parsedUrl.pathname;
+
+      if ((method === "GET" || method === "HEAD") && pathname === "/privacy") {
+        const body = Buffer.from(PRIVACY_HTML, "utf8");
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "content-length": String(body.byteLength),
+          "cache-control": "public, max-age=300",
+          "x-content-type-options": "nosniff",
+        });
+        if (method === "HEAD") {
+          res.end();
+          return;
+        }
+        res.end(body);
+        return;
+      }
 
       if (method === "GET" && pathname === "/healthz") {
         sendJson(res, 200, {
@@ -199,6 +408,10 @@ export function createAppServer(options: AppServerOptions = {}): Server {
             appleWatchShortcuts: true,
             appleShortcutUrl: sanitizeAppleShortcutUrl(serverEnv.PUBLIC_APPLE_SHORTCUT_URL),
             oauth: resolveOAuthFeatureFlags(serverEnv),
+            mobileApps: {
+              iosAppUrl: sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_IOS_APP_URL),
+              androidAppUrl: sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_ANDROID_APP_URL),
+            },
           },
         });
         return;

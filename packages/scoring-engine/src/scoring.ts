@@ -22,7 +22,8 @@ import {
 } from "./types.js";
 
 export const PROVENANCE_PRECEDENCE: Record<Provenance, number> = {
-  oauth: 3,
+  oauth: 4,
+  watch: 3,
   shortcut: 2,
   manual: 1,
   simulator: 0,
@@ -188,7 +189,9 @@ function mergeCandidatesForLocalDate(
   // Only automated Watch/OAuth sources owning activeMinutes > 0 or workoutCount > 0 lock out manual workout overrides.
   const autoOwner = sorted.find(
     (cand) =>
-      (cand.provenance === "oauth" || cand.provenance === "shortcut") &&
+      (cand.provenance === "oauth" ||
+        cand.provenance === "watch" ||
+        cand.provenance === "shortcut") &&
       (cand.activeMinutes > 0 || cand.workoutCount > 0),
   );
   const manualWorkoutBlocked = autoOwner !== undefined;
@@ -595,7 +598,11 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
       ? getShiftedLocalDateInTimeZone(workout.startedAt, effectiveTz, effectiveResetHour)
       : getLocalDateInTimeZone(workout.startedAt, input.timeZone);
 
-    if (workout.provenance === "oauth" || workout.provenance === "shortcut") {
+    if (
+      workout.provenance === "oauth" ||
+      workout.provenance === "watch" ||
+      workout.provenance === "shortcut"
+    ) {
       autoWorkoutDates.add(localDate);
     }
     if (workout.provenance === "oauth") {
@@ -695,16 +702,24 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
         oauthWorkouts.reduce((sum, w) => sum + w.durationSec, 0) / 60,
       );
       const derivedOauthZone2 = oauthWorkouts.reduce((sum, w) => sum + (w.zone2Minutes ?? 0), 0);
+      const isTrustedNonOauthActive =
+        fieldProvenance.activeMinutes === "watch" || fieldProvenance.activeMinutes === "shortcut";
       if (
         derivedOauthMins > 0 &&
-        (activeMinutes === 0 || fieldProvenance.activeMinutes !== "oauth")
+        (isTrustedNonOauthActive
+          ? derivedOauthMins >= activeMinutes
+          : activeMinutes === 0 || fieldProvenance.activeMinutes !== "oauth")
       ) {
         activeMinutes = derivedOauthMins;
         fieldProvenance.activeMinutes = "oauth";
       }
+      const isTrustedNonOauthZone2 =
+        fieldProvenance.zone2Minutes === "watch" || fieldProvenance.zone2Minutes === "shortcut";
       if (
         derivedOauthZone2 > 0 &&
-        (zone2Minutes === 0 || fieldProvenance.zone2Minutes !== "oauth")
+        (isTrustedNonOauthZone2
+          ? derivedOauthZone2 >= zone2Minutes
+          : zone2Minutes === 0 || fieldProvenance.zone2Minutes !== "oauth")
       ) {
         zone2Minutes = derivedOauthZone2;
         fieldProvenance.zone2Minutes = "oauth";
@@ -749,22 +764,23 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
         provenancesPresent.add(w.provenance);
       }
       const hasOauth = provenancesPresent.has("oauth");
+      const hasWatch = provenancesPresent.has("watch");
       const hasShortcut = provenancesPresent.has("shortcut");
       const hasManual = manualPatchedFields.length > 0 || provenancesPresent.has("manual");
       const hasSim = provenancesPresent.has("simulator");
-      if (hasShortcut) {
+      if (hasShortcut || hasWatch) {
         anyShortcutUsed = true;
       }
 
-      if ((hasOauth || hasShortcut || hasSim) && hasManual) {
+      if ((hasOauth || hasWatch || hasShortcut || hasSim) && hasManual) {
         patchedDays += 1;
       } else if (hasOauth && !hasSim) {
         oauthDays += 1;
       } else if (hasOauth && hasSim) {
         patchedDays += 1;
-      } else if (hasShortcut && !hasSim) {
+      } else if ((hasWatch || hasShortcut) && !hasSim) {
         watchDays += 1;
-      } else if (hasShortcut && hasSim) {
+      } else if ((hasWatch || hasShortcut) && hasSim) {
         patchedDays += 1;
       } else if (hasSim) {
         simulatorDays += 1;

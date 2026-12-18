@@ -161,5 +161,156 @@ describe("createAppServer", () => {
     expect(encodedAssetRes.headers.get("cache-control")).toBe(
       "public, max-age=31536000, immutable",
     );
+
+    // Missing /.well-known/apple-app-site-association (including encoded/double-slash variants) must return 404 JSON, NEVER SPA index.html
+    for (const aasaPath of [
+      "/.well-known/apple-app-site-association",
+      "/%2E/.well-known/apple-app-site-association",
+      "//.well-known/apple-app-site-association",
+    ]) {
+      const missingAasaRes = await fetch(`${baseUrl}${aasaPath}`);
+      expect(missingAasaRes.status).toBe(404);
+      expect(missingAasaRes.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    }
+
+    // When present, /.well-known/apple-app-site-association serves application/json even via encoded dot-segments
+    mkdirSync(join(distDir, ".well-known"));
+    writeFileSync(
+      join(distDir, ".well-known", "apple-app-site-association"),
+      JSON.stringify({ applinks: { apps: [], details: [] } }),
+    );
+    for (const aasaPath of [
+      "/.well-known/apple-app-site-association",
+      "/%2E/.well-known/apple-app-site-association",
+      "/assets/..%2F.well-known%2Fapple-app-site-association",
+    ]) {
+      const presentAasaRes = await fetch(`${baseUrl}${aasaPath}`);
+      expect(presentAasaRes.status).toBe(200);
+      expect(presentAasaRes.headers.get("content-type")).toBe("application/json; charset=utf-8");
+      expect(presentAasaRes.headers.get("x-content-type-options")).toBe("nosniff");
+      await expect(presentAasaRes.json()).resolves.toEqual({
+        applinks: { apps: [], details: [] },
+      });
+    }
+  });
+
+  it("enforces strict CORS origins on preflight & error responses, serves unauthenticated /privacy, and exposes mobileApps config", async () => {
+    const startWithEnv = async (env: NodeJS.ProcessEnv): Promise<string> => {
+      const server = createAppServer({ env });
+      servers.push(server);
+      await new Promise<void>((resolve) => {
+        server.listen(0, "127.0.0.1", () => resolve());
+      });
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        throw new Error("Expected TCP address");
+      }
+      return `http://127.0.0.1:${address.port}`;
+    };
+
+    const prodBase = await startWithEnv({
+      K_SERVICE: "fantasy-fitness",
+      PUBLIC_BASE_URL: "https://fantasy-fitness.cloud.run/app",
+      CORS_ALLOWED_ORIGINS:
+        "https://staging.fantasy-fitness.example,http://insecure.example,*,javascript:alert(1)",
+      PUBLIC_IOS_APP_URL: "https://apps.apple.com/app/id1234567890",
+      PUBLIC_ANDROID_APP_URL: "https://user:pass@play.google.com/store/apps/details?id=ff",
+    });
+
+    // Allowed native Capacitor origins & PUBLIC_BASE_URL origin on preflight
+    for (const allowedOrigin of [
+      "capacitor://localhost",
+      "https://localhost",
+      "http://localhost",
+      "https://fantasy-fitness.cloud.run",
+      "https://staging.fantasy-fitness.example",
+    ]) {
+      const preflight = await fetch(`${prodBase}/api/ingest/metrics`, {
+        method: "OPTIONS",
+        headers: { origin: allowedOrigin },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("access-control-allow-origin")).toBe(allowedOrigin);
+      expect(preflight.headers.get("access-control-allow-origin")).not.toBe("*");
+      expect(preflight.headers.get("access-control-allow-credentials")).toBeNull();
+      expect(preflight.headers.get("access-control-allow-headers")).toContain("Authorization");
+      expect(preflight.headers.get("access-control-allow-headers")).toContain("Content-Type");
+      expect(preflight.headers.get("access-control-allow-methods")).toContain("POST");
+      expect(preflight.headers.get("vary")).toBe("Origin");
+    }
+
+    // Disallowed origins, wildcard/scheme injections, prod http: origins, and Vite localhost on Cloud Run receive 403 without ACAO
+    for (const blockedOrigin of [
+      "https://evil.example",
+      "http://localhost:5173",
+      "http://insecure.example",
+      "*",
+      "javascript:alert(1)",
+      "null",
+    ]) {
+      const blocked = await fetch(`${prodBase}/api/ingest/metrics`, {
+        method: "OPTIONS",
+        headers: { origin: blockedOrigin },
+      });
+      expect(blocked.status).toBe(403);
+      expect(blocked.headers.get("access-control-allow-origin")).toBeNull();
+      expect(blocked.headers.get("vary")).toBe("Origin");
+    }
+
+    // CORS headers are also emitted on HttpError / JSON error responses (e.g., 401/404) for native origins
+    const errRes = await fetch(`${prodBase}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { origin: "capacitor://localhost", "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(errRes.status).toBe(401);
+    expect(errRes.headers.get("access-control-allow-origin")).toBe("capacitor://localhost");
+    expect(errRes.headers.get("vary")).toBe("Origin");
+
+    const blockedErrRes = await fetch(`${prodBase}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { origin: "https://evil.example", "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(blockedErrRes.status).toBe(401);
+    expect(blockedErrRes.headers.get("access-control-allow-origin")).toBeNull();
+    expect(blockedErrRes.headers.get("vary")).toBe("Origin");
+
+    // Unauthenticated GET /privacy returns HTML mentioning Apple HealthKit, Health Connect Limited Use, retention, and deletion
+    const privacyRes = await fetch(`${prodBase}/privacy`);
+    expect(privacyRes.status).toBe(200);
+    expect(privacyRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(privacyRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(privacyRes.headers.get("vary")).toBe("Origin");
+    const privacyHtml = await privacyRes.text();
+    expect(privacyHtml).toContain("Apple HealthKit");
+    expect(privacyHtml).toContain("Health Connect");
+    expect(privacyHtml).toContain("Limited Use");
+    expect(privacyHtml).toContain("DELETE /api/me/data");
+    expect(privacyHtml).toContain("retained only while your account is active");
+
+    const privacyHead = await fetch(`${prodBase}/privacy`, { method: "HEAD" });
+    expect(privacyHead.status).toBe(200);
+    expect(await privacyHead.text()).toBe("");
+
+    // features.mobileApps exposes validated https links and rejects credentialed or non-https URLs
+    const configRes = await fetch(`${prodBase}/api/config/public`);
+    expect(configRes.status).toBe(200);
+    const configJson = (await configRes.json()) as {
+      features: { mobileApps: { iosAppUrl: string | null; androidAppUrl: string | null } };
+    };
+    expect(configJson.features.mobileApps).toEqual({
+      iosAppUrl: "https://apps.apple.com/app/id1234567890",
+      androidAppUrl: null,
+    });
+
+    // Local non-Cloud-Run server allows Vite dev origin http://localhost:5173
+    const devBase = await startWithEnv({});
+    const devPreflight = await fetch(`${devBase}/api/config/public`, {
+      method: "OPTIONS",
+      headers: { origin: "http://localhost:5173" },
+    });
+    expect(devPreflight.status).toBe(204);
+    expect(devPreflight.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
   });
 });

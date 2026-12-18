@@ -5,6 +5,7 @@ import type {
   ScheduledWeek,
   ScoringPresetId,
   ScoringRuleset,
+  WeekWindow,
   WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
 
@@ -274,6 +275,7 @@ export interface AppStore {
     nowUtcIso: string,
     options?: { provenance?: Provenance },
   ): Promise<IngestLockReason | null>;
+  listFinalizedMemberWindows(userId: string, nowUtcIso: string): Promise<WeekWindow[]>;
 
   createIngestToken(record: IngestTokenRecord): Promise<void>;
   listIngestTokens(userId: string): Promise<IngestTokenRecord[]>;

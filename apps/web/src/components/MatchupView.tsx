@@ -103,14 +103,16 @@ function statusStampClass(status: string): string {
 }
 
 function provenanceStampClass(provenance: string | null): string {
-  if (provenance === "shortcut" || provenance === "oauth") return "stamp stamp-turf";
+  if (provenance === "watch" || provenance === "shortcut" || provenance === "oauth") {
+    return "stamp stamp-turf";
+  }
   if (provenance === "manual") return "stamp stamp-correcting";
   if (provenance === "simulator") return "stamp stamp-navy";
   return "stamp stamp-upcoming";
 }
 
 function provenanceLabel(provenance: string | null): string {
-  if (provenance === "shortcut") return "Watch";
+  if (provenance === "watch" || provenance === "shortcut") return "Watch";
   if (provenance === "oauth") return "Synced";
   if (provenance === "manual") return "Manual";
   if (provenance === "simulator") return "Demo";

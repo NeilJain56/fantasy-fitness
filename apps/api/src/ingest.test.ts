@@ -1,4 +1,5 @@
 import type { AddressInfo } from "node:net";
+import { buildWorkoutKey } from "@fantasy-fitness/connectors";
 import { buildSeasonWeeks } from "@fantasy-fitness/scoring-engine";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AuthVerifier } from "./auth.js";
@@ -1104,5 +1105,225 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
         "2026-04-08T00:05:00.000Z",
       ),
     ).toBe("ok");
+  });
+
+  it("enforces wearable-only 403 for native sources under JWT, ingests watch provenance under ff_sync_, skips finalized locked dates on rolling sync, and caps/rotates tokens at 10", async () => {
+    const store = new InMemoryAppStore();
+    store.setUserWeekWindows(
+      "u-alice",
+      buildSeasonWeeks({
+        seasonStartDate: "2026-04-06",
+        totalWeeks: 4,
+        timeZone: "UTC",
+        statCorrectionHours: 24,
+      }),
+    );
+    const server = createAppServer({
+      store,
+      authVerifier: fakeAuthVerifier,
+      now: () => new Date("2026-04-20T12:00:00.000Z"), // Week 3; Week 1 (2026-04-06..12) is finalized!
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("Expected TCP address");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    // Firebase JWT attempting to spoof apple_healthkit or health_connect MUST get 403 FORBIDDEN_SOURCE
+    for (const source of ["apple_healthkit", "health_connect"]) {
+      const spoofRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ source, localDate: "2026-04-20", steps: 10000 }),
+      });
+      expect(spoofRes.status).toBe(403);
+      await expect(spoofRes.json()).resolves.toMatchObject({ code: "FORBIDDEN_SOURCE" });
+    }
+
+    // Create 10 active sync tokens; 11th without rotation returns 409 TOKEN_LIMIT_REACHED
+    let firstLabelToken = "";
+    let firstLabelTokenId = "";
+    for (let i = 1; i <= 10; i++) {
+      const label = i === 1 ? "iPhone HealthKit" : `Device ${i}`;
+      const res = await fetch(`${baseUrl}/api/tokens/ingest`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ label }),
+      });
+      expect(res.status).toBe(201);
+      const data = (await res.json()) as { tokenId: string; token: string };
+      if (i === 1) {
+        firstLabelTokenId = data.tokenId;
+        firstLabelToken = data.token;
+      }
+    }
+
+    // Bob creates a token with the same label — Alice rotating MUST NOT revoke Bob's token
+    const bobTokRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ label: "iPhone HealthKit" }),
+    });
+    expect(bobTokRes.status).toBe(201);
+    const bobTok = ((await bobTokRes.json()) as { token: string }).token;
+
+    const badRotationFlag = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ label: "iPhone HealthKit", replaceExistingWithLabel: "yes" }),
+    });
+    expect(badRotationFlag.status).toBe(400);
+
+    const eleventh = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Device 11", replaceExistingWithLabel: true }),
+    });
+    expect(eleventh.status).toBe(409);
+    await expect(eleventh.json()).resolves.toMatchObject({ code: "TOKEN_LIMIT_REACHED" });
+
+    // Rotation with replaceExistingWithLabel succeeds even at 10 active tokens and revokes the old matching label
+    const rotated = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ label: "iPhone HealthKit", replaceExistingWithLabel: true }),
+    });
+    expect(rotated.status).toBe(201);
+    const rotatedData = (await rotated.json()) as {
+      token: string;
+      rotatedTokenIds?: string[];
+    };
+    expect(rotatedData.rotatedTokenIds).toEqual([firstLabelTokenId]);
+    const syncToken = rotatedData.token;
+    expect(syncToken).not.toBe(firstLabelToken);
+
+    // Old rotated token MUST be revoked (401), active count remains 10, and Bob's same-label token stays valid (200)
+    const oldTokenTest = await fetch(`${baseUrl}/api/ingest/test`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${firstLabelToken}` },
+    });
+    expect(oldTokenTest.status).toBe(401);
+    const listTokensRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    const listTokensData = (await listTokensRes.json()) as {
+      tokens: Array<{ tokenId: string; revokedAt: string | null }>;
+    };
+    expect(listTokensData.tokens.filter((t) => t.revokedAt === null)).toHaveLength(10);
+    expect(listTokensData.tokens.find((t) => t.tokenId === firstLabelTokenId)?.revokedAt).not.toBe(
+      null,
+    );
+    const bobTokenTest = await fetch(`${baseUrl}/api/ingest/test`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobTok}` },
+    });
+    expect(bobTokenTest.status).toBe(200);
+
+    // Seed an existing workout in finalized Week 1 (2026-04-06) using store directly
+    await store.upsertWorkout({
+      idempotencyKey: buildWorkoutKey("u-alice", "apple_healthkit", "wk-locked-move"),
+      externalId: "wk-locked-move",
+      userId: "u-alice",
+      source: "apple_healthkit",
+      type: "run",
+      startedAt: "2026-04-06T12:00:00.000Z",
+      durationSec: 1800,
+      provenance: "watch",
+    });
+
+    // Automated ingest_token rolling sync spans finalized Week 1 (2026-04-06) AND live Week 3 (2026-04-20)
+    // Plus tries to relocate "wk-locked-move" from locked Week 1 into live Week 3 -> MUST skip locked items, save live items!
+    const rollingRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${syncToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        source: "apple_healthkit",
+        days: [
+          { localDate: "2026-04-06", steps: 15000 }, // locked Week 1 -> skip
+          { localDate: "2026-04-20", steps: 10500, sleepMinutes: 450, activeMinutes: 40 }, // live -> upsert
+        ],
+        workouts: [
+          {
+            externalId: "wk-locked-move",
+            type: "run",
+            startedAt: "2026-04-20T09:00:00.000Z", // tries to move existing locked Week 1 workout -> skip!
+            durationSec: 1800,
+          },
+          {
+            externalId: "wk-live-1",
+            type: "run",
+            startedAt: "2026-04-20T10:00:00.000Z", // live -> upsert
+            durationSec: 2100,
+          },
+        ],
+      }),
+    });
+    expect(rollingRes.status).toBe(200);
+    await expect(rollingRes.json()).resolves.toMatchObject({
+      ok: true,
+      source: "apple_healthkit",
+      provenance: "watch",
+      snapshotsUpserted: 1,
+      workoutsUpserted: 1,
+      skippedLockedCount: 2,
+    });
+
+    // Verify persisted store state excluded locked 2026-04-06 and saved 2026-04-20 + wk-live-1 with watch provenance
+    const persistedSnapshots = await store.listUserSnapshots("u-alice");
+    expect(persistedSnapshots.some((s) => s.localDate === "2026-04-06")).toBe(false);
+    expect(
+      persistedSnapshots.find(
+        (s) => s.localDate === "2026-04-20" && s.source === "apple_healthkit",
+      ),
+    ).toMatchObject({ steps: 10500, provenance: "watch" });
+
+    // Also verify health_connect accepts watch provenance under ingest_token
+    const hcRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${syncToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        source: "health_connect",
+        localDate: "2026-04-20",
+        steps: 9800,
+      }),
+    });
+    expect(hcRes.status).toBe(200);
+    await expect(hcRes.json()).resolves.toMatchObject({
+      ok: true,
+      source: "health_connect",
+      provenance: "watch",
+      snapshotsUpserted: 1,
+    });
+
+    // Manual/JWT write touching locked Week 1 + live Week 3 MUST still fail strictly with 409 FINALIZED_WEEK_LOCKED
+    const manualLockedRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "manual",
+        days: [
+          { localDate: "2026-04-06", steps: 10000 },
+          { localDate: "2026-04-20", steps: 10000 },
+        ],
+      }),
+    });
+    expect(manualLockedRes.status).toBe(409);
+    await expect(manualLockedRes.json()).resolves.toMatchObject({
+      code: "FINALIZED_WEEK_LOCKED",
+    });
+
+    // Verify existing locked workout stayed untouched in Week 1 and live workout was saved
+    const storedWorkouts = await store.listUserWorkouts("u-alice");
+    const lockedWk = storedWorkouts.find((w) => w.externalId === "wk-locked-move");
+    expect(lockedWk?.startedAt).toBe("2026-04-06T12:00:00.000Z");
+    expect(storedWorkouts.some((w) => w.externalId === "wk-live-1")).toBe(true);
   });
 });

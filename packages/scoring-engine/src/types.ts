@@ -2,7 +2,7 @@ export const METRIC_CATEGORIES = ["steps", "sleep", "zone2Minutes", "activeMinut
 
 export type MetricCategory = (typeof METRIC_CATEGORIES)[number];
 
-export type Provenance = "shortcut" | "oauth" | "manual" | "simulator";
+export type Provenance = "watch" | "shortcut" | "oauth" | "manual" | "simulator";
 
 export interface DailyMetricSnapshot {
   idempotencyKey: string;
