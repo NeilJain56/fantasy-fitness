@@ -7,6 +7,7 @@ import {
   buildHealthAutoExportGuide,
   buildWorkoutKey,
   ConnectorValidationError,
+  FitbitConnector,
   generateDeterministicDemoWeek,
   HealthAutoExportConnector,
   hashSecretToken,
@@ -15,6 +16,7 @@ import {
   ManualConnector,
   parseHealthImportText,
   SimulatorConnector,
+  StravaConnector,
 } from "./index.js";
 
 describe("deterministic SHA-256 keys & token hashing", () => {
@@ -621,5 +623,290 @@ describe("HealthAutoExportConnector & CSV/JSON parseHealthImportText", () => {
     expect(() => parseHealthImportText("steps,sleep\n8000,7", { fileName: "bad.csv" })).toThrow(
       ConnectorValidationError,
     );
+  });
+
+  it("normalizes Strava and Fitbit OAuth connectors with oauth provenance and strict validation/bounds", () => {
+    const strava = new StravaConnector();
+    const fitbit = new FitbitConnector();
+
+    const stravaNorm = strava.normalize(
+      {
+        activities: [
+          {
+            id: 987654321,
+            sport_type: "TrailRun",
+            start_date: "2026-04-06T12:15:00Z",
+            moving_time: 2700,
+            average_heartrate: 146,
+            kilojoules: 480,
+            zone2_minutes: 34,
+          },
+          {
+            // Duplicate id deduplicates deterministically; explicit null zone2_minutes ignored safely
+            id: 987654321,
+            sport_type: "TrailRun",
+            start_date: "2026-04-06T12:15:00Z",
+            moving_time: 2700,
+            zone2_minutes: null,
+          },
+        ],
+      },
+      ctx,
+    );
+    expect(stravaNorm.source).toBe("strava");
+    expect(stravaNorm.provenance).toBe("oauth");
+    expect(stravaNorm.workouts).toHaveLength(1);
+    expect(stravaNorm.workouts[0]).toMatchObject({
+      source: "strava",
+      externalId: "987654321",
+      type: "TrailRun",
+      durationSec: 2700,
+      avgHr: 146,
+      activeKcal: 480,
+      zone2Minutes: 34,
+      provenance: "oauth",
+    });
+
+    // Null zone2_minutes succeeds on single activity
+    const stravaNullZ2 = strava.normalize(
+      [
+        {
+          id: 987654322,
+          sport_type: "Ride",
+          start_date: "2026-04-06T14:00:00Z",
+          moving_time: 1800,
+          zone2_minutes: null,
+        },
+      ],
+      ctx,
+    );
+    expect(stravaNullZ2.workouts[0]?.zone2Minutes).toBeUndefined();
+
+    // Strava negative/boundary guards
+    for (const badStrava of [
+      [],
+      [{ id: 1, sport_type: "Run", start_date: "2026-04-06T12:00:00Z", moving_time: 0 }],
+      [{ id: 2, sport_type: "Run", start_date: "2026-04-06T12:00:00", moving_time: 1800 }],
+      [
+        {
+          id: 3,
+          sport_type: "Run",
+          start_date: "2026-04-06T12:00:00Z",
+          moving_time: 1800,
+          average_heartrate: 250,
+        },
+      ],
+      [
+        {
+          id: 4,
+          sport_type: "Run",
+          start_date: "2026-04-06T12:00:00Z",
+          moving_time: 1800,
+          kilojoules: 20000,
+        },
+      ],
+      [
+        {
+          id: 5,
+          sport_type: "Run",
+          start_date: "2026-04-06T12:00:00Z",
+          moving_time: 1800,
+          fantasyPoints: 999,
+        },
+      ],
+      Array.from({ length: 101 }, (_, i) => ({
+        id: i + 1,
+        sport_type: "Run",
+        start_date: "2026-04-06T12:00:00Z",
+        moving_time: 1500,
+      })),
+    ]) {
+      expect(() => strava.normalize(badStrava, ctx)).toThrow(ConnectorValidationError);
+    }
+
+    const fitbitNorm = fitbit.normalize(
+      {
+        days: [
+          {
+            localDate: "2026-04-06",
+            sleepMinutes: 465,
+            cardioScore: "46-50",
+            summary: {
+              steps: 11200,
+              fairlyActiveMinutes: 22,
+              veryActiveMinutes: 28,
+              restingHeartRate: 51,
+              heartRateZones: [{ name: "Fat Burn", minutes: 31 }],
+            },
+          },
+          {
+            // Sub-20m workout must NOT earn workoutCount >= 1
+            localDate: "2026-04-07",
+            summary: { steps: 6000 },
+          },
+        ],
+        activities: [
+          {
+            logId: 55501,
+            activityName: "Elliptical",
+            startTime: "2026-04-06T18:00:00-04:00",
+            duration: 1800 * 1000,
+            calories: 310,
+            averageHeartRate: 138,
+            heartRateZones: [{ name: "Fat Burn", minutes: 24 }],
+          },
+          {
+            logId: 55502,
+            activityName: "Stretch",
+            startTime: "2026-04-07T09:00:00-04:00",
+            duration: 600 * 1000,
+          },
+        ],
+      },
+      ctx,
+    );
+    expect(fitbitNorm.source).toBe("fitbit");
+    expect(fitbitNorm.provenance).toBe("oauth");
+    expect(fitbitNorm.snapshots[0]).toMatchObject({
+      localDate: "2026-04-06",
+      steps: 11200,
+      sleepMinutes: 465,
+      activeMinutes: 50,
+      zone2Minutes: 31,
+      restingHr: 51,
+      vo2Max: 48,
+      workoutCount: 1,
+      provenance: "oauth",
+    });
+    expect(fitbitNorm.snapshots[1]?.workoutCount).toBe(0);
+    expect(fitbitNorm.workouts[0]).toMatchObject({
+      externalId: "55501",
+      durationSec: 1800,
+      zone2Minutes: 24,
+      provenance: "oauth",
+    });
+
+    // Fitbit negative/boundary guards (forged fields, prototype pollution, invalid VO2/duration/tz/limits)
+    const pollutedFitbit = JSON.parse(
+      '{"__proto__":{"admin":true},"days":[{"localDate":"2026-04-06","summary":{"steps":5000}}]}',
+    );
+    expect(() => fitbit.normalize(pollutedFitbit, ctx)).toThrow(ConnectorValidationError);
+
+    for (const badFitbit of [
+      { days: [{ localDate: "2026-04-06", cardioScore: "not-a-vo2", summary: { steps: 5000 } }] },
+      { days: [{ localDate: "2026-04-06", summary: { steps: 5000, fantasyPoints: 100 } }] },
+      {
+        days: [
+          { localDate: "2026-04-06", summary: { steps: 5000 } },
+          { localDate: "2026-04-06", summary: { steps: 6000 } },
+        ],
+      },
+      {
+        days: Array.from({ length: 15 }, (_, i) => ({
+          localDate: `2026-04-${String(i + 1).padStart(2, "0")}`,
+          summary: { steps: 5000 },
+        })),
+      },
+      {
+        activities: [
+          { logId: 1, activityName: "Run", startTime: "2026-04-06T12:00:00", duration: 1200000 },
+        ],
+      },
+      {
+        activities: [
+          { logId: 2, activityName: "Run", startTime: "2026-04-06T12:00:00Z", duration: 500 },
+        ],
+      },
+      {
+        activities: Array.from({ length: 101 }, (_, i) => ({
+          logId: i + 1,
+          activityName: "Walk",
+          startTime: "2026-04-06T12:00:00Z",
+          duration: 1500_000,
+        })),
+      },
+    ]) {
+      expect(() => fitbit.normalize(badFitbit, ctx)).toThrow(ConnectorValidationError);
+    }
+  });
+
+  it("parses official Whoop, Garmin Connect, Fitbit, and Strava CSV exports", () => {
+    const whoopCsv = [
+      "Cycle start time,Sleep performance %,Asleep duration (min),Resting heart rate (bpm)",
+      "2026-04-06 06:00:00,88,455,51",
+    ].join("\n");
+    const whoopParsed = parseHealthImportText(whoopCsv, { fileName: "physiological_cycles.csv" });
+    expect(whoopParsed.days[0]).toMatchObject({
+      localDate: "2026-04-06",
+      sleepMinutes: 455,
+      restingHr: 51,
+    });
+
+    // When both Cycle start time (prior night) and Workout start time are present, Workout start time wins
+    const whoopWorkoutsCsv = [
+      "Cycle start time,Workout start time,Activity name,Duration (min),HR Zone 2 %,Average HR (bpm)",
+      "2026-04-05 22:15:00,2026-04-06 17:00:00,Functional Fitness,50,60,136",
+    ].join("\n");
+    const whoopWorkouts = parseHealthImportText(whoopWorkoutsCsv, { fileName: "workouts.csv" });
+    expect(whoopWorkouts.days[0]).toMatchObject({
+      localDate: "2026-04-06",
+      activeMinutes: 50,
+      zone2Minutes: 30,
+      workoutCount: 1,
+    });
+    expect(whoopWorkouts.workouts[0]).toMatchObject({
+      type: "Functional Fitness",
+      durationSec: 3000,
+      zone2Minutes: 30,
+      avgHr: 136,
+    });
+
+    const garminCsv = [
+      "Activity Type,Date,Title,Time,Avg HR,VO2 Max",
+      "Running,2026-04-06 07:00:00,Morning Tempo,00:45:30,148,50.5",
+      "Strength Training,2026-04-06 18:00:00,Upper Lift,00:35:00,--,--",
+    ].join("\n");
+    const garminParsed = parseHealthImportText(garminCsv, { fileName: "Activities.csv" });
+    expect(garminParsed.days).toHaveLength(1);
+    expect(garminParsed.days[0]).toMatchObject({
+      localDate: "2026-04-06",
+      activeMinutes: 81,
+      workoutMinutes: 81,
+      workoutCount: 2,
+      vo2Max: 50.5,
+    });
+    expect(garminParsed.workouts).toHaveLength(2);
+    expect(garminParsed.workouts[0]?.type).toBe("Morning Tempo");
+    expect(garminParsed.workouts[1]?.type).toBe("Upper Lift");
+
+    const fitbitCsv = [
+      "Date,Steps,Minutes Asleep,Minutes Fairly Active,Minutes Very Active",
+      '2026-04-06,"10,200",440,18,27',
+    ].join("\n");
+    const fitbitParsed = parseHealthImportText(fitbitCsv, { fileName: "fitbit_export.csv" });
+    expect(fitbitParsed.days[0]).toMatchObject({
+      localDate: "2026-04-06",
+      steps: 10200,
+      sleepMinutes: 440,
+      activeMinutes: 45,
+    });
+
+    const stravaCsv = [
+      "Activity ID,Activity Date,Activity Name,Activity Type,Moving Time,Elapsed Time,Average Heart Rate",
+      '112233,"Apr 6, 2026, 7:15:00 AM",Lake Loop,Ride,,2400,142',
+    ].join("\n");
+    const stravaParsed = parseHealthImportText(stravaCsv, { fileName: "activities.csv" });
+    expect(stravaParsed.days[0]).toMatchObject({
+      localDate: "2026-04-06",
+      activeMinutes: 40,
+      workoutMinutes: 40,
+      workoutCount: 1,
+    });
+    expect(stravaParsed.workouts[0]).toMatchObject({
+      externalId: "112233",
+      type: "Lake Loop",
+      durationSec: 2400,
+      avgHr: 142,
+    });
   });
 });

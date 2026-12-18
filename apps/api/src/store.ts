@@ -1,10 +1,47 @@
 import type {
   DailyMetricSnapshot,
   MetricCategory,
+  Provenance,
   ScheduledWeek,
   ScoringRuleset,
   WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
+
+export type OAuthProvider = "strava" | "fitbit";
+
+export type IngestLockReason = "FINALIZED_WEEK_LOCKED" | "MANUAL_WINDOW_CLOSED";
+
+export interface OAuthConnectionRecord {
+  connectionId: string;
+  userId: string;
+  provider: OAuthProvider;
+  externalAthleteId: string;
+  accessTokenEnc: string;
+  refreshTokenEnc: string;
+  expiresAtUtc: string;
+  scopes: string[];
+  connectedAt: string;
+  lastSyncedAt?: string | undefined;
+  lastSyncStatus?: string | undefined;
+}
+
+export interface OAuthStateNonceRecord {
+  nonce: string;
+  userId: string;
+  provider: OAuthProvider;
+  redirectUri: string;
+  expiresAt: string;
+  createdAt: string;
+  usedAt?: string | undefined;
+}
+
+export interface DeleteUserDataResult {
+  snapshotsDeleted: number;
+  workoutsDeleted: number;
+  tokensDeleted: number;
+  oauthConnectionsDeleted: number;
+  oauthNoncesDeleted: number;
+}
 
 export interface IngestTokenRecord {
   tokenId: string;
@@ -172,13 +209,31 @@ export interface AppStore {
     userId: string,
     target: IngestTargetDates,
     nowUtcIso: string,
-  ): Promise<boolean>;
+    options?: { provenance?: Provenance },
+  ): Promise<IngestLockReason | null>;
 
   createIngestToken(record: IngestTokenRecord): Promise<void>;
   listIngestTokens(userId: string): Promise<IngestTokenRecord[]>;
   findActiveIngestTokenByHash(tokenHash: string): Promise<IngestTokenRecord | null>;
   touchIngestToken(tokenId: string, usedAtIso: string): Promise<void>;
   revokeIngestToken(tokenId: string, userId: string, revokedAtIso: string): Promise<boolean>;
+
+  createOAuthStateNonce(record: OAuthStateNonceRecord): Promise<void>;
+  consumeOAuthStateNonce(
+    nonce: string,
+    userId: string,
+    provider: OAuthProvider,
+    nowUtcIso: string,
+  ): Promise<"ok" | "not_found" | "used" | "expired" | "mismatch">;
+  upsertOAuthConnection(record: OAuthConnectionRecord): Promise<void>;
+  getOAuthConnection(
+    userId: string,
+    provider: OAuthProvider,
+  ): Promise<OAuthConnectionRecord | null>;
+  listOAuthConnections(userId: string): Promise<OAuthConnectionRecord[]>;
+  deleteOAuthConnection(userId: string, provider: OAuthProvider): Promise<boolean>;
+
+  deleteAllUserData(userId: string): Promise<DeleteUserDataResult>;
 
   createLeagueWithRuleset(league: LeagueRecord, initialRuleset: LeagueRulesetRecord): Promise<void>;
   getLeagueById(leagueId: string): Promise<LeagueRecord | null>;

@@ -855,10 +855,15 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     await expect(disabledPublicRes.json()).resolves.toEqual({
       authEnabled: false,
       firebase: null,
-      features: { demoMode: true, appleWatchShortcuts: true },
+      features: {
+        demoMode: true,
+        appleWatchShortcuts: true,
+        appleShortcutUrl: null,
+        oauth: { strava: false, fitbit: false },
+      },
     });
 
-    const enabledServer = createAppServer({ firebaseConfig: cfg });
+    const enabledServer = createAppServer({ firebaseConfig: cfg, env: {} });
     servers.push(enabledServer);
     await new Promise<void>((resolveListen) => {
       enabledServer.listen(0, "127.0.0.1", () => resolveListen());
@@ -869,7 +874,12 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     await expect(enabledPublicRes.json()).resolves.toEqual({
       authEnabled: true,
       firebase: cfg.publicConfig,
-      features: { demoMode: true, appleWatchShortcuts: true },
+      features: {
+        demoMode: true,
+        appleWatchShortcuts: true,
+        appleShortcutUrl: null,
+        oauth: { strava: false, fitbit: false },
+      },
     });
 
     const demoCreate = await fetch(`${baseUrl}/api/leagues`, {

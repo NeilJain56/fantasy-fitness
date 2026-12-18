@@ -31,6 +31,7 @@ export {
   buildAppleShortcutTemplate,
 } from "./apple-shortcut.js";
 export { type ConnectorErrorCode, ConnectorValidationError } from "./errors.js";
+export { FitbitConnector } from "./fitbit.js";
 export {
   buildHealthAutoExportGuide,
   HealthAutoExportConnector,
@@ -53,6 +54,7 @@ export {
   generateDeterministicDemoWeek,
   SimulatorConnector,
 } from "./simulator.js";
+export { StravaConnector } from "./strava.js";
 export {
   assertCleanObjectKeys,
   MAX_DAYS_PER_PAYLOAD,

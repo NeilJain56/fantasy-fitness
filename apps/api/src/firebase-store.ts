@@ -6,6 +6,7 @@ import {
   getMatchupWindowStatus,
   isLocalDateInWeek,
   isTimestampInWeek,
+  type Provenance,
   type ScoringRuleset,
   validateScoringRuleset,
   type WorkoutEvent,
@@ -21,6 +22,8 @@ import {
   type AppStore,
   type CreateNextRulesetParams,
   type CreateRulesetOutcome,
+  type DeleteUserDataResult,
+  type IngestLockReason,
   type IngestTargetDates,
   type IngestTokenRecord,
   type JoinInviteOutcome,
@@ -28,6 +31,9 @@ import {
   type LeagueRecord,
   type LeagueRulesetRecord,
   type LeagueSettingsPatch,
+  type OAuthConnectionRecord,
+  type OAuthProvider,
+  type OAuthStateNonceRecord,
   resolveRulesetForWeek,
   type StoredMatchupRecord,
 } from "./store.js";
@@ -187,8 +193,11 @@ export class FirestoreAppStore implements AppStore {
     userId: string,
     target: IngestTargetDates,
     nowUtcIso: string,
-  ): Promise<boolean> {
+    options?: { provenance?: Provenance },
+  ): Promise<IngestLockReason | null> {
     const leagues = await this.listLeaguesForUser(userId);
+    const isManual = options?.provenance === "manual";
+    let sawManualLock = false;
     for (const league of leagues) {
       const windows = buildSeasonWeeks({
         seasonStartDate: league.seasonStartDate,
@@ -197,22 +206,26 @@ export class FirestoreAppStore implements AppStore {
         statCorrectionHours: league.statCorrectionHours,
       });
       for (const window of windows) {
-        if (getMatchupWindowStatus(window, nowUtcIso) !== "final") {
+        const status = getMatchupWindowStatus(window, nowUtcIso);
+        if (status === "upcoming" || status === "live") {
           continue;
         }
-        for (const localDate of target.localDates) {
-          if (isLocalDateInWeek(localDate, window)) {
-            return true;
-          }
+        if (status === "correcting" && !isManual) {
+          continue;
         }
-        for (const ts of target.workoutTimestamps) {
-          if (isTimestampInWeek(ts, window)) {
-            return true;
-          }
+        const hitsTarget =
+          target.localDates.some((localDate) => isLocalDateInWeek(localDate, window)) ||
+          target.workoutTimestamps.some((ts) => isTimestampInWeek(ts, window));
+        if (!hitsTarget) {
+          continue;
         }
+        if (status === "final") {
+          return "FINALIZED_WEEK_LOCKED";
+        }
+        sawManualLock = true;
       }
     }
-    return false;
+    return sawManualLock ? "MANUAL_WINDOW_CLOSED" : null;
   }
 
   async createIngestToken(record: IngestTokenRecord): Promise<void> {
@@ -384,7 +397,7 @@ export class FirestoreAppStore implements AppStore {
     userId: string,
   ): Promise<void> {
     const ops: { ref: FirebaseFirestore.DocumentReference; kind: "arrayRemove" | "delete" }[] = [];
-    for (const colName of ["rulesets", "weeklyMatchups"] as const) {
+    for (const colName of ["rulesets", "weeklyMatchups", "leagueMessages"] as const) {
       const docs = await this.db.collection(colName).where("leagueId", "==", leagueId).get();
       for (const doc of docs.docs) {
         ops.push({ ref: doc.ref, kind: "arrayRemove" });
@@ -463,13 +476,20 @@ export class FirestoreAppStore implements AppStore {
       return false;
     }
 
-    const refsToDelete: FirebaseFirestore.DocumentReference[] = [leagueRef];
-    for (const colName of ["leagueInvites", "rulesets", "allyPicks", "weeklyMatchups"] as const) {
+    const refsToDelete: FirebaseFirestore.DocumentReference[] = [];
+    for (const colName of [
+      "leagueInvites",
+      "rulesets",
+      "allyPicks",
+      "weeklyMatchups",
+      "leagueMessages",
+    ] as const) {
       const docs = await this.db.collection(colName).where("leagueId", "==", leagueId).get();
       for (const doc of docs.docs) {
         refsToDelete.push(doc.ref);
       }
     }
+    refsToDelete.push(leagueRef);
 
     for (let i = 0; i < refsToDelete.length; i += FIRESTORE_BATCH_SAFE_LIMIT) {
       const chunk = refsToDelete.slice(i, i + FIRESTORE_BATCH_SAFE_LIMIT);
@@ -538,7 +558,7 @@ export class FirestoreAppStore implements AppStore {
 
   private async syncMemberAcrossLeagueCollections(leagueId: string, userId: string): Promise<void> {
     const refsToUpdate: FirebaseFirestore.DocumentReference[] = [];
-    for (const colName of ["rulesets", "allyPicks", "weeklyMatchups"] as const) {
+    for (const colName of ["rulesets", "allyPicks", "weeklyMatchups", "leagueMessages"] as const) {
       const docs = await this.db.collection(colName).where("leagueId", "==", leagueId).get();
       for (const doc of docs.docs) {
         refsToUpdate.push(doc.ref);
@@ -729,9 +749,10 @@ export class FirestoreAppStore implements AppStore {
     const leagueRef = this.db.collection("leagues").doc(pick.leagueId);
     await this.db.runTransaction(async (tx) => {
       const leagueSnap = await tx.get(leagueRef);
-      const liveMembers = leagueSnap.exists
-        ? (leagueSnap.data() as LeagueRecord).memberUids
-        : pick.memberUids;
+      if (!leagueSnap.exists) {
+        return;
+      }
+      const liveMembers = (leagueSnap.data() as LeagueRecord).memberUids;
       tx.set(pickRef, stripUndefined({ ...pick, memberUids: [...liveMembers] }));
     });
   }
@@ -787,9 +808,10 @@ export class FirestoreAppStore implements AppStore {
     const leagueRef = this.db.collection("leagues").doc(first.leagueId);
     await this.db.runTransaction(async (tx) => {
       const leagueSnap = await tx.get(leagueRef);
-      const liveMembers = leagueSnap.exists
-        ? (leagueSnap.data() as LeagueRecord).memberUids
-        : first.memberUids;
+      if (!leagueSnap.exists) {
+        return;
+      }
+      const liveMembers = (leagueSnap.data() as LeagueRecord).memberUids;
       for (const m of records) {
         tx.set(
           this.db.collection("weeklyMatchups").doc(m.matchupId),
@@ -797,5 +819,119 @@ export class FirestoreAppStore implements AppStore {
         );
       }
     });
+  }
+
+  async createOAuthStateNonce(record: OAuthStateNonceRecord): Promise<void> {
+    await this.db
+      .collection("oauthStateNonces")
+      .doc(record.nonce)
+      .set(stripUndefined({ ...record }));
+  }
+
+  async consumeOAuthStateNonce(
+    nonce: string,
+    userId: string,
+    provider: OAuthProvider,
+    nowUtcIso: string,
+  ): Promise<"ok" | "not_found" | "used" | "expired" | "mismatch"> {
+    const ref = this.db.collection("oauthStateNonces").doc(nonce);
+    return this.db.runTransaction<"ok" | "not_found" | "used" | "expired" | "mismatch">(
+      async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) {
+          return "not_found";
+        }
+        const existing = snap.data() as OAuthStateNonceRecord;
+        if (existing.userId !== userId || existing.provider !== provider) {
+          return "mismatch";
+        }
+        if (existing.usedAt !== undefined) {
+          return "used";
+        }
+        if (Date.parse(nowUtcIso) >= Date.parse(existing.expiresAt)) {
+          return "expired";
+        }
+        tx.update(ref, { usedAt: nowUtcIso });
+        return "ok";
+      },
+    );
+  }
+
+  async upsertOAuthConnection(record: OAuthConnectionRecord): Promise<void> {
+    await this.db
+      .collection("oauthConnections")
+      .doc(record.connectionId)
+      .set(stripUndefined({ ...record, scopes: [...record.scopes] }));
+  }
+
+  async getOAuthConnection(
+    userId: string,
+    provider: OAuthProvider,
+  ): Promise<OAuthConnectionRecord | null> {
+    const snap = await this.db.collection("oauthConnections").doc(`${userId}_${provider}`).get();
+    if (!snap.exists) {
+      return null;
+    }
+    const rec = snap.data() as OAuthConnectionRecord;
+    return rec.userId === userId ? rec : null;
+  }
+
+  async listOAuthConnections(userId: string): Promise<OAuthConnectionRecord[]> {
+    const snap = await this.db.collection("oauthConnections").where("userId", "==", userId).get();
+    return snap.docs
+      .map((d) => d.data() as OAuthConnectionRecord)
+      .sort((a, b) => a.provider.localeCompare(b.provider));
+  }
+
+  async deleteOAuthConnection(userId: string, provider: OAuthProvider): Promise<boolean> {
+    const ref = this.db.collection("oauthConnections").doc(`${userId}_${provider}`);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return false;
+    }
+    const data = snap.data() as OAuthConnectionRecord;
+    if (data.userId !== userId) {
+      return false;
+    }
+    await ref.delete();
+    return true;
+  }
+
+  async deleteAllUserData(userId: string): Promise<DeleteUserDataResult> {
+    const collections = [
+      ["dailySnapshots", "snapshotsDeleted"],
+      ["workouts", "workoutsDeleted"],
+      ["ingestTokens", "tokensDeleted"],
+      ["oauthConnections", "oauthConnectionsDeleted"],
+      ["oauthStateNonces", "oauthNoncesDeleted"],
+    ] as const;
+
+    const result: DeleteUserDataResult = {
+      snapshotsDeleted: 0,
+      workoutsDeleted: 0,
+      tokensDeleted: 0,
+      oauthConnectionsDeleted: 0,
+      oauthNoncesDeleted: 0,
+    };
+
+    const refsToDelete: FirebaseFirestore.DocumentReference[] = [];
+    for (const [colName, countKey] of collections) {
+      const snap = await this.db.collection(colName).where("userId", "==", userId).get();
+      result[countKey] = snap.docs.length;
+      for (const doc of snap.docs) {
+        refsToDelete.push(doc.ref);
+      }
+    }
+
+    for (let i = 0; i < refsToDelete.length; i += FIRESTORE_BATCH_SAFE_LIMIT) {
+      const chunk = refsToDelete.slice(i, i + FIRESTORE_BATCH_SAFE_LIMIT);
+      const batch = this.db.batch();
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    return result;
   }
 }

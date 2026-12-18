@@ -6,6 +6,7 @@ import {
   getMatchupWindowStatus,
   isLocalDateInWeek,
   isTimestampInWeek,
+  type Provenance,
   type ScoringRuleset,
   validateScoringRuleset,
   type WeekWindow,
@@ -17,6 +18,8 @@ import {
   type AppStore,
   type CreateNextRulesetParams,
   type CreateRulesetOutcome,
+  type DeleteUserDataResult,
+  type IngestLockReason,
   type IngestTargetDates,
   type IngestTokenRecord,
   type JoinInviteOutcome,
@@ -24,6 +27,9 @@ import {
   type LeagueRecord,
   type LeagueRulesetRecord,
   type LeagueSettingsPatch,
+  type OAuthConnectionRecord,
+  type OAuthProvider,
+  type OAuthStateNonceRecord,
   resolveRulesetForWeek,
   type StoredMatchupRecord,
 } from "./store.js";
@@ -64,6 +70,8 @@ export class InMemoryAppStore implements AppStore {
   private readonly rulesetsById = new Map<string, LeagueRulesetRecord>();
   private readonly allyPicksById = new Map<string, AllyPickRecord>();
   private readonly matchupsById = new Map<string, StoredMatchupRecord>();
+  private readonly oauthConnectionsById = new Map<string, OAuthConnectionRecord>();
+  private readonly oauthNoncesById = new Map<string, OAuthStateNonceRecord>();
 
   setUserWeekWindows(userId: string, windows: readonly WeekWindow[]): void {
     this.userWeekWindows.set(userId, [...windows]);
@@ -134,7 +142,8 @@ export class InMemoryAppStore implements AppStore {
     userId: string,
     target: IngestTargetDates,
     nowUtcIso: string,
-  ): Promise<boolean> {
+    options?: { provenance?: Provenance },
+  ): Promise<IngestLockReason | null> {
     const windows: WeekWindow[] = [...(this.userWeekWindows.get(userId) ?? [])];
     for (const league of this.leagues.values()) {
       if (league.memberUids.includes(userId)) {
@@ -149,22 +158,28 @@ export class InMemoryAppStore implements AppStore {
       }
     }
 
+    const isManual = options?.provenance === "manual";
+    let sawManualLock = false;
     for (const window of windows) {
-      if (getMatchupWindowStatus(window, nowUtcIso) !== "final") {
+      const status = getMatchupWindowStatus(window, nowUtcIso);
+      if (status === "upcoming" || status === "live") {
         continue;
       }
-      for (const localDate of target.localDates) {
-        if (isLocalDateInWeek(localDate, window)) {
-          return true;
-        }
+      if (status === "correcting" && !isManual) {
+        continue;
       }
-      for (const ts of target.workoutTimestamps) {
-        if (isTimestampInWeek(ts, window)) {
-          return true;
-        }
+      const hitsTarget =
+        target.localDates.some((localDate) => isLocalDateInWeek(localDate, window)) ||
+        target.workoutTimestamps.some((ts) => isTimestampInWeek(ts, window));
+      if (!hitsTarget) {
+        continue;
       }
+      if (status === "final") {
+        return "FINALIZED_WEEK_LOCKED";
+      }
+      sawManualLock = true;
     }
-    return false;
+    return sawManualLock ? "MANUAL_WINDOW_CLOSED" : null;
   }
 
   async createIngestToken(record: IngestTokenRecord): Promise<void> {
@@ -210,6 +225,113 @@ export class InMemoryAppStore implements AppStore {
       record.revokedAt = revokedAtIso;
     }
     return true;
+  }
+
+  async createOAuthStateNonce(record: OAuthStateNonceRecord): Promise<void> {
+    this.oauthNoncesById.set(record.nonce, { ...record });
+  }
+
+  async consumeOAuthStateNonce(
+    nonce: string,
+    userId: string,
+    provider: OAuthProvider,
+    nowUtcIso: string,
+  ): Promise<"ok" | "not_found" | "used" | "expired" | "mismatch"> {
+    const existing = this.oauthNoncesById.get(nonce);
+    if (!existing) {
+      return "not_found";
+    }
+    if (existing.userId !== userId || existing.provider !== provider) {
+      return "mismatch";
+    }
+    if (existing.usedAt !== undefined) {
+      return "used";
+    }
+    if (Date.parse(nowUtcIso) >= Date.parse(existing.expiresAt)) {
+      return "expired";
+    }
+    existing.usedAt = nowUtcIso;
+    return "ok";
+  }
+
+  async upsertOAuthConnection(record: OAuthConnectionRecord): Promise<void> {
+    this.oauthConnectionsById.set(record.connectionId, {
+      ...record,
+      scopes: [...record.scopes],
+    });
+  }
+
+  async getOAuthConnection(
+    userId: string,
+    provider: OAuthProvider,
+  ): Promise<OAuthConnectionRecord | null> {
+    const rec = this.oauthConnectionsById.get(`${userId}_${provider}`);
+    return rec ? { ...rec, scopes: [...rec.scopes] } : null;
+  }
+
+  async listOAuthConnections(userId: string): Promise<OAuthConnectionRecord[]> {
+    const out: OAuthConnectionRecord[] = [];
+    for (const rec of this.oauthConnectionsById.values()) {
+      if (rec.userId === userId) {
+        out.push({ ...rec, scopes: [...rec.scopes] });
+      }
+    }
+    return out.sort((a, b) => a.provider.localeCompare(b.provider));
+  }
+
+  async deleteOAuthConnection(userId: string, provider: OAuthProvider): Promise<boolean> {
+    const key = `${userId}_${provider}`;
+    const existing = this.oauthConnectionsById.get(key);
+    if (!existing || existing.userId !== userId) {
+      return false;
+    }
+    return this.oauthConnectionsById.delete(key);
+  }
+
+  async deleteAllUserData(userId: string): Promise<DeleteUserDataResult> {
+    let snapshotsDeleted = 0;
+    for (const [k, snap] of this.snapshots.entries()) {
+      if (snap.userId === userId) {
+        this.snapshots.delete(k);
+        snapshotsDeleted += 1;
+      }
+    }
+    let workoutsDeleted = 0;
+    for (const [k, w] of this.workouts.entries()) {
+      if (w.userId === userId) {
+        this.workouts.delete(k);
+        workoutsDeleted += 1;
+      }
+    }
+    let tokensDeleted = 0;
+    for (const [k, tok] of this.tokensById.entries()) {
+      if (tok.userId === userId) {
+        this.tokensById.delete(k);
+        this.tokenIdByHash.delete(tok.tokenHash);
+        tokensDeleted += 1;
+      }
+    }
+    let oauthConnectionsDeleted = 0;
+    for (const [k, conn] of this.oauthConnectionsById.entries()) {
+      if (conn.userId === userId) {
+        this.oauthConnectionsById.delete(k);
+        oauthConnectionsDeleted += 1;
+      }
+    }
+    let oauthNoncesDeleted = 0;
+    for (const [k, nonce] of this.oauthNoncesById.entries()) {
+      if (nonce.userId === userId) {
+        this.oauthNoncesById.delete(k);
+        oauthNoncesDeleted += 1;
+      }
+    }
+    return {
+      snapshotsDeleted,
+      workoutsDeleted,
+      tokensDeleted,
+      oauthConnectionsDeleted,
+      oauthNoncesDeleted,
+    };
   }
 
   async createLeagueWithRuleset(

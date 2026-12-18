@@ -289,6 +289,10 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       userId: "u-alice",
       tokenId: syncTok.tokenId,
       verifiedAt: expect.any(String),
+      latestSnapshotDate: null,
+      recentSnapshotsCount: 0,
+      activeSyncTokens: 1,
+      connectedProviders: [],
     });
 
     const haeRes = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
