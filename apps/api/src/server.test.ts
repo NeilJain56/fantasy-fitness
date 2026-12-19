@@ -294,6 +294,21 @@ describe("createAppServer", () => {
     expect(privacyHead.status).toBe(200);
     expect(await privacyHead.text()).toBe("");
 
+    // Unauthenticated GET /terms returns the beta Terms of Service
+    const termsRes = await fetch(`${prodBase}/terms`);
+    expect(termsRes.status).toBe(200);
+    expect(termsRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(termsRes.headers.get("x-content-type-options")).toBe("nosniff");
+    const termsHtml = await termsRes.text();
+    expect(termsHtml).toContain("Terms of Service");
+    expect(termsHtml).toContain("Not medical advice");
+    expect(termsHtml).toContain("No prizes or wagering");
+    expect(termsHtml).toContain('href="https://fantasyfitness.club/privacy"');
+
+    const termsHead = await fetch(`${prodBase}/terms`, { method: "HEAD" });
+    expect(termsHead.status).toBe(200);
+    expect(await termsHead.text()).toBe("");
+
     // features.mobileApps exposes validated https links and rejects credentialed or non-https URLs
     const configRes = await fetch(`${prodBase}/api/config/public`);
     expect(configRes.status).toBe(200);
@@ -320,7 +335,9 @@ describe("createAppServer", () => {
     const tempDir = mkdtempSync(join(tmpdir(), "ff-hosts-"));
     tempDirs.push(tempDir);
     writeFileSync(join(tempDir, "index.html"), "<!doctype html><div>APP_SPA</div>");
-    writeFileSync(join(tempDir, "frontsite.html"), "<!doctype html><div>PUBLIC_FRONTSITE</div>");
+    const marketingDir = mkdtempSync(join(tmpdir(), "ff-hosts-marketing-"));
+    tempDirs.push(marketingDir);
+    writeFileSync(join(marketingDir, "index.html"), "<!doctype html><div>PUBLIC_FRONTSITE</div>");
     mkdirSync(join(tempDir, "assets"), { recursive: true });
     writeFileSync(join(tempDir, "assets", "site.js"), "console.log('site');");
     mkdirSync(join(tempDir, ".well-known"), { recursive: true });
@@ -331,6 +348,7 @@ describe("createAppServer", () => {
 
     const server = createAppServer({
       staticDir: tempDir,
+      marketingStaticDir: marketingDir,
       env: {
         K_SERVICE: "fantasy-fitness",
       },
@@ -452,7 +470,7 @@ describe("createAppServer", () => {
     });
     expect(wwwHealth.status).toBe(200);
 
-    // Apex serves frontsite.html on /, redirects /?join=... to app subdomain, serves assets & /privacy, blocks /index.html & /frontsite & unknown routes
+    // Apex serves the marketing index on /, redirects /?join=... to app subdomain, serves assets & /privacy, blocks /index.html & /frontsite & unknown routes
     const apexHome = await rawRequest("/", { "x-forwarded-host": "fantasyfitness.club" });
     expect(apexHome.status).toBe(200);
     expect(apexHome.headers["cache-control"]).toBe("no-cache");
@@ -521,7 +539,6 @@ describe("createAppServer", () => {
       "/standings",
       "/frontsite",
       "/.well-known/..%2Findex.html",
-      "/.well-known/..%2Ffrontsite.html",
       "/.well-known/..%2Fassets%2Fsite.js",
     ]) {
       const apiBlocked = await rawRequest(apiBlockedPath, {
@@ -532,7 +549,7 @@ describe("createAppServer", () => {
       expect(apiBlocked.body).not.toContain("PUBLIC_FRONTSITE");
     }
 
-    // app subdomain & transition fantasy-fitness.cloud.run serve SPA (no /?join= redirect) + /frontsite preview + frontsite.html no-cache
+    // app subdomain & transition fantasy-fitness.cloud.run serve SPA (no /?join= redirect) + /frontsite marketing preview
     for (const appHost of ["app.fantasyfitness.club", "fantasy-fitness.cloud.run"]) {
       const spaRes = await rawRequest("/?join=ff_inv_123", { "x-forwarded-host": appHost });
       expect(spaRes.status).toBe(200);
@@ -543,13 +560,7 @@ describe("createAppServer", () => {
       expect(previewRes.body).toContain("PUBLIC_FRONTSITE");
     }
 
-    const appFrontsiteHtml = await rawRequest("/frontsite.html", {
-      "x-forwarded-host": "app.fantasyfitness.club",
-    });
-    expect(appFrontsiteHtml.status).toBe(200);
-    expect(appFrontsiteHtml.headers["cache-control"]).toBe("no-cache");
-
-    // Fallback HTML served when frontsite.html is missing on apex & /frontsite
+    // Fallback HTML served when the marketing bundle is missing on apex & /frontsite
     const emptyStaticDir = mkdtempSync(join(tmpdir(), "ff-empty-frontsite-"));
     tempDirs.push(emptyStaticDir);
     const fallbackServer = createAppServer({

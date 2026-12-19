@@ -10,8 +10,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildInviteRedeemUrl,
   buildLiveDemoUrl,
+  buildLoginUrl,
   buildPrivacyUrl,
   buildStartLeagueUrl,
+  buildTermsUrl,
   computeInteractiveWeekPreview,
   DEFAULT_APP_BASE_URL,
   isInAppWebView,
@@ -163,6 +165,15 @@ describe("marketing app URL sanitization & builders", () => {
     expect(buildStartLeagueUrl("javascript:alert(1)")).toBe(
       "https://app.fantasyfitness.club/?tab=leagues",
     );
+  });
+
+  it("builds Log in and Terms links on the sanitized app origin", () => {
+    expect(buildLoginUrl("https://app.example.com/extra?tab=settings")).toBe(
+      "https://app.example.com/",
+    );
+    expect(buildLoginUrl("javascript:alert(1)")).toBe("https://app.fantasyfitness.club/");
+    expect(buildTermsUrl("https://app.example.com/extra")).toBe("https://app.example.com/terms");
+    expect(buildTermsUrl("javascript:alert(1)")).toBe("https://app.fantasyfitness.club/terms");
   });
 });
 

@@ -24,7 +24,7 @@
 │   └── connectors/                  # WearableConnector adapters, CSV/JSON & native health normalizers
 └── apps/
     ├── api/                         # Server-authoritative ingestion, league API, /privacy & scoring runner
-    ├── web/                         # Broadcast React + Vite PWA (index.html), frontsite.html & Capacitor bridge
+    ├── web/                         # Broadcast React + Vite PWA (index.html) & Capacitor bridge
     ├── mobile/                      # Isolated Capacitor 8 iOS (SPM) & Android (Gradle) shell
     └── marketing/                   # Standalone zero-runtime-dep broadcast marketing front-site (ADR-0004)
 ```

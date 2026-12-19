@@ -7,6 +7,7 @@ import type { AuthVerifier } from "./auth.js";
 import { type FirebaseAppConfig, loadFirebaseAppConfig } from "./firebase-config.js";
 import { FirebaseAuthVerifier, FirestoreAppStore } from "./firebase-store.js";
 import { HttpError, sendJson } from "./http.js";
+import { TERMS_HTML } from "./legal-pages.js";
 import { InMemoryAppStore } from "./memory-store.js";
 import { handleIngestRoutes } from "./routes/ingest.js";
 import { handleLeagueRoutes } from "./routes/leagues.js";
@@ -141,10 +142,7 @@ function tryServeStaticAsset(
       const isHtmlDocument =
         canonicalPath === "/index.html" ||
         canonicalRealPath === "/index.html" ||
-        canonicalPath === "/frontsite.html" ||
-        canonicalRealPath === "/frontsite.html" ||
-        realCandidate === resolve(realRoot, "index.html") ||
-        realCandidate === resolve(realRoot, "frontsite.html");
+        realCandidate === resolve(realRoot, "index.html");
       const cacheControl = isHtmlDocument
         ? "no-cache"
         : canonicalPath.startsWith("/assets/") || canonicalRealPath.startsWith("/assets/")
@@ -214,31 +212,6 @@ function sendHtmlDocument(
     return;
   }
   res.end(body);
-}
-
-function tryServeFrontsiteFile(
-  res: ServerResponse,
-  method: string,
-  staticDir: string | null | undefined,
-): boolean {
-  if (!staticDir || (method !== "GET" && method !== "HEAD")) {
-    return false;
-  }
-  const rootDir = resolve(staticDir);
-  if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) {
-    return false;
-  }
-  const realRoot = realpathSync(rootDir);
-  const frontsitePath = resolve(rootDir, "frontsite.html");
-  if (!existsSync(frontsitePath)) {
-    return false;
-  }
-  const realFrontsite = realpathSync(frontsitePath);
-  if (!realFrontsite.startsWith(realRoot + sep) || !statSync(realFrontsite).isFile()) {
-    return false;
-  }
-  sendStaticFile(res, realFrontsite, method, "no-cache");
-  return true;
 }
 
 function tryServeMarketingIndexFile(
@@ -630,6 +603,11 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
+      if ((method === "GET" || method === "HEAD") && pathname === "/terms") {
+        sendHtmlDocument(res, method, TERMS_HTML, "public, max-age=300");
+        return;
+      }
+
       if (
         (method === "GET" || method === "HEAD") &&
         (pathname === "/healthz" || pathname === "/api/health")
@@ -789,9 +767,6 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           if (tryServeMarketingIndexFile(res, method, marketingStaticDir)) {
             return;
           }
-          if (tryServeFrontsiteFile(res, method, staticDir)) {
-            return;
-          }
           sendHtmlDocument(res, method, FRONTSITE_FALLBACK_HTML, "no-cache");
           return;
         }
@@ -810,7 +785,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         if (
           tryServeStaticAsset(res, method, pathname, staticDir, {
             allowSpaFallback: false,
-            blockedCanonicalPaths: ["/index.html", "/frontsite.html"],
+            blockedCanonicalPaths: ["/index.html"],
           })
         ) {
           return;
@@ -826,9 +801,6 @@ export function createAppServer(options: AppServerOptions = {}): Server {
 
       if ((method === "GET" || method === "HEAD") && pathname === "/frontsite") {
         if (tryServeMarketingIndexFile(res, method, marketingStaticDir)) {
-          return;
-        }
-        if (tryServeFrontsiteFile(res, method, staticDir)) {
           return;
         }
         sendHtmlDocument(res, method, FRONTSITE_FALLBACK_HTML, "no-cache");

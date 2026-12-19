@@ -121,198 +121,97 @@ function extractMediaBlock(css: string, minWidthPx: number): string {
 }
 
 describe("apps/marketing SSR contract", () => {
-  const DEMO_BASE = "https://demo.fantasyfitness.club";
-  const html = renderToStaticMarkup(
-    createElement(App, { appBaseUrl: APP_BASE, demoBaseUrl: DEMO_BASE }),
-  );
+  const html = renderToStaticMarkup(createElement(App, { appBaseUrl: APP_BASE }));
   const visibleText = stripTagsToVisibleText(html);
+  const anchorMatches = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
+  const anchorsWithText = (text: string) =>
+    anchorMatches.filter((m) => stripTagsToVisibleText(m[2] ?? "") === text);
 
-  it("renders semantic landmarks, exactly one h1, text-scoped CTA hrefs, and invite code jumper", () => {
+  it("renders semantic landmarks and exactly one h1", () => {
     const h1Matches = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi) ?? [];
     expect(h1Matches).toHaveLength(1);
     expect(stripTagsToVisibleText(h1Matches[0] ?? "")).toBe("Fantasy football for your workouts.");
-
     expect(html).toMatch(/<header\b/);
     expect(html).toMatch(/<main\b/);
     expect(html).toMatch(/<footer\b/);
+  });
 
-    const anchorMatches = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
-    const startLeagueAnchors = anchorMatches.filter(
-      (m) => stripTagsToVisibleText(m[2] ?? "") === "Start a League",
-    );
-    const liveDemoAnchors = anchorMatches.filter(
-      (m) => stripTagsToVisibleText(m[2] ?? "") === "Try Live Demo",
-    );
-    const privacyAnchors = anchorMatches.filter((m) =>
-      /Privacy Policy/i.test(stripTagsToVisibleText(m[2] ?? "")),
-    );
-    expect(startLeagueAnchors.length).toBeGreaterThanOrEqual(2);
-    for (const anchor of startLeagueAnchors) {
-      expect(anchor[1]).toBe(`${APP_BASE}/?tab=leagues`);
-    }
-    expect(liveDemoAnchors.length).toBeGreaterThanOrEqual(2);
-    for (const anchor of liveDemoAnchors) {
-      expect(anchor[1]).toBe(`${DEMO_BASE}/`);
-    }
-    expect(privacyAnchors.length).toBeGreaterThanOrEqual(2);
-    for (const anchor of privacyAnchors) {
-      expect(anchor[1]).toBe(`${APP_BASE}/privacy`);
-    }
+  it("keeps calls to action minimal: one Log in, one Start a League, and no demo links", () => {
+    const loginAnchors = anchorsWithText("Log in");
+    expect(loginAnchors).toHaveLength(1);
+    expect(loginAnchors[0]?.[1]).toBe(`${APP_BASE}/`);
 
+    const startLeagueAnchors = anchorsWithText("Start a League");
+    expect(startLeagueAnchors).toHaveLength(1);
+    expect(startLeagueAnchors[0]?.[1]).toBe(`${APP_BASE}/?tab=leagues`);
+
+    expect(visibleText).not.toMatch(/Live Demo/i);
+    expect(html).not.toContain("demo.fantasyfitness.club");
+    expect(visibleText).toContain("Free during beta");
+  });
+
+  it("links Privacy and Terms in the footer", () => {
+    const footer = html.match(/<footer\b[\s\S]*?<\/footer>/i)?.[0] ?? "";
+    expect(footer).toContain(`href="${APP_BASE}/privacy"`);
+    expect(footer).toContain(`href="${APP_BASE}/terms"`);
+    expect(stripTagsToVisibleText(footer)).toMatch(/Privacy.*Terms/);
+  });
+
+  it("keeps the invite code box", () => {
     expect(html).toContain('id="invite-code-box"');
     expect(html).toContain('id="invite-code-input"');
-    expect(html).toContain('href="#invite-code-box"');
-    expect(visibleText).toContain("Have a code?");
-    expect(visibleText).toContain("Free during beta.");
-    expect(visibleText).toContain(
-      "Paste just the code or the whole text message from your commissioner.",
-    );
-    expect(visibleText).toContain("PLAY IN BROWSER");
+    expect(html).toMatch(/<label[^>]*for="invite-code-input"/);
   });
 
-  it("renders coherent live Week 3 Matchup with YT/WATCH vs CASEY B./HYBRID and balanced sections", () => {
-    expect(visibleText).toContain("Week 3 Matchup");
-    expect(html).toContain(">YT<");
-    expect(visibleText).toContain("YOUR TEAM");
-    expect(visibleText).toContain("CASEY B.");
-    expect(visibleText).toContain("WATCH");
-    expect(visibleText).toContain("HYBRID");
-    expect(visibleText).toContain("POINT SHARE 49%");
+  it("renders the simple sections: how it works, scoring at a glance, watches, privacy, and 5 FAQs", () => {
+    expect(html).toContain('id="how-it-works"');
+    expect(html).toContain('id="scoring"');
+    expect(html).toContain('id="faq"');
+
+    const steps = [...html.matchAll(/<li\b[^>]*class="step"/gi)];
+    expect(steps).toHaveLength(3);
+
+    const chips = [...html.matchAll(/<li\b[^>]*class="category-chip"/gi)];
+    expect(chips).toHaveLength(6);
+    expect(visibleText).toContain("Ally Flex");
+
+    for (const gear of ["Apple Watch", "Garmin", "Pixel Watch", "Fitbit", "Strava"]) {
+      expect(visibleText).toContain(gear);
+    }
+    expect(visibleText).toContain("Friends see scores, never your raw health data.");
+
+    const faqMatches = [...html.matchAll(/<details\b[^>]*class="faq-item"[^>]*>/gi)];
+    expect(faqMatches).toHaveLength(5);
+  });
+
+  it("leaves detailed rules and the score calculator out of the landing page", () => {
+    expect(html).not.toContain('id="calc-steps"');
+    expect(visibleText).not.toMatch(/Score Your Week/i);
+    expect(visibleText).not.toMatch(/Weekly Max/i);
+    expect(visibleText).not.toMatch(/pts\s*\/\s*day/i);
+    expect(visibleText).not.toMatch(/\bpt\s*\/\s*1k\b/i);
+    // No scrolling ticker bar.
+    expect(html).not.toContain("ticker");
+  });
+
+  it("renders a sample matchup card that shows opponent points only", () => {
+    expect(visibleText).toContain("Week 3");
+    expect(visibleText).toContain("Sample");
+    expect(visibleText).toContain("Casey B.");
     expect(visibleText).toContain("198.5");
     expect(visibleText).toContain("210.5");
-    expect(visibleText).toContain("8,500 steps × 6d");
-    expect(visibleText).toContain("35m × 6d · 4 workouts");
-    expect(visibleText).toContain("Sample matchup.");
-    expect(visibleText).toContain("Pick: Sam (Zone 2)");
-    expect(visibleText).toContain("Pick: Devon (Steps)");
-    expect(visibleText).toContain("Mon–Sun Sync");
-    expect(visibleText).toContain("Tuesday correction window (default 36h)");
-    expect(visibleText).toContain("Mirror one league mate's slot each week");
-    expect(visibleText).toContain("Supported watches & private leagues");
-    expect(visibleText).toContain("Data & Deletion");
-    expect(visibleText).toContain("standard columns (date, steps, sleep, active min)");
-    expect(visibleText).toContain("ODD TEAMS");
-    expect(visibleText).toContain("SICK OR INJURED");
-    expect(visibleText).toContain("POSTSEASON");
-    expect(visibleText).toContain("0–4 commissioner-set passes per season (default 1)");
-
-    // Realistic Desk Walker default (<= 9,000 steps/day).
-    const stepsInputMatch = html.match(/id="calc-steps"[^>]*value="(\d+)"/i);
-    expect(stepsInputMatch).not.toBeNull();
-    expect(Number(stepsInputMatch?.[1])).toBeLessThanOrEqual(9000);
-
-    const boxScoreTable = html.match(/<table\b[^>]*class="box-score-table"[\s\S]*?<\/table>/i);
-    expect(boxScoreTable).not.toBeNull();
-    const tfootMatch = (boxScoreTable?.[0] ?? "").match(/<tfoot\b[^>]*>([\s\S]*?)<\/tfoot>/i);
-    const tfootHtml = tfootMatch?.[1] ?? "";
-    expect(tfootHtml).toContain("LIVE");
-    expect(tfootHtml).not.toContain("FINAL");
-    expect(tfootHtml).not.toMatch(/Points only/i);
-    const tfootCells = [...tfootHtml.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)];
-    expect(tfootCells).toHaveLength(5);
-    expect(stripTagsToVisibleText(tfootCells[1]?.[1] ?? "")).toMatch(/^\d+\.\d$/);
-    expect(stripTagsToVisibleText(tfootCells[3]?.[1] ?? "")).toMatch(/^\d+\.\d$/);
-    expect(stripTagsToVisibleText(tfootCells[4]?.[1] ?? "")).toBe("");
-  });
-
-  it("lists each supported wearable with its exact honest sync stamp, beta note, and 8 FAQ items (only Q1 open)", () => {
-    const expectedGearStamps: Record<string, string> = {
-      "Apple Watch": "SHORTCUT / EXPORT",
-      Garmin: "CSV / BRIDGE",
-      "Pixel Watch": "FITBIT / EXPORT",
-      Strava: "LINK OR CSV",
-      Fitbit: "LINK OR CSV",
-      "Studio Check-In": "MANUAL",
-    };
-    const gearItems = [
-      ...html.matchAll(/<li\b[^>]*class="gear-item[^"]*"[^>]*>([\s\S]*?)<\/li>/gi),
-    ];
-    expect(gearItems).toHaveLength(Object.keys(expectedGearStamps).length);
-    for (const [provider, expectedStamp] of Object.entries(expectedGearStamps)) {
-      const matchedItem = gearItems.find((item) =>
-        stripTagsToVisibleText(item[1] ?? "").startsWith(provider),
-      );
-      expect(matchedItem, `missing gear-item for ${provider}`).toBeDefined();
-      const itemText = stripTagsToVisibleText(matchedItem?.[1] ?? "");
-      expect(itemText, `${provider} stamp mismatch`).toContain(expectedStamp);
-    }
-
-    expect(visibleText).toMatch(/iOS/i);
-    expect(visibleText).toMatch(/Android/i);
-    expect(visibleText).toMatch(/beta/i);
-    expect(visibleText).toContain("Google Sign-In");
-    expect(visibleText).not.toMatch(/Download on the App Store/i);
-    expect(visibleText).not.toMatch(/Get it on Google Play/i);
-
-    const faqMatches = [...html.matchAll(/<details\b([^>]*)class="faq-item"([^>]*)>/gi)];
-    expect(faqMatches).toHaveLength(8);
-    const openFaqMatches = faqMatches.filter((m) => /\bopen(?:="[^"]*")?(?=\s|$|>)/i.test(m[0]));
-    expect(openFaqMatches).toHaveLength(1);
-    expect(/\bopen(?:="[^"]*")?/i.test(faqMatches[0]?.[0] ?? "")).toBe(true);
-  });
-
-  it("renders accurate live scoring rules and avoids stale PRD claims", () => {
-    expect(visibleText).toContain("4–24");
-    expect(visibleText).toContain("Redemption Cup");
-    expect(visibleText).toContain("288.0");
-    expect(visibleText).toMatch(/7h\+\s*=\s*full\s*5\.0\s*pts\/day/i);
-    expect(visibleText).toMatch(/6,000\s*steps\s*OR\s*≥\s*20\s*active\s*min/i);
-    expect(visibleText).toContain("70%");
-    expect(visibleText).toContain("4 active days/wk");
-    expect(visibleText).toContain("0.5 pt / 1k (10k–16k)");
-    expect(visibleText).toContain("0.75/1k to 8k, 0.25/1k (8k–12k)");
-    expect(visibleText).toContain("5–<7h = 2");
-    expect(visibleText).toContain("Improves or holds");
-    expect(visibleText).toContain("Below baseline or not tracked");
-    expect(visibleText).toContain("Up to 126.0");
-
-    // Stale PRD text must never return.
-    expect(visibleText).not.toMatch(/\b4[–-]12\b/);
-    expect(visibleText).not.toMatch(/>\s*9h\s*=\s*3/i);
-    expect(visibleText).not.toMatch(/toilet bowl/i);
-  });
-
-  it("enforces strict per-row Points-Only Opponent Privacy across all 14 opponent cells", () => {
-    const boxScoreTable = html.match(/<table\b[^>]*class="box-score-table"[\s\S]*?<\/table>/i);
-    const tbodyMatch = (boxScoreTable?.[0] ?? "").match(/<tbody\b[^>]*>([\s\S]*?)<\/tbody>/i);
-    const rows = [...(tbodyMatch?.[1] ?? "").matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)];
-    expect(rows).toHaveLength(7);
-
-    const privateSlots = new Set(["STEP", "SLP", "Z2", "ACT"]);
-    for (const row of rows) {
-      const cells = [...(row[1] ?? "").matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)];
-      const slot = stripTagsToVisibleText(cells[2]?.[1] ?? "");
-      const oppLabel = stripTagsToVisibleText(cells[4]?.[1] ?? "");
-      if (privateSlots.has(slot)) {
-        expect(oppLabel, `${slot} opponent cell must be exactly "Private"`).toBe("Private");
-      }
-    }
 
     const oppCells = [...html.matchAll(/<td\b[^>]*data-side="opponent"[^>]*>([\s\S]*?)<\/td>/gi)];
-    expect(oppCells).toHaveLength(14);
-
-    const oppText = oppCells.map((m) => stripTagsToVisibleText(m[1] ?? "")).join(" | ");
-    expect(oppText).toContain("Private");
-    expect(oppText).toContain("6-day streak");
-    expect(oppText).toContain("Unchanged");
-    expect(oppText).toContain("Pick: Devon (Steps)");
-    expect(oppText).not.toMatch(/Hidden/i);
-    expect(oppText).not.toMatch(/Points only/i);
-
-    // Raw biometric units/values must never leak into opponent cells.
-    expect(oppText).not.toMatch(/\b\d+[a-z]*\s*steps\b/i);
-    expect(oppText).not.toMatch(/\b\d+\s*k\b/i);
-    expect(oppText).not.toMatch(/\d+\s*h\b/i);
-    expect(oppText).not.toMatch(/\b\d+\s*m(?:in)?(?=\/|\s|$)/i);
-    expect(oppText).not.toMatch(/\bmin\/(wk|d)\b/i);
-    expect(oppText).not.toMatch(/\bbpm\b/i);
-    expect(oppText).not.toMatch(/\bvo2\b/i);
-    expect(oppText).not.toMatch(/\bwkt\b/i);
-    expect(oppText).not.toMatch(/workouts?/i);
-    expect(oppText).not.toMatch(/\b\d{4,5}\b/);
-    expect(oppText).not.toMatch(/\b\d{1,3},\d{3}\b/);
+    expect(oppCells).toHaveLength(6);
+    for (const cell of oppCells) {
+      expect(stripTagsToVisibleText(cell[1] ?? "")).toMatch(/^\d+\.\d$/);
+    }
   });
 
+  it("keeps league size claims accurate", () => {
+    expect(visibleText).toContain("4 to 24");
+    expect(visibleText).not.toMatch(/\b4[–-]12\b/);
+  });
   it("contains zero spaced em-dashes, banned tech-stack leaks, internal token leaks, or AI-slop clichés", () => {
     const spacedEmDashes = visibleText.match(/ — /g) ?? [];
     expect(spacedEmDashes).toHaveLength(0);
@@ -462,20 +361,14 @@ describe("apps/marketing source, CSS, WCAG contrast, CSP, and asset hygiene audi
       ["--ink-primary", "--bg-canvas", "primary ink on canvas"],
       ["--ink-primary", "--bg-surface", "primary ink on surface"],
       ["--ink-secondary", "--bg-canvas", "secondary ink on canvas"],
-      ["--ink-secondary", "--bg-col-header", "secondary ink on column header"],
       ["--ink-secondary", "--bg-surface", "secondary ink on surface"],
       ["--ink-muted", "--bg-surface", "muted ink on surface"],
-      ["--ink-muted", "--bg-zebra", "muted ink on zebra"],
       ["--ink-on-dark", "--bg-obsidian", "on-dark ink on obsidian"],
-      ["--ink-on-dark", "--bg-module-bar", "on-dark ink on module bar"],
-      ["--ink-on-dark-muted", "--bg-obsidian", "muted on-dark on obsidian"],
-      ["--ink-on-dark-muted", "--bg-charcoal", "muted on-dark on charcoal"],
       ["--ink-on-dark", "--navy", "white on navy"],
       ["--navy", "--bg-surface", "navy on surface"],
-      ["--turf-green", "--bg-surface", "turf on surface"],
-      ["--turf-green", "--turf-tint", "turf on turf tint"],
+      ["--navy", "--navy-tint", "navy on navy tint"],
       ["--broadcast-red", "--bg-surface", "red on surface"],
-      ["--broadcast-red", "--broadcast-red-tint", "red on red tint"],
+      ["--broadcast-red", "--bg-canvas", "red on canvas"],
       ["--flag-gold", "--bg-surface", "gold on surface"],
       ["--flag-gold", "--flag-gold-tint", "gold on gold tint"],
     ];
@@ -486,14 +379,11 @@ describe("apps/marketing source, CSS, WCAG contrast, CSP, and asset hygiene audi
       ).toBeGreaterThanOrEqual(4.5);
     }
 
-    // Muted ink (#6B7280) must never be paired directly with --bg-col-header or --bg-canvas.
+    // Muted ink (#6B7280) must never be paired directly with --bg-canvas.
     for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       const selector = (match[1] ?? "").trim();
       const body = match[2] ?? "";
       if (body.includes("var(--ink-muted)")) {
-        expect(body, `${selector} must not pair --ink-muted with --bg-col-header`).not.toContain(
-          "var(--bg-col-header)",
-        );
         expect(body, `${selector} must not pair --ink-muted with --bg-canvas`).not.toContain(
           "var(--bg-canvas)",
         );
@@ -507,32 +397,20 @@ describe("apps/marketing source, CSS, WCAG contrast, CSP, and asset hygiene audi
     );
     expect(css).not.toMatch(/animate-pulse|pulse/i);
     expect(css).toContain(":focus-visible");
+    expect(css).toContain("prefers-reduced-motion");
 
     // Selector-scoped layout guards.
-    expect(findCssRuleBodies(css, /^\.page-section$/).join("\n")).toContain(
-      "scroll-margin-top: 108px",
+    expect(findCssRuleBodies(css, /(^|\s)\.section$/).join("\n")).toContain(
+      "scroll-margin-top: var(--topbar-height)",
     );
-    expect(findCssRuleBodies(css, /^\.calc-select$/).join("\n")).toContain("padding-right: 28px");
-    expect(findCssRuleBodies(css, /^\.bs-sublabel$/).join("\n")).toContain(
+    expect(findCssRuleBodies(css, /^\.tabular$/).join("\n")).toContain(
       "font-variant-numeric: tabular-nums",
     );
 
-    const desktop1024 = extractMediaBlock(css, 1024);
-    expect(findCssRuleBodies(desktop1024, /^\.split-2-grid$/).join("\n")).toContain(
-      "align-items: start",
-    );
-
-    const desktop961 = extractMediaBlock(css, 961);
-    expect(findCssRuleBodies(desktop961, /^\.footer-inner$/).join("\n")).toContain(
-      "flex-wrap: wrap",
-    );
-    expect(findCssRuleBodies(desktop961, /^\.footer-inner$/).join("\n")).not.toContain(
-      "flex-wrap: nowrap",
-    );
-
-    const desktop1200 = extractMediaBlock(css, 1200);
-    expect(findCssRuleBodies(desktop1200, /^\.footer-inner$/).join("\n")).toContain(
-      "flex-wrap: nowrap",
+    const desktop900 = extractMediaBlock(css, 900);
+    expect(findCssRuleBodies(desktop900, /^\.desktop-nav$/).join("\n")).toContain("display: flex");
+    expect(findCssRuleBodies(desktop900, /^\.steps$/).join("\n")).toContain(
+      "grid-template-columns: repeat(3, 1fr)",
     );
   });
 });
