@@ -1,32 +1,16 @@
-import type { ParsedHealthImportBatch } from "@fantasy-fitness/connectors/import-parser";
-import { CheckCircle2, LogOut, RefreshCw, Shield, UserCheck, Watch } from "lucide-react";
-import { formatCalendarDate, formatLocalDateTime } from "../lib/mvp-helpers.js";
-import type {
-  IngestTokenSummary,
-  OAuthConnectionSummary,
-  OAuthProvider,
-  SyncVerificationMethod,
-  SyncVerificationStatus,
-} from "../lib/types.js";
-import { type LoadedCheckInDay, SyncHubPanel } from "./SyncHubPanel.js";
-
-const METHOD_LABELS: Record<SyncVerificationMethod, string> = {
-  oauth: "OAuth Wearable",
-  watch_token: "Verified Watch Token",
-  snapshot: "Activity Snapshot",
-};
+import { LogOut, Shield, Smartphone, UserCheck } from "lucide-react";
+import { isNativeApp, type NativePlatformName, type WatchBrandId } from "../lib/native-platform.js";
+import type { SyncVerificationStatus } from "../lib/types.js";
+import { DataPullCheckCard } from "./DataPullCheckCard.js";
+import { MobileAppCallout } from "./MobileAppCallout.js";
+import { WatchConnectPanel } from "./WatchConnectPanel.js";
 
 export interface SettingsViewProps {
   displayName: string;
   timezone: string;
-  dayResetHour?: number | undefined;
   syncStatus: SyncVerificationStatus | null;
-  loadedDay?: LoadedCheckInDay | null | undefined;
-  tokens: IngestTokenSummary[];
-  freshTokenSecret: string | null;
-  oauthAvailable: { strava: boolean; fitbit: boolean };
-  oauthConnections: OAuthConnectionSummary[];
-  appleShortcutUrl: string | null;
+  selectedBrand: WatchBrandId;
+  onSelectBrand: (brand: WatchBrandId) => void;
   mobileApps?:
     | {
         iosAppUrl: string | null;
@@ -42,176 +26,127 @@ export interface SettingsViewProps {
         syncing: boolean;
       }
     | undefined;
+  lastPullNoData?: boolean | undefined;
+  lastPullError?: string | null | undefined;
   onConnectNativeWatch?: (() => Promise<void>) | undefined;
   onSyncNativeWatch?: (() => Promise<void>) | undefined;
   onDisconnectNativeWatch?: (() => Promise<void>) | undefined;
   onOpenNativeHealthSettings?: (() => Promise<void>) | undefined;
   onOpenPrivacyModal: () => void;
-  onStartOAuthConnect: (provider: OAuthProvider) => Promise<void>;
-  onSyncOAuthProvider: (provider: OAuthProvider) => Promise<void>;
-  onDisconnectOAuthProvider: (provider: OAuthProvider) => Promise<void>;
-  onSubmitManualMetrics: (payload: {
-    localDate: string;
-    steps: number;
-    sleepMinutes: number;
-    zone2Minutes: number;
-    activeMinutes: number;
-    workoutMinutes: number;
-    vo2Max?: number | undefined;
-    restingHr?: number | undefined;
-    clearManualWorkoutDates?: string[] | undefined;
-  }) => Promise<boolean>;
-  onMintSyncToken: (label: string) => Promise<void>;
-  onRevokeSyncToken: (tokenId: string) => Promise<void>;
-  onTestSyncToken: (syncToken: string) => Promise<{
-    ok: boolean;
-    label?: string | undefined;
-    checkedAt?: string | undefined;
-    error?: string | undefined;
-  }>;
-  onImportHealthBatches: (batches: ParsedHealthImportBatch[]) => Promise<boolean>;
-  onRecheckSyncStatus: () => Promise<void>;
+  onCheckDataPull: () => Promise<void>;
   onSignOut: () => void;
   busy: boolean;
+  /** Optional overrides used for deterministic SSR tests. */
+  platformOverride?: NativePlatformName | undefined;
+  isNativeOverride?: boolean | undefined;
+}
+
+function formatWatchSourceLabel(source: SyncVerificationStatus["activeSource"]): string {
+  if (source === "apple_healthkit") return "Apple Health (iOS)";
+  if (source === "health_connect") return "Health Connect (Android)";
+  return "Managed in Mobile App";
 }
 
 export function SettingsView({
   displayName,
   timezone,
-  dayResetHour = 0,
   syncStatus,
-  loadedDay,
-  tokens,
-  freshTokenSecret,
-  oauthAvailable,
-  oauthConnections,
-  appleShortcutUrl,
+  selectedBrand,
+  onSelectBrand,
   mobileApps,
   nativeWatchState,
+  lastPullNoData = false,
+  lastPullError = null,
   onConnectNativeWatch,
   onSyncNativeWatch,
   onDisconnectNativeWatch,
   onOpenNativeHealthSettings,
   onOpenPrivacyModal,
-  onStartOAuthConnect,
-  onSyncOAuthProvider,
-  onDisconnectOAuthProvider,
-  onSubmitManualMetrics,
-  onMintSyncToken,
-  onRevokeSyncToken,
-  onTestSyncToken,
-  onImportHealthBatches,
-  onRecheckSyncStatus,
+  onCheckDataPull,
   onSignOut,
   busy,
+  platformOverride,
+  isNativeOverride,
 }: SettingsViewProps) {
+  const native = isNativeOverride ?? isNativeApp();
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-      <section className="module" aria-label="Data sync verification status">
-        <div className="module-bar">
-          <h2 className="module-bar-title">
-            <Watch size={16} aria-hidden="true" />
-            Data Sync Verification
-          </h2>
-          <button
-            type="button"
-            className="btn btn-dark btn-sm"
-            disabled={busy}
-            onClick={() => void onRecheckSyncStatus()}
-          >
-            <RefreshCw size={13} aria-hidden="true" />
-            Re-check Status
-          </button>
-        </div>
-        <div className="module-body">
-          <div className="settings-status-row">
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              {syncStatus?.verified ? (
-                <span className="stamp stamp-turf">
-                  <CheckCircle2 size={12} aria-hidden="true" />
-                  SYNC VERIFIED
-                </span>
-              ) : (
-                <span className="stamp stamp-correcting">ACTION NEEDED</span>
-              )}
-              {syncStatus?.methods.map((method) => (
-                <span key={method} className="stamp stamp-navy">
-                  {METHOD_LABELS[method]}
-                </span>
-              ))}
-            </div>
-            {syncStatus?.verifiedAt ? (
-              <span className="small muted tabular">
-                Last verified {formatLocalDateTime(syncStatus.verifiedAt, timezone)}
-              </span>
-            ) : null}
-          </div>
-
-          <div className="settings-kpi-grid tabular">
-            <div className="settings-kpi-tile">
-              <span className="ticket-spec-k">Connected Apps</span>
-              <strong className="ticket-spec-v">
-                {syncStatus?.connectedProviders.length
-                  ? syncStatus.connectedProviders
-                      .map((p) => (p === "strava" ? "Strava" : "Fitbit"))
-                      .join(", ")
-                  : "None"}
-              </strong>
-            </div>
-            <div className="settings-kpi-tile">
-              <span className="ticket-spec-k">Verified Tokens</span>
-              <strong className="ticket-spec-v">{syncStatus?.verifiedTokenCount ?? 0}</strong>
-            </div>
-            <div className="settings-kpi-tile">
-              <span className="ticket-spec-k">Real Days Synced</span>
-              <strong className="ticket-spec-v">{syncStatus?.realSnapshotCount ?? 0}</strong>
-            </div>
-            <div className="settings-kpi-tile">
-              <span className="ticket-spec-k">Latest Activity Date</span>
-              <strong className="ticket-spec-v">
-                {syncStatus?.latestSnapshotDate
-                  ? formatCalendarDate(syncStatus.latestSnapshotDate)
-                  : "—"}
-              </strong>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <SyncHubPanel
+      <DataPullCheckCard
         timezone={timezone}
-        activeSyncTimeZone={timezone}
-        dayResetHour={dayResetHour}
-        selectedWeek={1}
-        isDemoSession={false}
-        isDemoLeague={false}
-        isSignedInAccount={true}
-        inZeroLeagueLaunchpad={false}
-        title="Manage or Switch Data Sync Source"
-        tokens={tokens}
-        freshTokenSecret={freshTokenSecret}
-        oauthAvailable={oauthAvailable}
-        oauthConnections={oauthConnections}
-        appleShortcutUrl={appleShortcutUrl}
-        mobileApps={mobileApps}
-        nativeWatchState={nativeWatchState}
-        onConnectNativeWatch={onConnectNativeWatch}
-        onSyncNativeWatch={onSyncNativeWatch}
-        onDisconnectNativeWatch={onDisconnectNativeWatch}
-        onOpenNativeHealthSettings={onOpenNativeHealthSettings}
-        onOpenPrivacyModal={onOpenPrivacyModal}
-        onStartOAuthConnect={onStartOAuthConnect}
-        onSyncOAuthProvider={onSyncOAuthProvider}
-        onDisconnectOAuthProvider={onDisconnectOAuthProvider}
-        onSubmitManualMetrics={onSubmitManualMetrics}
-        onMintSyncToken={onMintSyncToken}
-        onRevokeSyncToken={onRevokeSyncToken}
-        onTestSyncToken={onTestSyncToken}
-        onImportHealthBatches={onImportHealthBatches}
-        onRequireSignIn={() => undefined}
-        loadedDay={loadedDay}
-        busy={busy}
+        selectedBrand={selectedBrand}
+        syncStatus={syncStatus}
+        checking={busy || Boolean(nativeWatchState?.syncing)}
+        lastPullNoData={lastPullNoData}
+        lastPullError={lastPullError}
+        permissionDenied={Boolean(nativeWatchState?.permissionDenied)}
+        onCheckDataPull={onCheckDataPull}
+        onOpenHealthSettings={onOpenNativeHealthSettings}
       />
+
+      {native ? (
+        <WatchConnectPanel
+          title="Manage Watch Connection"
+          timezone={timezone}
+          selectedBrand={selectedBrand}
+          onSelectBrand={onSelectBrand}
+          mobileApps={mobileApps}
+          nativeWatchState={nativeWatchState}
+          onConnectNativeWatch={onConnectNativeWatch}
+          onSyncNativeWatch={onSyncNativeWatch}
+          onDisconnectNativeWatch={onDisconnectNativeWatch}
+          onOpenNativeHealthSettings={onOpenNativeHealthSettings}
+          onOpenPrivacyModal={onOpenPrivacyModal}
+          busy={busy}
+          platformOverride={platformOverride}
+          isNativeOverride={native}
+        />
+      ) : (
+        <section className="module" aria-label="Mobile app watch connection">
+          <div className="module-bar">
+            <h2 className="module-bar-title">
+              <Smartphone size={16} aria-hidden="true" />
+              Mobile App Watch Connection
+            </h2>
+            <span className="stamp stamp-navy">WEB VIEWER</span>
+          </div>
+          <div
+            className="module-body"
+            style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+          >
+            <div className="settings-status-row">
+              <span className="small" style={{ color: "var(--ink-primary)", fontWeight: 600 }}>
+                Active source: {formatWatchSourceLabel(syncStatus?.activeSource ?? null)}
+              </span>
+              {syncStatus?.activeDeviceLabel ? (
+                <span className="stamp stamp-dark">{syncStatus.activeDeviceLabel}</span>
+              ) : null}
+            </div>
+            <p className="small muted" style={{ margin: 0 }}>
+              Supported watches: <strong>Apple Watch</strong>, <strong>Garmin</strong>,{" "}
+              <strong>Pixel Watch</strong>, and <strong>WHOOP</strong> via Apple Health (iOS) or
+              Health Connect (Android).
+            </p>
+            <MobileAppCallout
+              compact
+              heading="Manage or Switch Your Watch in the Mobile App"
+              body="Watch linking runs inside the Fantasy Fitness iOS or Android app. Use Check Data Pull above anytime to verify the latest synced totals on web."
+              mobileApps={mobileApps}
+            />
+          </div>
+          <div className="sync-module-footer">
+            <span className="small muted">Automatic daily sync · Raw samples stay private.</span>
+            <button
+              type="button"
+              className="link-inline sync-privacy-link"
+              onClick={onOpenPrivacyModal}
+            >
+              <Shield size={13} aria-hidden="true" />
+              Privacy &amp; Data Control
+            </button>
+          </div>
+        </section>
+      )}
 
       <section className="module" aria-label="Account and privacy settings">
         <div className="module-bar">

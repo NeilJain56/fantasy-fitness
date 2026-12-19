@@ -20,9 +20,6 @@ import type {
   MemberPreferencesPatch,
   MemberPreferencesRecord,
   MemberProfile,
-  OAuthConnectionSummary,
-  OAuthConnectionsResponse,
-  OAuthProvider,
   PersonalMetricsResponse,
   PublicServerConfig,
   StandingsResponse,
@@ -391,67 +388,6 @@ export function deleteLeagueMessage(
   );
 }
 
-export function fetchOAuthConnections(token: string): Promise<OAuthConnectionsResponse> {
-  return requestJson<OAuthConnectionsResponse>("/api/oauth/connections", { token });
-}
-
-export function startOAuthConnection(
-  token: string,
-  provider: OAuthProvider,
-): Promise<{ provider: OAuthProvider; authorizeUrl: string; expiresAt: string }> {
-  return requestJson(`/api/oauth/${encodeURIComponent(provider)}/start`, {
-    method: "POST",
-    token,
-  });
-}
-
-export function exchangeOAuthCallback(
-  token: string,
-  body: { code: string; state: string; timeZone: string },
-): Promise<{
-  ok: boolean;
-  connection: OAuthConnectionSummary;
-  snapshotsUpserted: number;
-  workoutsUpserted: number;
-  skippedLockedCount: number;
-}> {
-  return requestJson("/api/oauth/exchange", {
-    method: "POST",
-    token,
-    body,
-  });
-}
-
-export function syncOAuthProvider(
-  token: string,
-  provider: OAuthProvider,
-  timeZone: string,
-): Promise<{
-  ok: boolean;
-  provider: OAuthProvider;
-  syncedAt: string;
-  connection: OAuthConnectionSummary;
-  snapshotsUpserted: number;
-  workoutsUpserted: number;
-  skippedLockedCount: number;
-}> {
-  const qs = timeZone ? `?timeZone=${encodeURIComponent(timeZone)}` : "";
-  return requestJson(`/api/oauth/${encodeURIComponent(provider)}/sync${qs}`, {
-    method: "POST",
-    token,
-  });
-}
-
-export function disconnectOAuthProvider(
-  token: string,
-  provider: OAuthProvider,
-): Promise<{ ok: boolean; provider: OAuthProvider; disconnected: boolean }> {
-  return requestJson(`/api/oauth/${encodeURIComponent(provider)}`, {
-    method: "DELETE",
-    token,
-  });
-}
-
 export function purgeAllMyHealthData(
   token: string,
 ): Promise<{ ok: boolean; deletedAt: string; deleted: Record<string, number> }> {
@@ -460,53 +396,6 @@ export function purgeAllMyHealthData(
     token,
     body: { confirm: "DELETE_MY_DATA" },
   });
-}
-
-export function ingestDailyMetrics(
-  token: string,
-  body: {
-    localDate?: string | undefined;
-    source: "manual" | "simulator";
-    steps?: number | undefined;
-    sleepMinutes?: number | undefined;
-    zone2Minutes?: number | undefined;
-    activeMinutes?: number | undefined;
-    vo2Max?: number | undefined;
-    restingHr?: number | undefined;
-    clearManualWorkoutDates?: string[] | undefined;
-    days?:
-      | {
-          localDate: string;
-          steps?: number | undefined;
-          sleepMinutes?: number | undefined;
-          zone2Minutes?: number | undefined;
-          activeMinutes?: number | undefined;
-          workoutCount?: number | undefined;
-          vo2Max?: number | undefined;
-          restingHr?: number | undefined;
-        }[]
-      | undefined;
-    workouts?:
-      | {
-          externalId: string;
-          type: string;
-          startedAt: string;
-          durationSec: number;
-          zone2Minutes?: number | undefined;
-          activeKcal?: number | undefined;
-          avgHr?: number | undefined;
-        }[]
-      | undefined;
-  },
-): Promise<{
-  ok: boolean;
-  source: string;
-  provenance: string;
-  snapshotsUpserted: number;
-  workoutsUpserted: number;
-  workoutsDeleted?: number | undefined;
-}> {
-  return requestJson("/api/ingest/metrics", { method: "POST", token, body });
 }
 
 interface RawPersonalMetricsResponse {
@@ -539,19 +428,6 @@ export async function getMyMetrics(
     snapshots: raw.snapshots,
     workouts: raw.workouts,
   };
-}
-
-export function testIngestToken(syncToken: string): Promise<{
-  ok: boolean;
-  authKind: "user" | "ingest_token";
-  userId: string;
-  verifiedAt: string;
-  tokenId?: string | undefined;
-}> {
-  return requestJson("/api/ingest/test", {
-    method: "POST",
-    token: syncToken,
-  });
 }
 
 export function listSyncTokens(token: string): Promise<{ tokens: IngestTokenSummary[] }> {

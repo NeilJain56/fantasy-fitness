@@ -50,12 +50,14 @@ import {
   getNativeDeviceSyncLabel,
   getNativeWatchConnected,
   getPublicAppOrigin,
+  getSelectedWatchBrand,
   getStoredSyncToken,
   openExternalUrl,
   resolveSafeExternalUrl,
   saveStoredSyncToken,
   setLastNativeSyncAt,
   setNativeWatchConnected,
+  setSelectedWatchBrand,
 } from "./native-platform.js";
 
 describe("native platform helpers, UID-scoped prefs & webview bypass", () => {
@@ -110,6 +112,7 @@ describe("native platform helpers, UID-scoped prefs & webview bypass", () => {
     await saveStoredSyncToken("ff_sync_alice", "u-alice");
     await setLastNativeSyncAt("2026-04-20T12:00:00.000Z", "u-alice");
     await setNativeWatchConnected(true, "u-alice");
+    await setSelectedWatchBrand("whoop", "u-alice");
 
     expect(await getStoredSyncToken("u-alice")).toBe("ff_sync_alice");
     expect(await getStoredSyncToken("u-bob")).toBeNull();
@@ -117,17 +120,21 @@ describe("native platform helpers, UID-scoped prefs & webview bypass", () => {
     expect(await getLastNativeSyncAt("u-bob")).toBeNull();
     expect(await getNativeWatchConnected("u-alice")).toBe(true);
     expect(await getNativeWatchConnected("u-bob")).toBe(false);
+    expect(await getSelectedWatchBrand("u-alice")).toBe("whoop");
+    expect(await getSelectedWatchBrand("u-bob")).toBeNull();
 
-    // Token-only clear (used during 401 rotation) must keep lastSyncAt and watchConnected intact
+    // Token-only clear (used during 401 rotation) must keep lastSyncAt, watchConnected, and watchBrand intact
     await clearStoredSyncToken();
     expect(await getStoredSyncToken("u-alice")).toBeNull();
     expect(await getLastNativeSyncAt("u-alice")).toBe("2026-04-20T12:00:00.000Z");
     expect(await getNativeWatchConnected("u-alice")).toBe(true);
+    expect(await getSelectedWatchBrand("u-alice")).toBe("whoop");
 
-    // Full clear (disconnect / sign-out / purge) wipes all 6 keys
+    // Full clear (disconnect / sign-out / purge) wipes all 8 keys
     await clearAllNativeWatchPrefs();
     expect(await getLastNativeSyncAt("u-alice")).toBeNull();
     expect(await getNativeWatchConnected("u-alice")).toBe(false);
+    expect(await getSelectedWatchBrand("u-alice")).toBeNull();
     expect(mockState.prefs.size).toBe(0);
   });
 
@@ -225,25 +232,68 @@ describe("syncNativeWatchHealth & platform permissions", () => {
     expect(androidPerm.openSettingsAvailable).toBe(true);
     expect(androidReq).toHaveBeenCalledWith({ read: getNativeReadScopes("android") });
 
-    const iosDeniedWorkoutsReq = vi.fn(async () => ({
+    const iosAllCoreDeniedReq = vi.fn(async () => ({
       readAuthorized: [] as HealthDataType[],
-      readDenied: ["workouts" as HealthDataType],
+      readDenied: [
+        "steps",
+        "sleep",
+        "workouts",
+        "heartRate",
+        "restingHeartRate",
+      ] as HealthDataType[],
       writeAuthorized: [] as HealthDataType[],
       writeDenied: [] as HealthDataType[],
     }));
-    const iosPerm = await requestNativeHealthPermissions({
+    const iosDeniedPerm = await requestNativeHealthPermissions({
       isNative: () => true,
       getPlatform: () => "ios",
       healthPlugin: {
         ...baseHealthPlugin,
-        requestAuthorization: iosDeniedWorkoutsReq,
+        requestAuthorization: iosAllCoreDeniedReq,
         queryAggregated: vi.fn(),
         readSamples: vi.fn(),
         queryWorkouts: vi.fn(),
       },
     });
-    expect(iosPerm.granted).toBe(false);
-    expect(iosDeniedWorkoutsReq).toHaveBeenCalledWith({ read: getNativeReadScopes("ios") });
+    expect(iosDeniedPerm.granted).toBe(false);
+    expect(iosAllCoreDeniedReq).toHaveBeenCalledWith({ read: getNativeReadScopes("ios") });
+
+    // WHOOP-safe: steps denied, but sleep/workouts/heartRate authorized -> granted: true
+    const whoopAndroidPerm = await requestNativeHealthPermissions({
+      isNative: () => true,
+      getPlatform: () => "android",
+      healthPlugin: {
+        ...baseHealthPlugin,
+        requestAuthorization: vi.fn(async () => ({
+          readAuthorized: ["sleep", "workouts", "heartRate"] as HealthDataType[],
+          readDenied: ["steps"] as HealthDataType[],
+          writeAuthorized: [] as HealthDataType[],
+          writeDenied: [] as HealthDataType[],
+        })),
+        queryAggregated: vi.fn(),
+        readSamples: vi.fn(),
+        queryWorkouts: vi.fn(),
+      },
+    });
+    expect(whoopAndroidPerm.granted).toBe(true);
+
+    const whoopIosPerm = await requestNativeHealthPermissions({
+      isNative: () => true,
+      getPlatform: () => "ios",
+      healthPlugin: {
+        ...baseHealthPlugin,
+        requestAuthorization: vi.fn(async () => ({
+          readAuthorized: [] as HealthDataType[],
+          readDenied: ["steps"] as HealthDataType[],
+          writeAuthorized: [] as HealthDataType[],
+          writeDenied: [] as HealthDataType[],
+        })),
+        queryAggregated: vi.fn(),
+        readSamples: vi.fn(),
+        queryWorkouts: vi.fn(),
+      },
+    });
+    expect(whoopIosPerm.granted).toBe(true);
   });
 
   it("returns skipReason=not_native on web without touching health plugin", async () => {
@@ -266,9 +316,12 @@ describe("syncNativeWatchHealth & platform permissions", () => {
     expect(queryAggregated).not.toHaveBeenCalled();
   });
 
-  it("enforces exact 15m throttle boundary, future timestamp throttle, and invalid timestamp pass-through", async () => {
+  it("enforces once-a-day local calendar throttle, 24h boundary, future throttle, force bypass, and never marks no_data connected", async () => {
+    expect(NATIVE_SYNC_THROTTLE_MS).toBe(24 * 60 * 60 * 1000);
     const now = new Date("2026-04-20T12:00:00.000Z");
     const queryAggregated = vi.fn().mockResolvedValue({ samples: [] });
+    const setLastSyncAt = vi.fn().mockResolvedValue(undefined);
+    const setWatchConnected = vi.fn().mockResolvedValue(undefined);
     const makeDeps = (lastSync: string | null) => ({
       isNative: () => true,
       getPlatform: () => "android" as const,
@@ -280,25 +333,25 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       },
       getApiBaseUrl: () => DEFAULT_PUBLIC_APP_ORIGIN,
       getLastSyncAt: async () => lastSync,
-      setLastSyncAt: vi.fn().mockResolvedValue(undefined),
-      setWatchConnected: vi.fn().mockResolvedValue(undefined),
+      setLastSyncAt,
+      setWatchConnected,
       clearSyncToken: vi.fn().mockResolvedValue(undefined),
       ensureToken: vi.fn().mockResolvedValue("ff_sync_tok"),
       fetchFn: vi.fn<typeof fetch>(),
       now: () => now,
     });
 
-    // 14m59s ago -> throttled
-    const justInside = new Date(now.getTime() - NATIVE_SYNC_THROTTLE_MS + 1000).toISOString();
+    // Same local calendar day, < 24h ago -> throttled
+    const earlierSameDay = "2026-04-20T01:00:00.000Z";
     expect(
       await syncNativeWatchHealth({
         getFirebaseIdToken: async () => "jwt",
         timeZone: "UTC",
-        deps: makeDeps(justInside),
+        deps: makeDeps(earlierSameDay),
       }),
     ).toMatchObject({ skipped: true, skipReason: "throttled" });
 
-    // Future timestamp -> nowMs - lastMs < 0 < 15m -> throttled
+    // Future timestamp -> throttled
     const futureIso = new Date(now.getTime() + 60_000).toISOString();
     expect(
       await syncNativeWatchHealth({
@@ -308,7 +361,17 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       }),
     ).toMatchObject({ skipped: true, skipReason: "throttled" });
 
-    // Exactly 15m00s ago -> runs
+    // Previous local calendar day even when < 24h elapsed -> pulls
+    const previousLocalDay = "2026-04-19T23:30:00.000Z";
+    expect(
+      await syncNativeWatchHealth({
+        getFirebaseIdToken: async () => "jwt",
+        timeZone: "UTC",
+        deps: makeDeps(previousLocalDay),
+      }),
+    ).toMatchObject({ skipped: true, skipReason: "no_data", syncedAt: null });
+
+    // Exactly 24h ago -> pulls
     const exactBoundary = new Date(now.getTime() - NATIVE_SYNC_THROTTLE_MS).toISOString();
     expect(
       await syncNativeWatchHealth({
@@ -316,27 +379,31 @@ describe("syncNativeWatchHealth & platform permissions", () => {
         timeZone: "UTC",
         deps: makeDeps(exactBoundary),
       }),
-    ).toMatchObject({ skipped: true, skipReason: "no_data" });
+    ).toMatchObject({ skipped: true, skipReason: "no_data", syncedAt: null });
 
-    // Invalid timestamp -> runs
+    // Invalid timestamp -> pulls
     expect(
       await syncNativeWatchHealth({
         getFirebaseIdToken: async () => "jwt",
         timeZone: "UTC",
         deps: makeDeps("not-a-timestamp"),
       }),
-    ).toMatchObject({ skipped: true, skipReason: "no_data" });
+    ).toMatchObject({ skipped: true, skipReason: "no_data", syncedAt: null });
 
-    // force: true bypasses a recent lastSyncAt timestamp
+    // force: true bypasses same-day throttle
     expect(
       await syncNativeWatchHealth({
         getFirebaseIdToken: async () => "jwt",
         timeZone: "UTC",
         force: true,
-        deps: makeDeps(justInside),
+        deps: makeDeps(earlierSameDay),
       }),
-    ).toMatchObject({ skipped: true, skipReason: "no_data" });
-    expect(queryAggregated).toHaveBeenCalledTimes(3);
+    ).toMatchObject({ skipped: true, skipReason: "no_data", syncedAt: null });
+
+    expect(queryAggregated).toHaveBeenCalledTimes(4);
+    // 0-sample no_data pulls must NEVER mark watchConnected or lastSyncAt
+    expect(setLastSyncAt).not.toHaveBeenCalled();
+    expect(setWatchConnected).not.toHaveBeenCalled();
   });
 
   it("aligns rolling window to dayResetHour in timeZone, queries 7 descending HR buckets, and reads exerciseTime via readSamples on iOS only", async () => {

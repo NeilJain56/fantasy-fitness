@@ -96,26 +96,14 @@ export function PrivacyModal({
               <div className="trust-legend-row">
                 <span className="stamp stamp-turf">VERIFIED WATCH</span>
                 <span className="small">
-                  Every scored day came automatically from your wearable app or watch connection.
-                </span>
-              </div>
-              <div className="trust-legend-row">
-                <span className="stamp stamp-navy">HYBRID</span>
-                <span className="small">
-                  Watch auto-sync paired with manual fills on empty fields — verified watch values
-                  can never be overwritten manually.
-                </span>
-              </div>
-              <div className="trust-legend-row">
-                <span className="stamp stamp-correcting">MANUAL</span>
-                <span className="small">
-                  Logged with Studio Check-In tiles or manual day entry before Sunday night lock.
+                  Every scored day came automatically from your watch via Apple Health or Health
+                  Connect.
                 </span>
               </div>
               <div className="trust-legend-row">
                 <span className="stamp stamp-upcoming">NO DATA</span>
                 <span className="small">
-                  No daily activity logged for the selected matchup week yet.
+                  No daily watch activity synced for the selected matchup week yet.
                 </span>
               </div>
             </div>

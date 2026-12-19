@@ -13,9 +13,32 @@ import type {
 export type AppTab = "leagues" | "matchup" | "ally-sync" | "standings" | "settings";
 
 export type SyncVerificationMethod = "oauth" | "watch_token" | "snapshot";
+export type WatchSyncSource = "apple_healthkit" | "health_connect";
+export type SyncConnectionStatus = "verified" | "token_only_no_data" | "not_connected";
+
+export interface SyncLatestPull {
+  localDate: string;
+  source: WatchSyncSource;
+  steps: number;
+  sleepMinutes: number;
+  zone2Minutes: number;
+  activeMinutes: number;
+  workoutCount: number;
+  restingHr: number | null;
+  vo2Max: number | null;
+}
 
 export interface SyncVerificationStatus {
+  checkedAt: string;
+  status: SyncConnectionStatus;
   verified: boolean;
+  activeSource: WatchSyncSource | null;
+  activeDeviceLabel: string | null;
+  lastDeviceSyncAt: string | null;
+  watchSnapshotCount: number;
+  watchWorkoutCount: number;
+  latestPull: SyncLatestPull | null;
+  // Backwards-compatible summary fields
   methods: SyncVerificationMethod[];
   connectedProviders: OAuthProvider[];
   verifiedTokenCount: number;

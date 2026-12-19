@@ -22,6 +22,7 @@ interface LeagueChatCardProps {
   onPostMessage: (body: string, weekNumber?: number) => Promise<boolean>;
   onToggleReaction: (messageId: string, emoji: AllowedMessageReaction) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
+  readOnlyViewer?: boolean | undefined;
 }
 
 const MAX_MSG_LENGTH = 280;
@@ -40,6 +41,7 @@ export function LeagueChatCard({
   onPostMessage,
   onToggleReaction,
   onDeleteMessage,
+  readOnlyViewer = false,
 }: LeagueChatCardProps) {
   const [draft, setDraft] = useState<string>("");
   const [tagCurrentWeek, setTagCurrentWeek] = useState<boolean>(true);
@@ -99,64 +101,74 @@ export function LeagueChatCard({
 
       <div className="module-subbar">
         <span>Private league banter · Ally Flex encouragement &amp; weekly check-ins</span>
-        <span className="small tabular">{MAX_MSG_LENGTH} char limit</span>
+        {readOnlyViewer ? (
+          <span className="stamp stamp-upcoming">READ-ONLY ON WEB</span>
+        ) : (
+          <span className="small tabular">{MAX_MSG_LENGTH} char limit</span>
+        )}
       </div>
 
-      <form
-        className="chat-composer"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const trimmed = draft.trim();
-          if (!trimmed) return;
-          void onPostMessage(trimmed, tagCurrentWeek ? selectedWeek : undefined).then((ok) => {
-            if (ok) {
-              setDraft("");
-            }
-          });
-        }}
-      >
-        <label htmlFor="locker-room-input" className="sr-only">
-          Post a message to your league locker room
-        </label>
-        <textarea
-          id="locker-room-input"
-          className="input chat-textarea"
-          rows={2}
-          maxLength={MAX_MSG_LENGTH}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={`Drop Week ${selectedWeek} banter, PR celebrations, or nudge your Ally Flex teammate...`}
-        />
-        <div className="chat-composer-footer">
-          <label className="chat-week-check">
-            <input
-              type="checkbox"
-              checked={tagCurrentWeek}
-              onChange={(e) => setTagCurrentWeek(e.target.checked)}
-            />
-            <span>Tag Week {selectedWeek}</span>
-          </label>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <span
-              className="small tabular"
-              style={{
-                fontWeight: 700,
-                color: remainingChars <= 20 ? "var(--broadcast-red)" : "var(--ink-secondary)",
-              }}
-            >
-              {draft.length}/{MAX_MSG_LENGTH}
-            </span>
-            <button
-              type="submit"
-              className="btn btn-primary btn-sm"
-              disabled={busy || draft.trim().length === 0}
-            >
-              <Send size={13} aria-hidden="true" />
-              Post
-            </button>
-          </div>
+      {readOnlyViewer ? (
+        <div className="chat-readonly-note">
+          Read-only on web · Open the mobile app to post or react in Locker Room chat.
         </div>
-      </form>
+      ) : (
+        <form
+          className="chat-composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = draft.trim();
+            if (!trimmed) return;
+            void onPostMessage(trimmed, tagCurrentWeek ? selectedWeek : undefined).then((ok) => {
+              if (ok) {
+                setDraft("");
+              }
+            });
+          }}
+        >
+          <label htmlFor="locker-room-input" className="sr-only">
+            Post a message to your league locker room
+          </label>
+          <textarea
+            id="locker-room-input"
+            className="input chat-textarea"
+            rows={2}
+            maxLength={MAX_MSG_LENGTH}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={`Drop Week ${selectedWeek} banter, PR celebrations, or nudge your Ally Flex teammate...`}
+          />
+          <div className="chat-composer-footer">
+            <label className="chat-week-check">
+              <input
+                type="checkbox"
+                checked={tagCurrentWeek}
+                onChange={(e) => setTagCurrentWeek(e.target.checked)}
+              />
+              <span>Tag Week {selectedWeek}</span>
+            </label>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              <span
+                className="small tabular"
+                style={{
+                  fontWeight: 700,
+                  color: remainingChars <= 20 ? "var(--broadcast-red)" : "var(--ink-secondary)",
+                }}
+              >
+                {draft.length}/{MAX_MSG_LENGTH}
+              </span>
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={busy || draft.trim().length === 0}
+              >
+                <Send size={13} aria-hidden="true" />
+                Post
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
 
       {loading && visibleMessages.length === 0 ? (
         <div className="module-body">
@@ -167,14 +179,17 @@ export function LeagueChatCard({
       ) : visibleMessages.length === 0 ? (
         <div className="module-body">
           <p className="muted small" style={{ margin: 0 }}>
-            No messages yet{weekFilter === "week" ? ` for Week ${selectedWeek}` : ""}. Start the
-            conversation above.
+            No messages yet{weekFilter === "week" ? ` for Week ${selectedWeek}` : ""}.
+            {readOnlyViewer
+              ? " Post from the mobile app to start the conversation."
+              : " Start the conversation above."}
           </p>
         </div>
       ) : (
         <div className="chat-feed">
           {visibleMessages.map((msg) => {
-            const canDelete = msg.authorUid === currentUserId || isCommissioner;
+            const canDelete =
+              !readOnlyViewer && (msg.authorUid === currentUserId || isCommissioner);
             return (
               <article key={msg.messageId} className="chat-msg-row">
                 <div className="chat-msg-head">
@@ -215,6 +230,18 @@ export function LeagueChatCard({
                   {ALLOWED_MESSAGE_REACTIONS.map((emoji) => {
                     const users = msg.reactions[emoji] ?? [];
                     const iReacted = users.includes(currentUserId);
+                    if (readOnlyViewer) {
+                      if (users.length === 0) return null;
+                      return (
+                        <span key={emoji} className="reaction-pill-readonly tabular">
+                          <span aria-hidden="true">{emoji}</span>
+                          <span className="reaction-count">{users.length}</span>
+                          <span className="sr-only">
+                            {emoji} reaction{users.length === 1 ? "" : "s"}
+                          </span>
+                        </span>
+                      );
+                    }
                     return (
                       <button
                         key={emoji}

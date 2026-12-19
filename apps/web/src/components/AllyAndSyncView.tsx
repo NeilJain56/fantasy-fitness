@@ -1,4 +1,3 @@
-import type { ParsedHealthImportBatch } from "@fantasy-fitness/connectors/import-parser";
 import {
   LEAGUE_MEDIAN_OPPONENT_ID,
   METRIC_CATEGORIES,
@@ -14,17 +13,17 @@ import {
   formatLockCountdown,
   resolvePersonalLedgerRows,
 } from "../lib/mvp-helpers.js";
+import type { WatchBrandId } from "../lib/native-platform.js";
 import type {
-  IngestTokenSummary,
   LeagueDetailResponse,
   MatchupsResponse,
-  OAuthConnectionSummary,
-  OAuthProvider,
   PersonalSnapshotEntry,
   PersonalWorkoutEntry,
+  SyncVerificationStatus,
 } from "../lib/types.js";
-import { type LoadedCheckInDay, SyncHubPanel } from "./SyncHubPanel.js";
+import { DataPullCheckCard } from "./DataPullCheckCard.js";
 import { formatSleepDuration, TeamShield } from "./TeamShield.js";
+import { WatchConnectPanel } from "./WatchConnectPanel.js";
 
 interface AllyAndSyncViewProps {
   detail: LeagueDetailResponse;
@@ -32,17 +31,16 @@ interface AllyAndSyncViewProps {
   selectedWeek: number;
   currentUserId: string;
   isDemoSession: boolean;
-  isSignedInAccount: boolean;
   inZeroLeagueLaunchpad?: boolean | undefined;
   showInlineSyncHub?: boolean | undefined;
   savedAllyPicksByWeek: Record<number, { targetUserId: string; metricCategory: MetricCategory }>;
   playoffMatchups?: readonly PlayoffSeedMatchup[] | undefined;
   onLoadWeekPicks?: (week: number) => void;
-  tokens: IngestTokenSummary[];
-  freshTokenSecret: string | null;
-  oauthAvailable: { strava: boolean; fitbit: boolean };
-  oauthConnections: OAuthConnectionSummary[];
-  appleShortcutUrl: string | null;
+  syncStatus?: SyncVerificationStatus | null | undefined;
+  selectedBrand: WatchBrandId;
+  onSelectBrand: (brand: WatchBrandId) => void;
+  lastPullNoData?: boolean | undefined;
+  lastPullError?: string | null | undefined;
   mobileApps?:
     | {
         iosAppUrl: string | null;
@@ -65,42 +63,17 @@ interface AllyAndSyncViewProps {
   personalMetrics: PersonalSnapshotEntry[];
   personalWorkouts: PersonalWorkoutEntry[];
   metricsRange: { from: string; to: string } | null;
-  onRefreshPersonalMetrics: () => Promise<void>;
+  onCheckDataPull: () => Promise<void>;
   onJumpToLeaguesTab?: (() => void) | undefined;
   onJumpToSettingsTab?: (() => void) | undefined;
-  onLoadCheckInDay?: ((day: Omit<LoadedCheckInDay, "seq">) => void) | undefined;
   onOpenPrivacyModal: () => void;
-  onStartOAuthConnect: (provider: OAuthProvider) => Promise<void>;
-  onSyncOAuthProvider: (provider: OAuthProvider) => Promise<void>;
-  onDisconnectOAuthProvider: (provider: OAuthProvider) => Promise<void>;
   onSaveAllyPick: (
     weekNumber: number,
     targetUserId: string,
     metricCategory: MetricCategory,
   ) => Promise<void>;
-  onSubmitManualMetrics: (payload: {
-    localDate: string;
-    steps: number;
-    sleepMinutes: number;
-    zone2Minutes: number;
-    activeMinutes: number;
-    workoutMinutes: number;
-    vo2Max?: number | undefined;
-    restingHr?: number | undefined;
-    clearManualWorkoutDates?: string[] | undefined;
-  }) => Promise<boolean>;
-  onSimulateWatchSync: (weekNumber: number) => Promise<void>;
-  onMintSyncToken: (label: string) => Promise<void>;
-  onRevokeSyncToken: (tokenId: string) => Promise<void>;
-  onTestSyncToken: (syncToken: string) => Promise<{
-    ok: boolean;
-    label?: string | undefined;
-    checkedAt?: string | undefined;
-    error?: string | undefined;
-  }>;
-  onImportHealthBatches: (batches: ParsedHealthImportBatch[]) => Promise<boolean>;
-  onRequireSignIn: () => void;
   busy: boolean;
+  readOnlyViewer?: boolean | undefined;
 }
 
 const CATEGORY_LABELS: Record<MetricCategory, string> = {
@@ -116,17 +89,16 @@ export function AllyAndSyncView({
   selectedWeek,
   currentUserId,
   isDemoSession,
-  isSignedInAccount,
   inZeroLeagueLaunchpad = false,
   showInlineSyncHub = true,
   savedAllyPicksByWeek,
   playoffMatchups,
   onLoadWeekPicks,
-  tokens,
-  freshTokenSecret,
-  oauthAvailable,
-  oauthConnections,
-  appleShortcutUrl,
+  syncStatus = null,
+  selectedBrand,
+  onSelectBrand,
+  lastPullNoData = false,
+  lastPullError = null,
   mobileApps,
   nativeWatchState,
   onConnectNativeWatch,
@@ -136,23 +108,13 @@ export function AllyAndSyncView({
   personalMetrics,
   personalWorkouts,
   metricsRange,
-  onRefreshPersonalMetrics,
+  onCheckDataPull,
   onJumpToLeaguesTab,
   onJumpToSettingsTab,
-  onLoadCheckInDay,
   onOpenPrivacyModal,
-  onStartOAuthConnect,
-  onSyncOAuthProvider,
-  onDisconnectOAuthProvider,
   onSaveAllyPick,
-  onSubmitManualMetrics,
-  onSimulateWatchSync,
-  onMintSyncToken,
-  onRevokeSyncToken,
-  onTestSyncToken,
-  onImportHealthBatches,
-  onRequireSignIn,
   busy,
+  readOnlyViewer = false,
 }: AllyAndSyncViewProps) {
   const openWeek =
     detail.weeks.find((w) => Date.now() < Date.parse(w.allyPickLockUtc))?.weekNumber ??
@@ -249,11 +211,7 @@ export function AllyAndSyncView({
     inZeroLeagueLaunchpad || detail.league.isDemo
       ? detail.league.timezone
       : (myMemberPrefs?.timeZone ?? detail.league.timezone);
-  const myDayResetHour =
-    inZeroLeagueLaunchpad || detail.league.isDemo ? 0 : (myMemberPrefs?.dayResetHour ?? 0);
   const activeSyncTimeZone = inZeroLeagueLaunchpad ? browserTimeZone : myEffectiveTimeZone;
-
-  const [loadedDay, setLoadedDay] = useState<LoadedCheckInDay | null>(null);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -279,7 +237,8 @@ export function AllyAndSyncView({
           >
             <span className="small muted">
               Create or join a private league first to draft a weekly Ally Flex slot from a
-              non-opponent manager. You can connect your gear and log workouts below right now.
+              non-opponent manager. You can connect your watch and check your data pull below right
+              now.
             </span>
             {onJumpToLeaguesTab ? (
               <button type="button" className="btn btn-primary btn-sm" onClick={onJumpToLeaguesTab}>
@@ -358,7 +317,38 @@ export function AllyAndSyncView({
           </div>
 
           <div className="module-body">
-            {detail.league.memberUids.length <= 2 ? (
+            {readOnlyViewer ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                {savedPickForTargetWeek ? (
+                  <div className="alert-banner alert-neutral">
+                    <span>
+                      Week {pickWeek} claim:{" "}
+                      <strong style={{ color: "var(--ink-primary)" }}>
+                        {detail.league.memberProfiles[savedPickForTargetWeek.targetUserId]
+                          ?.displayName ?? savedPickForTargetWeek.targetUserId}
+                      </strong>{" "}
+                      ({CATEGORY_LABELS[savedPickForTargetWeek.metricCategory]})
+                      {matchupAllyFlex?.isAutoRolledOver ? " · Auto-carried from last week" : ""}
+                      {matchupAllyFlex?.valid ? (
+                        <>
+                          {" · "}
+                          <strong style={{ color: "var(--turf-green)" }} className="tabular">
+                            +{matchupAllyFlex.points.toFixed(1)} pts
+                          </strong>
+                        </>
+                      ) : null}
+                    </span>
+                  </div>
+                ) : (
+                  <p className="muted small" style={{ margin: 0 }}>
+                    No Ally Flex pick locked for Week {pickWeek} yet.
+                  </p>
+                )}
+                <p className="small muted" style={{ margin: 0 }}>
+                  Draft or update your weekly Ally Flex pick in the Fantasy Fitness mobile app.
+                </p>
+              </div>
+            ) : detail.league.memberUids.length <= 2 ? (
               <div className="alert-banner alert-error">
                 Ally Flex unlocks once your league has 3 or more members so non-opponents are
                 available.
@@ -482,46 +472,39 @@ export function AllyAndSyncView({
       )}
 
       {showInlineSyncHub ? (
-        <SyncHubPanel
-          timezone={detail.league.timezone}
-          activeSyncTimeZone={activeSyncTimeZone}
-          dayResetHour={myDayResetHour}
-          selectedWeek={selectedWeek}
-          isDemoSession={isDemoSession}
-          isDemoLeague={detail.league.isDemo}
-          isSignedInAccount={isSignedInAccount}
-          inZeroLeagueLaunchpad={inZeroLeagueLaunchpad}
-          tokens={tokens}
-          freshTokenSecret={freshTokenSecret}
-          oauthAvailable={oauthAvailable}
-          oauthConnections={oauthConnections}
-          appleShortcutUrl={appleShortcutUrl}
-          mobileApps={mobileApps}
-          nativeWatchState={nativeWatchState}
-          onConnectNativeWatch={onConnectNativeWatch}
-          onSyncNativeWatch={onSyncNativeWatch}
-          onDisconnectNativeWatch={onDisconnectNativeWatch}
-          onOpenNativeHealthSettings={onOpenNativeHealthSettings}
-          onOpenPrivacyModal={onOpenPrivacyModal}
-          onStartOAuthConnect={onStartOAuthConnect}
-          onSyncOAuthProvider={onSyncOAuthProvider}
-          onDisconnectOAuthProvider={onDisconnectOAuthProvider}
-          onSubmitManualMetrics={onSubmitManualMetrics}
-          onSimulateWatchSync={onSimulateWatchSync}
-          onMintSyncToken={onMintSyncToken}
-          onRevokeSyncToken={onRevokeSyncToken}
-          onTestSyncToken={onTestSyncToken}
-          onImportHealthBatches={onImportHealthBatches}
-          onRequireSignIn={onRequireSignIn}
-          loadedDay={loadedDay}
-          busy={busy}
-        />
+        <>
+          <WatchConnectPanel
+            title="Select Your Watch"
+            timezone={activeSyncTimeZone}
+            selectedBrand={selectedBrand}
+            onSelectBrand={onSelectBrand}
+            mobileApps={mobileApps}
+            nativeWatchState={nativeWatchState}
+            onConnectNativeWatch={onConnectNativeWatch}
+            onSyncNativeWatch={onSyncNativeWatch}
+            onDisconnectNativeWatch={onDisconnectNativeWatch}
+            onOpenNativeHealthSettings={onOpenNativeHealthSettings}
+            onOpenPrivacyModal={onOpenPrivacyModal}
+            busy={busy}
+          />
+          <DataPullCheckCard
+            timezone={activeSyncTimeZone}
+            selectedBrand={selectedBrand}
+            syncStatus={syncStatus}
+            checking={busy || Boolean(nativeWatchState?.syncing)}
+            lastPullNoData={lastPullNoData}
+            lastPullError={lastPullError}
+            permissionDenied={Boolean(nativeWatchState?.permissionDenied)}
+            onCheckDataPull={onCheckDataPull}
+            onOpenHealthSettings={onOpenNativeHealthSettings}
+          />
+        </>
       ) : (
-        <section className="module" aria-label="Manage data sync">
+        <section className="module" aria-label="Manage watch sync">
           <div className="module-bar">
             <h2 className="module-bar-title">
               <Watch size={16} aria-hidden="true" />
-              Wearable &amp; Data Sync
+              Watch Connection
             </h2>
             {onJumpToSettingsTab ? (
               <button
@@ -529,34 +512,35 @@ export function AllyAndSyncView({
                 className="btn btn-primary btn-sm"
                 onClick={onJumpToSettingsTab}
               >
-                Manage Sync in Settings &rarr;
+                Manage Watch in Settings &rarr;
               </button>
             ) : null}
           </div>
           <div className="module-body">
             <p className="muted small" style={{ margin: 0 }}>
-              Switch your wearable connection, upload an export file, or verify a watch token
-              anytime in <strong>Settings</strong>.
+              Switch your watch or run an anytime <strong>Check Data Pull</strong> in{" "}
+              <strong>Settings</strong>. Daily totals sync automatically once a day via Apple Health
+              or Health Connect.
             </p>
           </div>
         </section>
       )}
 
-      <section className="module" aria-label="7-day personal training ledger">
+      <section className="module" aria-label="7-day watch activity ledger">
         <div className="module-bar">
           <h2 className="module-bar-title">
             <Activity size={16} aria-hidden="true" />
-            7-Day Personal Training Ledger
+            7-Day Watch Activity Ledger
           </h2>
           {!((isDemoSession || detail.league.isDemo) && !inZeroLeagueLaunchpad) ? (
             <button
               type="button"
-              className="btn btn-dark btn-sm"
-              disabled={busy}
-              onClick={() => void onRefreshPersonalMetrics()}
+              className="btn btn-dark btn-sm pull-check-btn"
+              disabled={busy || Boolean(nativeWatchState?.syncing)}
+              onClick={() => void onCheckDataPull()}
             >
               <RefreshCw size={13} aria-hidden="true" />
-              Refresh
+              Check Data Pull
             </button>
           ) : (
             <span className="stamp stamp-dark">DEMO</span>
@@ -565,10 +549,8 @@ export function AllyAndSyncView({
         <div className="module-subbar">
           <span className="tabular">
             {metricsRange
-              ? `${formatCalendarRange(metricsRange.from, metricsRange.to)} · Tap any day to ${showInlineSyncHub ? "load into Check-In" : "edit in Settings"}`
-              : showInlineSyncHub
-                ? "Tap any day row to load values into Studio Check-In"
-                : "Tap any day row to open and edit in Settings"}
+              ? `${formatCalendarRange(metricsRange.from, metricsRange.to)} · Read-only watch totals`
+              : "Read-only watch totals synced automatically once a day"}
           </span>
         </div>
 
@@ -604,35 +586,15 @@ export function AllyAndSyncView({
             maxDays: 7,
           });
 
-          const loadDayIntoForm = (entry: (typeof ledgerEntries)[number]) => {
-            const row = entry.snapshot;
-            const payload = {
-              localDate: row.localDate,
-              steps: row.steps ?? 0,
-              sleepMinutes: row.sleepMinutes ?? 0,
-              zone2Minutes: row.zone2Minutes ?? 0,
-              activeMinutes: row.activeMinutes ?? 0,
-              workoutMinutes: entry.workoutMinutes,
-              vo2Max: row.vo2Max,
-              restingHr: row.restingHr,
-            };
-            if (!showInlineSyncHub) {
-              if (onLoadCheckInDay) {
-                onLoadCheckInDay(payload);
-              } else {
-                onJumpToSettingsTab?.();
-              }
-              return;
-            }
-            setLoadedDay((prev) => ({
-              seq: (prev?.seq ?? 0) + 1,
-              ...payload,
-            }));
-          };
-
           const provBadge = (prov: string) => {
-            if (prov === "watch" || prov === "shortcut" || prov === "oauth") {
+            if (prov === "watch") {
               return { cls: "stamp stamp-turf", label: "Watch" };
+            }
+            if (prov === "oauth") {
+              return { cls: "stamp stamp-turf", label: "Synced" };
+            }
+            if (prov === "shortcut") {
+              return { cls: "stamp stamp-navy", label: "Legacy" };
             }
             if (prov === "manual") {
               return { cls: "stamp stamp-correcting", label: "Manual" };
@@ -640,16 +602,15 @@ export function AllyAndSyncView({
             if (prov === "simulator") {
               return { cls: "stamp stamp-navy", label: "Demo" };
             }
-            return { cls: "stamp stamp-upcoming", label: "Empty" };
+            return { cls: "stamp stamp-upcoming", label: "No Data" };
           };
 
           if (ledgerEntries.length === 0) {
             return (
               <div className="module-body">
                 <p className="muted small" style={{ margin: 0 }}>
-                  {showInlineSyncHub
-                    ? "No watch or manual entries logged in the last 7 days yet. Choose any Door above to populate your ledger."
-                    : "No watch or manual entries logged in the last 7 days yet. Open Settings to sync a wearable or log activity."}
+                  No watch records pulled in the last 7 days yet. Open <strong>Settings</strong> or
+                  tap <strong>Check Data Pull</strong> above once your watch is linked.
                 </p>
               </div>
             );
@@ -676,21 +637,8 @@ export function AllyAndSyncView({
                         const row = entry.snapshot;
                         const badge = provBadge(row.provenance);
                         return (
-                          <tr key={row.localDate} className="row-clickable">
-                            <td className="tabular">
-                              <button
-                                type="button"
-                                className="ledger-load-btn tabular"
-                                aria-label={
-                                  showInlineSyncHub
-                                    ? `Load ${formatCalendarDate(row.localDate)} metrics into Studio Check-In`
-                                    : `Load ${formatCalendarDate(row.localDate)} metrics in Settings`
-                                }
-                                onClick={() => loadDayIntoForm(entry)}
-                              >
-                                {formatCalendarDate(row.localDate)}
-                              </button>
-                            </td>
+                          <tr key={row.localDate}>
+                            <td className="tabular">{formatCalendarDate(row.localDate)}</td>
                             <td>
                               <span className={badge.cls}>{badge.label}</span>
                             </td>
@@ -714,12 +662,7 @@ export function AllyAndSyncView({
                   const row = entry.snapshot;
                   const badge = provBadge(row.provenance);
                   return (
-                    <button
-                      key={row.localDate}
-                      type="button"
-                      className="ledger-card"
-                      onClick={() => loadDayIntoForm(entry)}
-                    >
+                    <div key={row.localDate} className="ledger-card is-readonly">
                       <div className="ledger-card-top">
                         <strong className="tabular">{formatCalendarDate(row.localDate)}</strong>
                         <span className={badge.cls}>{badge.label}</span>
@@ -731,7 +674,7 @@ export function AllyAndSyncView({
                         <span>{row.activeMinutes ?? 0}m act</span>
                         <span>{entry.workoutCount} wkts</span>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
