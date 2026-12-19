@@ -492,6 +492,7 @@ describe("createAppServer", () => {
       service: "fantasy-fitness-api",
       appUrl: "https://app.fantasyfitness.club",
       siteUrl: "https://fantasyfitness.club",
+      health: "/api/health",
       healthz: "/healthz",
     });
 
@@ -631,6 +632,7 @@ describe("createAppServer", () => {
       "https://fantasyfitness.club",
       "https://app.fantasyfitness.club",
       "https://demo.fantasyfitness.club",
+      "https://try-fantasy-fitness.cloud.run",
       "https://fantasy-fitness.cloud.run",
     ]) {
       const pre = await rawRequest(
@@ -648,6 +650,7 @@ describe("createAppServer", () => {
       "http://fantasyfitness.club",
       "http://app.fantasyfitness.club",
       "http://demo.fantasyfitness.club",
+      "http://try-fantasy-fitness.cloud.run",
     ]) {
       const blocked = await rawRequest(
         "/api/config/public",
@@ -657,5 +660,109 @@ describe("createAppServer", () => {
       expect(blocked.status).toBe(403);
       expect(blocked.headers["access-control-allow-origin"]).toBeUndefined();
     }
+  });
+
+  it("serves marketingStaticDir on apex, /app-config.js, try-fantasy-fitness.cloud.run demo mode, GET/HEAD /api/health, and /favicon.ico fallback", async () => {
+    const http = await import("node:http");
+    const webDir = mkdtempSync(join(tmpdir(), "ff-web-"));
+    const mktDir = mkdtempSync(join(tmpdir(), "ff-mkt-"));
+    tempDirs.push(webDir, mktDir);
+    writeFileSync(join(webDir, "index.html"), "<!doctype html><div>APP_SPA</div>");
+    writeFileSync(join(mktDir, "index.html"), "<!doctype html><div>MARKETING_SITE</div>");
+    writeFileSync(join(mktDir, "favicon.svg"), "<svg></svg>");
+    mkdirSync(join(mktDir, "assets"), { recursive: true });
+    writeFileSync(join(mktDir, "assets", "mkt.js"), "console.log('mkt');");
+
+    const srv = createAppServer({
+      staticDir: webDir,
+      marketingStaticDir: mktDir,
+      env: {
+        K_SERVICE: "fantasy-fitness",
+        PUBLIC_APP_URL: "https://app.fantasyfitness.club",
+        PUBLIC_DEMO_URL: "https://try-fantasy-fitness.cloud.run",
+      },
+    });
+    servers.push(srv);
+    await new Promise<void>((resolve) => {
+      srv.listen(0, "127.0.0.1", () => resolve());
+    });
+    const addr = srv.address() as AddressInfo;
+
+    const req = (path: string, headers: Record<string, string>, method = "GET") =>
+      new Promise<{
+        status: number;
+        headers: Record<string, string | string[] | undefined>;
+        body: string;
+      }>((resolveReq, rejectReq) => {
+        const r = http.request(
+          { hostname: "127.0.0.1", port: addr.port, path, method, headers },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c: Buffer) => chunks.push(c));
+            res.on("end", () =>
+              resolveReq({
+                status: res.statusCode ?? 0,
+                headers: res.headers,
+                body: Buffer.concat(chunks).toString("utf8"),
+              }),
+            );
+          },
+        );
+        r.on("error", rejectReq);
+        r.end();
+      });
+
+    // Apex serves marketing dist + assets + blocks /index.html
+    const apex = await req("/", { "x-forwarded-host": "fantasyfitness.club" });
+    expect(apex.status).toBe(200);
+    expect(apex.body).toContain("MARKETING_SITE");
+    const mktAsset = await req("/assets/mkt.js", { "x-forwarded-host": "fantasyfitness.club" });
+    expect(mktAsset.status).toBe(200);
+    expect(mktAsset.body).toContain("console.log('mkt');");
+    const blockedIdx = await req("/index.html", { "x-forwarded-host": "fantasyfitness.club" });
+    expect(blockedIdx.status).toBe(404);
+
+    // /app-config.js works on apex and is 404 on api host
+    const cfgJs = await req("/app-config.js", { "x-forwarded-host": "fantasyfitness.club" });
+    expect(cfgJs.status).toBe(200);
+    expect(cfgJs.body).toContain("https:\\/\\/try-fantasy-fitness.cloud.run");
+    expect(cfgJs.body).toContain("https:\\/\\/app.fantasyfitness.club");
+    const apiCfgJs = await req("/app-config.js", { "x-forwarded-host": "api.fantasyfitness.club" });
+    expect(apiCfgJs.status).toBe(404);
+
+    // try-fantasy-fitness.cloud.run behaves as demo host
+    const tryCfg = await req("/api/config/public", {
+      "x-forwarded-host": "try-fantasy-fitness.cloud.run",
+    });
+    expect(tryCfg.status).toBe(200);
+    expect(JSON.parse(tryCfg.body)).toMatchObject({
+      hostMode: "demo",
+      urls: {
+        appUrl: "https://app.fantasyfitness.club",
+        demoUrl: "https://try-fantasy-fitness.cloud.run",
+      },
+    });
+    const tryJoin = await req("/?join=INV99", {
+      "x-forwarded-host": "try-fantasy-fitness.cloud.run",
+    });
+    expect(tryJoin.status).toBe(302);
+    expect(tryJoin.headers.location).toBe("https://app.fantasyfitness.club/?join=INV99");
+
+    // GET/HEAD /api/health and HEAD /api/config/public succeed
+    expect(
+      (await req("/api/health", { "x-forwarded-host": "api.fantasyfitness.club" }, "GET")).status,
+    ).toBe(200);
+    expect(
+      (await req("/api/health", { "x-forwarded-host": "api.fantasyfitness.club" }, "HEAD")).status,
+    ).toBe(200);
+    expect(
+      (await req("/api/config/public", { "x-forwarded-host": "app.fantasyfitness.club" }, "HEAD"))
+        .status,
+    ).toBe(200);
+
+    // /favicon.ico returns SVG instead of 404
+    const fav = await req("/favicon.ico", { "x-forwarded-host": "fantasyfitness.club" });
+    expect(fav.status).toBe(200);
+    expect(fav.headers["content-type"]).toBe("image/svg+xml");
   });
 });

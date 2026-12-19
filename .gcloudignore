@@ -11,7 +11,9 @@
 .github/
 docs/
 apps/mobile/
-apps/marketing/
+apps/marketing/*
+!apps/marketing/dist
+apps/marketing/dist/**/*.map
 coverage/
 *.tsbuildinfo
 **/*.test.ts

@@ -284,6 +284,7 @@ export function isDemoHostLocation(
   }
   if (
     normalizedHost === "demo.fantasyfitness.club" ||
+    normalizedHost === "try-fantasy-fitness.cloud.run" ||
     normalizedHost === "demo-fantasy-fitness.cloud.run"
   ) {
     return true;

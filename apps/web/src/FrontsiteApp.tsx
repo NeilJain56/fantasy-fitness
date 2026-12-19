@@ -4,7 +4,11 @@ import { TeamShield } from "./components/TeamShield.js";
 
 const APP_URL = "https://app.fantasyfitness.club";
 const START_LEAGUE_URL = "https://app.fantasyfitness.club/?tab=leagues";
-const DEMO_URL = "https://demo.fantasyfitness.club";
+const DEMO_URL =
+  (typeof window !== "undefined"
+    ? (window as { __FF_MARKETING_CONFIG__?: { demoBaseUrl?: string } }).__FF_MARKETING_CONFIG__
+        ?.demoBaseUrl
+    : undefined) || "https://try-fantasy-fitness.cloud.run";
 const PRIVACY_URL = "https://fantasyfitness.club/privacy";
 
 const RULES = DEFAULT_SCORING_RULESET;
@@ -268,7 +272,7 @@ export function FrontsiteApp() {
               <span className="fs-module-title tabular">WEEK 6 · OCT 12–18</span>
               <span className="fs-stamp-group">
                 <span className="fs-stamp fs-stamp-live">LIVE</span>
-                <span className="fs-stamp fs-stamp-rules">RULES v{RULES.version}</span>
+                <span className="fs-stamp fs-stamp-rules">ALL-AROUND</span>
               </span>
             </div>
 

@@ -241,6 +241,87 @@ function tryServeFrontsiteFile(
   return true;
 }
 
+function tryServeMarketingIndexFile(
+  res: ServerResponse,
+  method: string,
+  marketingStaticDir: string | null | undefined,
+): boolean {
+  if (!marketingStaticDir || (method !== "GET" && method !== "HEAD")) {
+    return false;
+  }
+  const rootDir = resolve(marketingStaticDir);
+  if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) {
+    return false;
+  }
+  const realRoot = realpathSync(rootDir);
+  const indexPath = resolve(rootDir, "index.html");
+  if (!existsSync(indexPath)) {
+    return false;
+  }
+  const realIndex = realpathSync(indexPath);
+  if (!realIndex.startsWith(realRoot + sep) || !statSync(realIndex).isFile()) {
+    return false;
+  }
+  sendStaticFile(res, realIndex, method, "no-cache");
+  return true;
+}
+
+function tryServeFaviconFallback(
+  res: ServerResponse,
+  method: string,
+  marketingStaticDir: string | null | undefined,
+  staticDir: string | null | undefined,
+): void {
+  if (
+    tryServeStaticAsset(res, method, "/favicon.svg", marketingStaticDir, {
+      allowSpaFallback: false,
+    })
+  ) {
+    return;
+  }
+  if (
+    tryServeStaticAsset(res, method, "/icon.svg", staticDir, {
+      allowSpaFallback: false,
+    })
+  ) {
+    return;
+  }
+  res.writeHead(204, {
+    "cache-control": "public, max-age=300",
+    "x-content-type-options": "nosniff",
+  });
+  res.end();
+}
+
+function escapeJsonForScript(json: string): string {
+  return json
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e")
+    .replaceAll("/", "\\/")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
+function sendJsonOrHead(
+  res: ServerResponse,
+  method: string,
+  statusCode: number,
+  payload: unknown,
+): void {
+  const body = Buffer.from(JSON.stringify(payload), "utf8");
+  res.writeHead(statusCode, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": String(body.byteLength),
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  if (method === "HEAD") {
+    res.end();
+    return;
+  }
+  res.end(body);
+}
+
 export interface ServerListenConfig {
   host: string;
   port: number;
@@ -251,6 +332,7 @@ export interface AppServerOptions {
   authVerifier?: AuthVerifier | undefined;
   firebaseConfig?: FirebaseAppConfig | undefined;
   staticDir?: string | null | undefined;
+  marketingStaticDir?: string | null | undefined;
   now?: (() => Date) | undefined;
   oauthFetch?: typeof fetch | undefined;
   env?: NodeJS.ProcessEnv | undefined;
@@ -291,13 +373,23 @@ export const CANONICAL_WWW_HOST = "www.fantasyfitness.club";
 export const CANONICAL_APP_HOST = "app.fantasyfitness.club";
 export const CANONICAL_API_HOST = "api.fantasyfitness.club";
 export const CANONICAL_DEMO_HOST = "demo.fantasyfitness.club";
+export const CANONICAL_TRY_DEMO_CLOUD_RUN_HOST = "try-fantasy-fitness.cloud.run";
 export const CANONICAL_DEMO_CLOUD_RUN_HOST = "demo-fantasy-fitness.cloud.run";
+
+function isCanonicalDemoHost(host: string): boolean {
+  return (
+    host === CANONICAL_DEMO_HOST ||
+    host === CANONICAL_TRY_DEMO_CLOUD_RUN_HOST ||
+    host === CANONICAL_DEMO_CLOUD_RUN_HOST
+  );
+}
 
 const BASE_NATIVE_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
 const CANONICAL_HTTPS_ORIGINS = [
   `https://${CANONICAL_SITE_HOST}`,
   `https://${CANONICAL_APP_HOST}`,
   `https://${CANONICAL_DEMO_HOST}`,
+  `https://${CANONICAL_TRY_DEMO_CLOUD_RUN_HOST}`,
   "https://fantasy-fitness.cloud.run",
 ];
 const DEV_VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
@@ -473,6 +565,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
   const now = options.now ?? (() => new Date());
   const firebaseConfig = options.firebaseConfig ?? { enabled: false, publicConfig: null };
   const staticDir = options.staticDir ?? null;
+  const marketingStaticDir = options.marketingStaticDir ?? null;
   const serverEnv = options.env ?? process.env;
   const allowedCorsOrigins = buildAllowedCorsOrigins(serverEnv);
 
@@ -520,7 +613,8 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       if (
         requestHost === CANONICAL_WWW_HOST &&
         (method === "GET" || method === "HEAD") &&
-        pathname !== "/healthz"
+        pathname !== "/healthz" &&
+        pathname !== "/api/health"
       ) {
         const safePath = pathname.replace(/^\/+/, "/");
         res.writeHead(301, {
@@ -536,8 +630,11 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
-      if (method === "GET" && pathname === "/healthz") {
-        sendJson(res, 200, {
+      if (
+        (method === "GET" || method === "HEAD") &&
+        (pathname === "/healthz" || pathname === "/api/health")
+      ) {
+        sendJsonOrHead(res, method, 200, {
           ok: true,
           service: "fantasy-fitness-api",
           rulesetVersion: DEFAULT_SCORING_RULESET.version,
@@ -545,10 +642,9 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
-      if (method === "GET" && pathname === "/api/config/public") {
-        const isDemoHost =
-          requestHost === CANONICAL_DEMO_HOST || requestHost === CANONICAL_DEMO_CLOUD_RUN_HOST;
-        sendJson(res, 200, {
+      if ((method === "GET" || method === "HEAD") && pathname === "/api/config/public") {
+        const isDemoHost = isCanonicalDemoHost(requestHost);
+        sendJsonOrHead(res, method, 200, {
           authEnabled: firebaseConfig.enabled && firebaseConfig.publicConfig !== null,
           firebase: firebaseConfig.publicConfig,
           hostMode: isDemoHost ? "demo" : "app",
@@ -615,20 +711,12 @@ export function createAppServer(options: AppServerOptions = {}): Server {
 
       if (requestHost === CANONICAL_API_HOST) {
         if ((method === "GET" || method === "HEAD") && pathname === "/") {
-          if (method === "HEAD") {
-            res.writeHead(200, {
-              "content-type": "application/json; charset=utf-8",
-              "cache-control": "no-store",
-              "x-content-type-options": "nosniff",
-            });
-            res.end();
-            return;
-          }
-          sendJson(res, 200, {
+          sendJsonOrHead(res, method, 200, {
             ok: true,
             service: "fantasy-fitness-api",
             appUrl: `https://${CANONICAL_APP_HOST}`,
             siteUrl: `https://${CANONICAL_SITE_HOST}`,
+            health: "/api/health",
             healthz: "/healthz",
           });
           return;
@@ -645,7 +733,33 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
-      if (requestHost === CANONICAL_DEMO_HOST || requestHost === CANONICAL_DEMO_CLOUD_RUN_HOST) {
+      if ((method === "GET" || method === "HEAD") && pathname === "/app-config.js") {
+        const appBaseUrl =
+          sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_APP_URL, { originOnly: true }) ??
+          `https://${CANONICAL_APP_HOST}`;
+        const demoBaseUrl =
+          sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_DEMO_URL, { originOnly: true }) ??
+          `https://${CANONICAL_DEMO_HOST}`;
+        const serialized = escapeJsonForScript(JSON.stringify({ appBaseUrl, demoBaseUrl }));
+        const script = Buffer.from(
+          `window.__FF_MARKETING_CONFIG__ = Object.freeze(${serialized});\n`,
+          "utf8",
+        );
+        res.writeHead(200, {
+          "content-type": "application/javascript; charset=utf-8",
+          "content-length": String(script.byteLength),
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        });
+        if (method === "HEAD") {
+          res.end();
+          return;
+        }
+        res.end(script);
+        return;
+      }
+
+      if (isCanonicalDemoHost(requestHost)) {
         if (
           (method === "GET" || method === "HEAD") &&
           pathname === "/" &&
@@ -672,10 +786,25 @@ export function createAppServer(options: AppServerOptions = {}): Server {
             res.end();
             return;
           }
+          if (tryServeMarketingIndexFile(res, method, marketingStaticDir)) {
+            return;
+          }
           if (tryServeFrontsiteFile(res, method, staticDir)) {
             return;
           }
           sendHtmlDocument(res, method, FRONTSITE_FALLBACK_HTML, "no-cache");
+          return;
+        }
+        if ((method === "GET" || method === "HEAD") && pathname === "/favicon.ico") {
+          tryServeFaviconFallback(res, method, marketingStaticDir, staticDir);
+          return;
+        }
+        if (
+          tryServeStaticAsset(res, method, pathname, marketingStaticDir, {
+            allowSpaFallback: false,
+            blockedCanonicalPaths: ["/index.html"],
+          })
+        ) {
           return;
         }
         if (
@@ -690,7 +819,15 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
+      if ((method === "GET" || method === "HEAD") && pathname === "/favicon.ico") {
+        tryServeFaviconFallback(res, method, marketingStaticDir, staticDir);
+        return;
+      }
+
       if ((method === "GET" || method === "HEAD") && pathname === "/frontsite") {
+        if (tryServeMarketingIndexFile(res, method, marketingStaticDir)) {
+          return;
+        }
         if (tryServeFrontsiteFile(res, method, staticDir)) {
           return;
         }
@@ -734,8 +871,18 @@ if (isEntrypoint) {
       })
     : undefined;
   const staticDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
+  const marketingStaticDir = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../marketing/dist",
+  );
 
-  const server = createAppServer({ store, authVerifier, firebaseConfig, staticDir });
+  const server = createAppServer({
+    store,
+    authVerifier,
+    firebaseConfig,
+    staticDir,
+    marketingStaticDir,
+  });
   server.listen(port, host, () => {
     const displayHost = host === "127.0.0.1" ? "localhost" : host;
     console.log(`Fantasy Fitness API listening on http://${displayHost}:${port}`);
