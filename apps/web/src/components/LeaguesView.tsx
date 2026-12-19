@@ -3,11 +3,24 @@ import {
   type ScoringPresetId,
   type ScoringRuleset,
 } from "@fantasy-fitness/scoring-engine";
-import { Check, Copy, Lock, Shield, Sliders, Ticket, Trash2, UserMinus, Users } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Lock,
+  Settings,
+  Shield,
+  Sliders,
+  Ticket,
+  Trash2,
+  UserMinus,
+  Users,
+  Watch,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   buildJoinShareUrl,
   formatCalendarDate,
+  formatShortLocalDate,
   getDefaultSeasonStartMonday,
   getTimeZoneOptions,
   getTodayLocalDate,
@@ -18,6 +31,7 @@ import type {
   LeagueDetailResponse,
   LeagueRecord,
   MemberPreferencesPatch,
+  SyncVerificationStatus,
   UpdateLeagueSettingsPayload,
 } from "../lib/types.js";
 import { MobileAppCallout } from "./MobileAppCallout.js";
@@ -54,6 +68,11 @@ interface LeaguesViewProps {
   onSelectLeague: (leagueId: string) => void;
   onOpenMatchup?: ((leagueId: string) => void) | undefined;
   onJumpToSettings?: (() => void) | undefined;
+  /**
+   * Signed-in production sync status. When provided (non-undefined) and the user has zero leagues,
+   * the Leagues home shows a compact "Your Sync" strip linking to Settings.
+   */
+  syncStatus?: SyncVerificationStatus | null | undefined;
   onCreateLeague: (payload: {
     name: string;
     timezone: string;
@@ -107,6 +126,7 @@ export function LeaguesView({
   onSelectLeague,
   onOpenMatchup,
   onJumpToSettings,
+  syncStatus,
   onCreateLeague,
   onJoinByCode,
   onMintInvite,
@@ -331,6 +351,14 @@ export function LeaguesView({
           )}
         </div>
       </section>
+
+      {leagues.length === 0 && !isDemoSession && syncStatus !== undefined ? (
+        <SyncStrip
+          syncStatus={syncStatus}
+          settingsLabel={readOnlyViewer ? "Open Account" : "Open Settings"}
+          onJumpToSettings={onJumpToSettings}
+        />
+      ) : null}
 
       {readOnlyViewer ? (
         <>
@@ -1906,5 +1934,48 @@ export function LeaguesView({
         </>
       )}
     </div>
+  );
+}
+
+function SyncStrip({
+  syncStatus,
+  settingsLabel,
+  onJumpToSettings,
+}: {
+  syncStatus: SyncVerificationStatus | null;
+  settingsLabel: string;
+  onJumpToSettings?: (() => void) | undefined;
+}) {
+  const verified = Boolean(syncStatus?.verified);
+  const lastSyncIso = syncStatus?.lastDeviceSyncAt ?? null;
+  const lastSyncLabel = lastSyncIso
+    ? `Last sync ${formatShortLocalDate(lastSyncIso)}`
+    : syncStatus?.latestSnapshotDate
+      ? `Latest data ${formatCalendarDate(syncStatus.latestSnapshotDate, false)}`
+      : "No sync yet";
+  return (
+    <section
+      className={`sync-strip${verified ? " is-verified" : " is-unverified"}`}
+      aria-label="Your sync status"
+    >
+      <span className="sync-strip-label">
+        <Watch size={15} aria-hidden="true" />
+        Your Sync
+      </span>
+      <span className={verified ? "stamp stamp-turf" : "stamp stamp-correcting"}>
+        {verified ? "VERIFIED" : "NOT VERIFIED"}
+      </span>
+      <span className="sync-strip-meta small tabular">{lastSyncLabel}</span>
+      {onJumpToSettings ? (
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm sync-strip-action"
+          onClick={onJumpToSettings}
+        >
+          <Settings size={14} aria-hidden="true" />
+          {settingsLabel}
+        </button>
+      ) : null}
+    </section>
   );
 }

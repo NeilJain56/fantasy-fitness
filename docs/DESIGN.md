@@ -99,6 +99,10 @@ All views in Fantasy Fitness MUST enforce these architectural UI patterns:
    - Uppercase `11px` letter-spaced column headers (`#F1F3F6` fill), right-aligned tabular numeric columns, `3px` Turf Green `#157347` left border stripe on playoff-qualifying rows, explicit `PLAYOFF CUTOFF` horizontal divider row, and side-by-side **Championship Bracket** + **Redemption Cup (Consolation Bracket)** tournament tree cards with seed tags and `FIRST-ROUND BYE` stamps.
 7. **Discreet Demo / Sample Strip:**
    - Whenever viewing Demo Mode (`!isLiveAuthenticated`), display a single compact non-interactive `32px` neutral strip explaining Demo sandbox mode (or ensure `>= 44px` mobile height if an interactive button sits inside) — never a loud gradient sandbox banner.
+8. **League Context Bar & Switcher Sheet (`LeagueSwitcher`):**
+   - Shown when signed in with `>= 1` league in production/app or web-viewer modes (hidden on `Settings`, `0` leagues, and `demo-host`), replacing any raw `<select>` league dropdown.
+   - Displays a crisp `>= 44px` tappable league chip with deterministic `TeamShield`, active league name, optional `COMMISH` stamp, and when `>= 2` leagues exist, a count badge + caret (`▾`).
+   - Tapping the chip opens an accessible bottom sheet (`useAccessibleModal`) listing each league with `>= 44px` rows, an active check indicator, and a `"Join or create a league"` footer action routing to the `leagues` tab.
 
 ---
 
@@ -121,5 +125,5 @@ The Design Critic (`designer-critic` / `reviewer-design`) MUST reject (`REQUEST_
 ## 7. Accessibility & Responsive Standards
 
 - **Contrast:** Maintain `>= 4.5:1` contrast (WCAG AA) for all body text, secondary labels, timestamps, and badge text.
-- **Mobile (`390x844`) Touch & Overflow:** Zero horizontal page overflow (`document.documentElement.scrollWidth <= window.innerWidth`); all primary tabs, week buttons, form fields, and action buttons keep `>= 44px` interactive height; fixed obsidian bottom tab bar (`matchup`, `ally-sync`, `standings`, `leagues`) stays crisp above iOS safe-area insets.
+- **Mobile (`390x844`) Touch & Overflow:** Zero horizontal page overflow (`document.documentElement.scrollWidth <= window.innerWidth`); all primary tabs, week buttons, form fields, and action buttons keep `>= 44px` interactive height; fixed obsidian bottom tab bar (in a league: `matchup`, `standings`, `ally-sync`, `leagues`, `settings`; zero leagues: `leagues`, `settings`) stays crisp above iOS safe-area insets.
 - **Keyboard Focus:** Clear `2px solid #0052A5` (`:focus-visible`) outline on interactive controls (and high-contrast `#FFFFFF` outline inside dark `#121316` header bars).

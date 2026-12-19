@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllyAndSyncView } from "./components/AllyAndSyncView.js";
+import { LeagueSwitcher } from "./components/LeagueSwitcher.js";
 import { LeaguesView } from "./components/LeaguesView.js";
 import { LoginView } from "./components/LoginView.js";
 import { MatchupView } from "./components/MatchupView.js";
@@ -96,6 +97,12 @@ import {
   signInWithGoogle,
   signOutGoogle,
 } from "./lib/firebase.js";
+import {
+  clearLastLeague,
+  pickLeagueId,
+  readLastLeague,
+  writeLastLeague,
+} from "./lib/last-league.js";
 import { setMockWatchHandler } from "./lib/mock-watch.js";
 import {
   buildJoinShareUrl,
@@ -126,6 +133,14 @@ import {
   setSelectedWatchBrand,
   type WatchBrandId,
 } from "./lib/native-platform.js";
+import {
+  coerceTab,
+  computeVisibleTabs,
+  landingTab,
+  type NavInput,
+  type NavMode,
+  shouldShowLeagueSwitcher,
+} from "./lib/navigation.js";
 import type {
   AllowedMessageReaction,
   AppTab,
@@ -183,29 +198,6 @@ function getInitialPendingJoinCode(): string | null {
   }
 }
 
-const DEMO_TABS: { id: AppTab; label: string; mobileLabel: string }[] = [
-  { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
-  { id: "ally-sync", label: "Roster & Sync", mobileLabel: "Roster" },
-  { id: "standings", label: "Standings", mobileLabel: "Standings" },
-  { id: "leagues", label: "League", mobileLabel: "League" },
-];
-
-const PROD_TABS: { id: AppTab; label: string; mobileLabel: string }[] = [
-  { id: "leagues", label: "My Leagues", mobileLabel: "Leagues" },
-  { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
-  { id: "standings", label: "Standings", mobileLabel: "Standings" },
-  { id: "ally-sync", label: "Roster & Ally", mobileLabel: "Ally" },
-  { id: "settings", label: "Settings", mobileLabel: "Settings" },
-];
-
-const WEB_VIEWER_TABS: { id: AppTab; label: string; mobileLabel: string }[] = [
-  { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
-  { id: "standings", label: "Standings", mobileLabel: "Standings" },
-  { id: "ally-sync", label: "Roster & Ledger", mobileLabel: "Ledger" },
-  { id: "leagues", label: "My Leagues", mobileLabel: "Leagues" },
-  { id: "settings", label: "Watch & Account", mobileLabel: "Account" },
-];
-
 function runWithFreshToken<T>(
   currentSession: AuthSession,
   fn: (token: string) => Promise<T>,
@@ -229,14 +221,6 @@ export interface AppProps {
   isNativeOverride?: boolean | undefined;
   platformOverride?: NativePlatformName | undefined;
 }
-
-const DEMO_MOBILE_TABS: { id: AppTab; label: string; mobileLabel: string }[] = [
-  { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
-  { id: "ally-sync", label: "Roster & Sync", mobileLabel: "Roster" },
-  { id: "standings", label: "Standings", mobileLabel: "Standings" },
-  { id: "leagues", label: "League", mobileLabel: "League" },
-  { id: "settings", label: "Settings", mobileLabel: "Settings" },
-];
 
 export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const localhostPlatformParam: NativePlatformName | null = (() => {
@@ -446,10 +430,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   }, []);
 
   useEffect(() => {
-    if (isDemoHost && !isNative && activeTab === "settings") {
-      setActiveTab("ally-sync");
-      return;
-    }
     if (
       serverConfig?.hostMode === "demo" &&
       typeof window !== "undefined" &&
@@ -459,7 +439,30 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     ) {
       setActiveTab("matchup");
     }
-  }, [isDemoHost, isNative, serverConfig?.hostMode, activeTab, session]);
+  }, [serverConfig?.hostMode, activeTab, session]);
+
+  // League-aware navigation: a hidden tab can never stay active (deep links, leaving the last
+  // league, account switch, demo web "settings" -> "ally-sync"). Primitive deps only.
+  const navMode: NavMode = isDemoHost ? "demo-host" : isWebViewer ? "web-viewer" : "app";
+  const navSignedIn = session !== null;
+  const navLeagueCount = liveLeagues.length;
+  // Until the first workspace load for this account has produced a sync status, treat the league
+  // list as unsettled so deep links (e.g. ?tab=matchup) are not wiped before leagues arrive.
+  const navLoading =
+    workspaceLoading || (navSignedIn && navMode !== "demo-host" && syncStatus === null);
+  useEffect(() => {
+    const input: NavInput = {
+      mode: navMode,
+      isNative,
+      signedIn: navSignedIn,
+      leagueCount: navLeagueCount,
+      workspaceLoading: navLoading,
+    };
+    const next = coerceTab(activeTab, input);
+    if (next !== activeTab) {
+      setActiveTab(next);
+    }
+  }, [navMode, isNative, navSignedIn, navLeagueCount, navLoading, activeTab]);
 
   useEffect(() => {
     if (lastFocusedTabRef.current === activeTab) {
@@ -568,7 +571,11 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setLiveLeagues(leaguesRes.leagues);
       setSyncStatus(syncRes);
 
-      const chosenId = targetLeagueId ?? leaguesRes.leagues[0]?.leagueId;
+      const chosenId = pickLeagueId(
+        leaguesRes.leagues,
+        targetLeagueId,
+        readLastLeague(currentSession.uid),
+      );
       const fallbackTz =
         leaguesRes.leagues.find((l) => l.leagueId === chosenId)?.timezone ??
         (typeof Intl !== "undefined"
@@ -595,6 +602,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         return null;
       }
       setActiveLeagueId(chosenId);
+      writeLastLeague(currentSession.uid, chosenId);
       setLiveDetail(detail);
       const mySyncTimeZone =
         detail.league.memberPreferences?.[currentSession.uid]?.timeZone ?? detail.league.timezone;
@@ -1382,6 +1390,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setPullCheckResult({ lastPullNoData: false, lastPullError: null });
       prevVerifiedRef.current = null;
       coldLaunchSyncAttemptedRef.current = null;
+      autoEnterLeagueHandledRef.current = false;
       setPendingJoinTeamName("");
       setLaunchpadJoinCode("");
       dismissPendingInvite();
@@ -1773,8 +1782,14 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       await leaveLeague(token, activeLeagueId);
       setFreshInviteCode(null);
       setDemoOptIn(false);
-      await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
-      setActiveTab("matchup");
+      clearLastLeague(session.uid);
+      const remaining = await refreshLiveWorkspace(
+        session,
+        undefined,
+        undefined,
+        includeProvisional,
+      );
+      setActiveTab((remaining?.length ?? 0) > 0 ? "matchup" : "leagues");
       setBannerSuccess("Left league.");
       return true;
     } catch (err) {
@@ -1796,8 +1811,14 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       await deleteLeague(token, activeLeagueId);
       setFreshInviteCode(null);
       setDemoOptIn(false);
-      await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
-      setActiveTab("matchup");
+      clearLastLeague(session.uid);
+      const remaining = await refreshLiveWorkspace(
+        session,
+        undefined,
+        undefined,
+        includeProvisional,
+      );
+      setActiveTab((remaining?.length ?? 0) > 0 ? "matchup" : "leagues");
       setBannerSuccess("Deleted league permanently.");
       return true;
     } catch (err) {
@@ -2026,6 +2047,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     try {
       const token = await session.getToken();
       await deleteMyAccount(token);
+      clearLastLeague(session.uid);
       await clearAllNativeWatchPrefs().catch(() => undefined);
       setNativeWatchState((prev) => ({
         ...prev,
@@ -2315,13 +2337,15 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const isProdApp = !isDemoHost;
   const hasProdLeague =
     isProdApp && session !== null && liveDetail !== null && liveLeagues.length > 0;
-  const visibleTabs = isDemoHost
-    ? isNative
-      ? DEMO_MOBILE_TABS
-      : DEMO_TABS
-    : isWebViewer
-      ? WEB_VIEWER_TABS
-      : PROD_TABS;
+  const navInput: NavInput = {
+    mode: navMode,
+    isNative,
+    signedIn: navSignedIn,
+    leagueCount: navLeagueCount,
+    workspaceLoading: navLoading,
+  };
+  const visibleTabs = computeVisibleTabs(navInput);
+  const showLeagueSwitcher = shouldShowLeagueSwitcher(navInput) && activeTab !== "settings";
 
   const brandSubText = !authSettled
     ? "Loading..."
@@ -2540,7 +2564,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onCheckDataPull={handleCheckDataPull}
             onContinue={() => {
               setAwaitingOnboardingContinue(false);
-              setActiveTab(isWebViewer && liveLeagues.length > 0 ? "matchup" : "leagues");
+              setActiveTab(landingTab(null, navInput));
             }}
             busy={busy}
             isNativeOverride={isNative}
@@ -2647,6 +2671,16 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             )}
           </div>
         </div>
+        {showLeagueSwitcher ? (
+          <LeagueSwitcher
+            leagues={liveLeagues}
+            activeLeagueId={activeLeagueId}
+            currentUserId={currentUserId}
+            disabled={busy || workspaceLoading}
+            onSelect={(id) => void handleSelectLeague(id)}
+            onJoinOrCreate={() => setActiveTab("leagues")}
+          />
+        ) : null}
       </header>
 
       {isDemoHost && !isLiveAuthenticated && !showZeroLeagueLaunchpad ? (
@@ -2676,34 +2710,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                 {liveLeagues.length > 0 ? "Back to My League" : "Return to Launchpad"}
               </button>
             ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {isProdApp && session && liveLeagues.length > 0 ? (
-        <div className="league-switcher-bar">
-          <div className="league-switcher-inner">
-            <label htmlFor="active-league-select" className="league-switcher-label">
-              <Trophy size={14} aria-hidden="true" />
-              Active League
-            </label>
-            <select
-              id="active-league-select"
-              className="league-switcher-select"
-              disabled={busy || workspaceLoading}
-              value={
-                liveLeagues.some((lg) => lg.leagueId === activeLeagueId)
-                  ? activeLeagueId
-                  : (liveLeagues[0]?.leagueId ?? "")
-              }
-              onChange={(e) => void handleSelectLeague(e.target.value)}
-            >
-              {liveLeagues.map((lg) => (
-                <option key={lg.leagueId} value={lg.leagueId}>
-                  {lg.name}
-                </option>
-              ))}
-            </select>
           </div>
         </div>
       ) : null}
@@ -3298,6 +3304,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
               setActiveTab("matchup");
             }}
             onJumpToSettings={() => setActiveTab("settings")}
+            syncStatus={isDemoHost ? undefined : syncStatus}
             onCreateLeague={handleCreateLeague}
             onJoinByCode={handleJoinByCode}
             onMintInvite={handleMintInvite}
@@ -3362,7 +3369,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       </footer>
 
       <nav
-        className={`mobile-bottom-nav${visibleTabs.length === 5 ? " has-5-tabs" : ""}`}
+        className={`mobile-bottom-nav has-${visibleTabs.length}-tabs`}
         aria-label="Mobile bottom navigation"
       >
         {visibleTabs.map((t) => {
