@@ -432,8 +432,8 @@ const FRONTSITE_FALLBACK_HTML = `<!doctype html>
     </header>
     <main style="max-width:680px;margin:32px auto;padding:28px;background:#fff;border:1px solid #d5d9e0;border-radius:6px">
       <h1 style="margin:0 0 12px">Real Workouts. Official Fantasy Matchups.</h1>
-      <p style="margin:0 0 20px;color:#4b5563">Private 16-week head-to-head fitness leagues for Apple Watch, Garmin, Pixel Watch, and WHOOP via Apple Health and Google Health Connect.</p>
-      <p style="margin:0"><a href="https://app.fantasyfitness.club" style="display:inline-block;padding:10px 18px;background:#0052a5;color:#fff;border-radius:4px;text-decoration:none;font-weight:700">Open App</a></p>
+      <p style="margin:0 0 20px;color:#4b5563">Download the iOS or Android app to link Apple Watch, Garmin, Pixel Watch, or WHOOP via Apple Health and Google Health Connect, then play on mobile or view live matchups on the Web Scoreboard.</p>
+      <p style="margin:0"><a href="https://app.fantasyfitness.club" style="display:inline-block;padding:10px 18px;background:#0052a5;color:#fff;border-radius:4px;text-decoration:none;font-weight:700">Open Web Scoreboard</a></p>
       <p style="margin:18px 0 0;font-size:13px"><a href="https://fantasyfitness.club/privacy" style="color:#0052a5">Privacy Policy</a></p>
     </main>
   </body>
@@ -710,7 +710,15 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         const demoBaseUrl =
           sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_DEMO_URL, { originOnly: true }) ??
           `https://${CANONICAL_DEMO_HOST}`;
-        const serialized = escapeJsonForScript(JSON.stringify({ appBaseUrl, demoBaseUrl }));
+        const iosAppUrl = sanitizeOptionalHttpsUrl(
+          serverEnv.PUBLIC_IOS_APP_URL ?? serverEnv.IOS_APP_URL,
+        );
+        const androidAppUrl = sanitizeOptionalHttpsUrl(
+          serverEnv.PUBLIC_ANDROID_APP_URL ?? serverEnv.ANDROID_APP_URL,
+        );
+        const serialized = escapeJsonForScript(
+          JSON.stringify({ appBaseUrl, demoBaseUrl, iosAppUrl, androidAppUrl }),
+        );
         const script = Buffer.from(
           `window.__FF_MARKETING_CONFIG__ = Object.freeze(${serialized});\n`,
           "utf8",

@@ -5,12 +5,12 @@
 
 ## 1. Vision
 
-A private-league fitness fantasy sports app where friends compete in weekly head-to-head matchups scored automatically from everyday wearable metrics (Apple Watch first via Beta Shortcut sync, plus cross-watch metrics), combining personal consistency with a weekly "Ally Flex" pick that turns friends across the league into teammates you actively motivate.
+A private-league fitness fantasy sports app where friends compete in weekly head-to-head matchups scored automatically from everyday wearable metrics across **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP** (synced via **Apple Health** on iOS and **Health Connect** on Android), combining personal consistency with a weekly "Ally Flex" pick that turns friends across the league into teammates you actively motivate.
 
 ## 2. Target Users & Private Access
 
-- **League Commissioners:** Create private invite-only leagues (4–12 players), set season start/end dates (default **16 weeks**: 13 regular season + 3 playoff weeks), customize scoring weights/caps (versioned per week), manage revocable invite links, and toggle optional IR passes or League Median ghost matchups.
-- **League Managers / Players:** Sign in with Google, join via private invite link/code, connect their Apple Watch (via guided 1-tap iPhone Shortcuts webhook beta) or fallback sync, set their **Weekly Ally Flex Pick** before lock, and track live Mon–Sun ESPN-style matchups and standings.
+- **League Commissioners:** Set up private invite-only leagues (4–12 players) in the mobile app, set season start/end dates (default **16 weeks**: 13 regular season + 3 playoff weeks), customize scoring weights/caps (versioned per week), manage revocable invite links, and toggle optional IR passes or League Median ghost matchups.
+- **League Managers / Players:** Download the mobile app from the frontsite, sign in, connect one of the four supported watches via Apple Health (iOS) or Health Connect (Android), verify data pulls anytime with **Check Data Pull**, set their **Weekly Ally Flex Pick** before lock in the mobile app, and track live Mon–Sun ESPN-style matchups and standings on either mobile or the read-only **Web Scoreboard**.
 
 ## 3. Core League & Gameplay Loop
 
@@ -39,14 +39,14 @@ All scoring uses universal watch metrics capped for safety and fairness across r
 | **Weekly Ally Flex Pick** | Adds the selected non-opponent teammate's raw category points (`1.0×`) for that week | Category-dependent |
 | **IR / Recovery Pass *(Optional)*** | `1–2` commissioner-allowed passes/season granting `70%` of trailing 4-week avg during illness/injury | Trailing 70% |
 
-## 5. Platform & Apple Watch Beta Sync
+## 5. Platform, Four-Watch Health Hub & Web Scoreboard Flow
 
-- **v1 Platform:** Mobile-first Web App (PWA) deployed on Google Cloud Run with Firebase Auth (Google Sign-In) and Firestore Enterprise.
-- **Apple Watch Beta Data-Out:** Because Apple HealthKit is an on-device mobile SDK inaccessible to browsers, v1 ships a **1-tap iPhone Apple Shortcuts HTTP Webhook** with a guided in-app setup and revocable personal ingest token—sending real Apple Watch HealthKit metrics directly from the user's iPhone into the server API, paired with badged Manual Entry and a Deterministic Demo Watch Simulator.
-- **Future Phases:** Self-serve Fitbit / Strava OAuth connectors (`v1.1`) and a native Expo iOS/Android companion (`v2`) feeding the exact same normalized ingestion API.
+- **Frontsite (`fantasyfitness.club` / `apps/marketing`):** Guides new players to download the iOS or Android mobile app (via runtime `/app-config.js` App Store / Google Play links with a zero-404 beta fallback when unset), preserves invite code handoff (`?join=<code>`), and links existing members to **Open Web Scoreboard**.
+- **Mobile App (`apps/mobile`, Capacitor 8):** Full read/write experience — Sign in, 2x2 four-watch onboarding (**Apple Watch**, **Garmin**, **Pixel Watch**, **WHOOP**) via **Apple Health** (iOS) or **Health Connect** (Android), once-a-day automatic data pulls + anytime **Check Data Pull**, create/join leagues, Ally Flex picks, IR Pass, Locker Room chat, Commissioner tools, and live viewing.
+- **Web Scoreboard (`app.fantasyfitness.club`, read-only viewer):** Lets existing players view live Matchups, Standings, 7-Day Watch Ledger + server **Check Data Pull**, read-only Locker Room chat, roster/rules history, `Privacy & Data Control` (`DELETE /api/me/data`), and Sign Out. Unverified or 0-league web users see a `Finish Setup in the Mobile App` handoff screen.
 
 ## 6. v1 Non-Goals
 
 - Multi-person friend drafting, trades, or waiver-wire bidding
-- Native iOS/Android App Store releases before web gameplay & Apple Shortcuts beta are validated
+- Direct Fitbit or Strava OAuth connectors, CSV/file imports, webhooks, or manual activity logging (`ADR-0005`)
 - Enterprise-gated APIs (Garmin Health partner approval) or social media / chat media uploads

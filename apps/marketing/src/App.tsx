@@ -8,11 +8,11 @@ import {
   Menu,
   Moon,
   ShieldCheck,
+  Smartphone,
   Timer,
   Trophy,
   UserPlus,
   Users,
-  Watch,
   X,
 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -21,15 +21,18 @@ import {
   buildInviteRedeemUrl,
   buildLoginUrl,
   buildPrivacyUrl,
-  buildStartLeagueUrl,
   buildTermsUrl,
   computeInteractiveWeekPreview,
   isInAppWebView,
   resolveAppBaseUrl,
+  resolveMobileAppUrls,
+  sanitizeOptionalStoreUrl,
 } from "./lib/marketing-helpers.js";
 
 export interface AppProps {
   appBaseUrl?: string | undefined;
+  iosAppUrl?: string | null | undefined;
+  androidAppUrl?: string | null | undefined;
 }
 
 const NAV_LINKS = [
@@ -66,18 +69,18 @@ const SAMPLE_OPP_INPUT = {
 
 const HOW_IT_WORKS: readonly { title: string; body: string; icon: ReactNode }[] = [
   {
+    title: "Get the app & sync your watch",
+    body: "Download on iOS or Android and connect Apple Watch, Garmin, Pixel Watch, or WHOOP once through Apple Health or Health Connect.",
+    icon: <Smartphone size={22} aria-hidden="true" />,
+  },
+  {
     title: "Start or join a league",
-    body: "Invite 4 to 24 friends to a private league. Seasons run 6 to 16 weeks with playoffs at the end.",
+    body: "Invite 4 to 24 friends to a private league in the mobile app. Seasons run 6 to 16 weeks with playoffs at the end.",
     icon: <UserPlus size={22} aria-hidden="true" />,
   },
   {
-    title: "Sync your watch",
-    body: "Connect Apple Watch, Garmin, Pixel Watch, Fitbit, or Strava, or log a quick check-in from your phone.",
-    icon: <Watch size={22} aria-hidden="true" />,
-  },
-  {
-    title: "Win weekly matchups",
-    body: "Every Monday you face a new league mate. Score the most points by Sunday night to take the win.",
+    title: "Play on mobile, view anywhere",
+    body: "Make weekly moves in the app and follow live matchups and standings on your phone or the Web Scoreboard.",
     icon: <Trophy size={22} aria-hidden="true" />,
   },
 ];
@@ -91,20 +94,13 @@ const SCORING_CATEGORIES: readonly { name: string; hint: string; icon: ReactNode
   { name: "Cardio", hint: "Fitness trending up", icon: <Activity size={20} aria-hidden="true" /> },
 ];
 
-const SUPPORTED_GEAR = [
-  "Apple Watch",
-  "Garmin",
-  "Pixel Watch",
-  "Fitbit",
-  "Strava",
-  "Manual check-in",
-] as const;
+const SUPPORTED_GEAR = ["Apple Watch", "Garmin", "Pixel Watch", "WHOOP"] as const;
 
 const FAQ_ITEMS = [
   {
-    question: "Do I need a smartwatch to play?",
+    question: "Which watches and wearables work?",
     answer:
-      "No. You can play with quick daily check-ins or file exports. A watch just makes syncing automatic.",
+      "Apple Watch, Garmin, Pixel Watch, and WHOOP. Connect once through Apple Health on iPhone or Health Connect on Android for automatic daily pulls and an anytime data-pull check, with no manual logging or file uploads.",
   },
   {
     question: "Is it fair if one friend runs marathons and another lifts weights?",
@@ -122,8 +118,9 @@ const FAQ_ITEMS = [
       "Use an IR Recovery Pass to protect your week with a partial score. Each player's days follow their own timezone.",
   },
   {
-    question: "How much does it cost?",
-    answer: "Free during beta, with no ads. Sign in with Google to create or join a league.",
+    question: "How do the mobile app and web scoreboard work together?",
+    answer:
+      "Free during beta, with no ads. Download the mobile app to connect your watch, create or join leagues, and make weekly moves, then log in on the web anytime to view live matchups and standings.",
   },
 ] as const;
 
@@ -131,15 +128,22 @@ function formatPts(value: number): string {
   return value.toFixed(1);
 }
 
-export function App({ appBaseUrl }: AppProps) {
+export function App({ appBaseUrl, iosAppUrl, androidAppUrl }: AppProps) {
   const resolvedBase = appBaseUrl ?? resolveAppBaseUrl();
-  const startLeagueUrl = buildStartLeagueUrl(resolvedBase);
+  const runtimeMobileApps = resolveMobileAppUrls();
+  const resolvedIosUrl =
+    iosAppUrl !== undefined ? sanitizeOptionalStoreUrl(iosAppUrl) : runtimeMobileApps.iosAppUrl;
+  const resolvedAndroidUrl =
+    androidAppUrl !== undefined
+      ? sanitizeOptionalStoreUrl(androidAppUrl)
+      : runtimeMobileApps.androidAppUrl;
   const loginUrl = buildLoginUrl(resolvedBase);
   const privacyUrl = buildPrivacyUrl(resolvedBase);
   const termsUrl = buildTermsUrl(resolvedBase);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showWebViewWarning, setShowWebViewWarning] = useState(false);
+  const [betaInfoOpen, setBetaInfoOpen] = useState(false);
   const [inviteInput, setInviteInput] = useState("");
   const [inviteError, setInviteError] = useState<string | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -286,15 +290,71 @@ export function App({ appBaseUrl }: AppProps) {
                 Fantasy football for your workouts.
               </h1>
               <p className="hero-lede">
-                Start a private league with friends, sync your watch, and compete in head-to-head
-                matchups every week.
+                Get the mobile app to connect your watch and start or join a private league with
+                friends. Follow live matchups on your phone or the web.
               </p>
 
-              <div className="hero-actions">
-                <a className="btn btn-navy btn-lg" href={startLeagueUrl}>
-                  Start a League
+              <div className="hero-store-actions">
+                {resolvedIosUrl ? (
+                  <a
+                    className="btn btn-navy btn-lg store-cta"
+                    href={resolvedIosUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <Smartphone size={18} aria-hidden="true" />
+                    Download on the App Store
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-navy btn-lg store-cta"
+                    aria-expanded={betaInfoOpen}
+                    aria-controls="hero-beta-note"
+                    onClick={() => setBetaInfoOpen((prev) => !prev)}
+                  >
+                    <Smartphone size={18} aria-hidden="true" />
+                    Download for iPhone
+                  </button>
+                )}
+
+                {resolvedAndroidUrl ? (
+                  <a
+                    className="btn btn-surface btn-lg store-cta"
+                    href={resolvedAndroidUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <Smartphone size={18} aria-hidden="true" />
+                    Get it on Google Play
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-surface btn-lg store-cta"
+                    aria-expanded={betaInfoOpen}
+                    aria-controls="hero-beta-note"
+                    onClick={() => setBetaInfoOpen((prev) => !prev)}
+                  >
+                    <Smartphone size={18} aria-hidden="true" />
+                    Get it on Android
+                  </button>
+                )}
+              </div>
+
+              {betaInfoOpen && (!resolvedIosUrl || !resolvedAndroidUrl) ? (
+                <p id="hero-beta-note" className="hero-beta-note" role="status">
+                  Mobile beta builds come with your private league invite. Paste your invite code
+                  below to preview your league, or open the Web Scoreboard if you already set up on
+                  your phone.
+                </p>
+              ) : null}
+
+              <div className="hero-web-row">
+                <span className="hero-meta">Free during beta · Already set up in the app?</span>
+                <a className="hero-web-link" href={loginUrl}>
+                  Open Web Scoreboard
                 </a>
-                <span className="hero-meta">Free during beta</span>
               </div>
 
               <form

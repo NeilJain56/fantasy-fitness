@@ -117,6 +117,56 @@ export function resolveDemoBaseUrl(): string {
   });
 }
 
+export function sanitizeOptionalStoreUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > 2048 ||
+    trimmed.includes("*") ||
+    hasAsciiControlOrWhitespace(trimmed)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") {
+      return null;
+    }
+    if (parsed.username !== "" || parsed.password !== "" || parsed.hostname.length === 0) {
+      return null;
+    }
+    if (!parsed.origin || parsed.origin === "null") {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function resolveMobileAppUrls(): {
+  iosAppUrl: string | null;
+  androidAppUrl: string | null;
+} {
+  const runtimeConfig = (
+    globalThis as {
+      __FF_MARKETING_CONFIG__?:
+        | {
+            iosAppUrl?: unknown;
+            androidAppUrl?: unknown;
+          }
+        | undefined;
+    }
+  ).__FF_MARKETING_CONFIG__;
+  return {
+    iosAppUrl: sanitizeOptionalStoreUrl(runtimeConfig?.iosAppUrl),
+    androidAppUrl: sanitizeOptionalStoreUrl(runtimeConfig?.androidAppUrl),
+  };
+}
+
 function sanitizeBaseForLink(baseUrl?: string): string {
   if (baseUrl === undefined) {
     return resolveAppBaseUrl();
