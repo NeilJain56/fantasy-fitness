@@ -311,14 +311,6 @@ export interface AppServerOptions {
   env?: NodeJS.ProcessEnv | undefined;
 }
 
-const APPLE_SHORTCUT_URL_REGEX = /^https:\/\/www\.icloud\.com\/shortcuts\/[a-zA-Z0-9]+\/?$/;
-
-function sanitizeAppleShortcutUrl(raw: string | undefined): string | null {
-  const trimmed = raw?.trim();
-  if (!trimmed) return null;
-  return APPLE_SHORTCUT_URL_REGEX.test(trimmed) ? trimmed : null;
-}
-
 function sanitizeOptionalHttpsUrl(
   raw: string | undefined,
   options?: { originOnly?: boolean },
@@ -440,7 +432,7 @@ const FRONTSITE_FALLBACK_HTML = `<!doctype html>
     </header>
     <main style="max-width:680px;margin:32px auto;padding:28px;background:#fff;border:1px solid #d5d9e0;border-radius:6px">
       <h1 style="margin:0 0 12px">Real Workouts. Official Fantasy Matchups.</h1>
-      <p style="margin:0 0 20px;color:#4b5563">Private 16-week head-to-head fitness leagues for Apple Watch, Garmin, and Pixel Watch.</p>
+      <p style="margin:0 0 20px;color:#4b5563">Private 16-week head-to-head fitness leagues for Apple Watch, Garmin, Pixel Watch, and WHOOP via Apple Health and Google Health Connect.</p>
       <p style="margin:0"><a href="https://app.fantasyfitness.club" style="display:inline-block;padding:10px 18px;background:#0052a5;color:#fff;border-radius:4px;text-decoration:none;font-weight:700">Open App</a></p>
       <p style="margin:18px 0 0;font-size:13px"><a href="https://fantasyfitness.club/privacy" style="color:#0052a5">Privacy Policy</a></p>
     </main>
@@ -492,7 +484,7 @@ const PRIVACY_HTML = `<!doctype html>
     <main>
       <h1>Privacy Policy &amp; Health Data Limited Use</h1>
       <p class="meta">Effective date: December 18, 2026 &middot; Applies to the Fantasy Fitness web app, iOS app (Apple HealthKit), and Android app (Google Health Connect).</p>
-      <p>Fantasy Fitness helps private friend leagues compete fairly in weekly head-to-head fitness matchups using metrics synced from your wearable (Apple Watch, Garmin, or Pixel Watch).</p>
+      <p>Fantasy Fitness helps private friend leagues compete fairly in weekly head-to-head fitness matchups using metrics synced from your wearable (Apple Watch, Garmin, Pixel Watch, and WHOOP) via Apple Health and Google Health Connect.</p>
       <h2>Health &amp; Fitness Data We Read</h2>
       <ul>
         <li><strong>Daily steps, sleep duration (asleep stages only), active/exercise minutes, and workout sessions</strong> to compute weekly matchup scores.</li>
@@ -637,8 +629,8 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           },
           features: {
             demoMode: true,
-            appleWatchShortcuts: true,
-            appleShortcutUrl: sanitizeAppleShortcutUrl(serverEnv.PUBLIC_APPLE_SHORTCUT_URL),
+            appleWatchShortcuts: false,
+            appleShortcutUrl: null,
             oauth: resolveOAuthFeatureFlags(serverEnv),
             mobileApps: {
               iosAppUrl: sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_IOS_APP_URL),

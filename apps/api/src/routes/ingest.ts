@@ -2,17 +2,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   AppleHealthKitConnector,
-  AppleShortcutConnector,
   assertCleanObjectKeys,
   buildAppleShortcutTemplate,
   buildHealthAutoExportGuide,
   buildWorkoutKey,
   ConnectorValidationError,
-  HealthAutoExportConnector,
   HealthConnectConnector,
   hashSecretToken,
-  isHealthAutoExportPayload,
-  ManualConnector,
   type NormalizedPayload,
   SimulatorConnector,
   type WearableConnector,
@@ -38,19 +34,14 @@ import { HttpError, readJsonBody, sendJson } from "../http.js";
 import type { AppStore } from "../store.js";
 import { computeUserSyncVerification } from "../sync-verification.js";
 
-const HEALTH_AUTO_EXPORT_MAX_BYTES = 512 * 1024;
 const MAX_CLEAR_WORKOUT_DATES = 14;
 const MAX_ACTIVE_INGEST_TOKENS = 10;
 
 const appleHealthKitConnector = new AppleHealthKitConnector();
 const healthConnectConnector = new HealthConnectConnector();
-const appleShortcutConnector = new AppleShortcutConnector();
-const healthAutoExportConnector = new HealthAutoExportConnector();
-const manualConnector = new ManualConnector();
 const simulatorConnector = new SimulatorConnector();
 
 const USER_ALLOWED_CONNECTORS: Record<string, WearableConnector> = {
-  manual: manualConnector,
   simulator: simulatorConnector,
 };
 
@@ -448,42 +439,11 @@ export async function handleIngestRoutes(
   }
 
   if (pathname === "/api/ingest/test" && method === "POST") {
-    const auth = await resolveRequestAuth({
-      authHeader: req.headers.authorization,
-      store: deps.store,
-      authVerifier: deps.authVerifier,
-    });
-    const verifiedAt = deps.now().toISOString();
-    if (auth.kind === "ingest_token") {
-      await deps.store.touchIngestToken(auth.tokenId, verifiedAt);
-    }
-    const [snapshots, tokens, oauthConns] = await Promise.all([
-      deps.store.listUserSnapshots(auth.uid),
-      deps.store.listIngestTokens(auth.uid),
-      deps.store.listOAuthConnections(auth.uid),
-    ]);
-    const realSnapshots = snapshots.filter((s) => s.provenance !== "simulator");
-    let latestSnapshotDate: string | null = null;
-    for (const s of realSnapshots) {
-      if (latestSnapshotDate === null || s.localDate > latestSnapshotDate) {
-        latestSnapshotDate = s.localDate;
-      }
-    }
-    const activeSyncTokens = tokens.filter((t) => t.revokedAt === undefined).length;
-    const connectedProviders = oauthConns.map((c) => c.provider);
-
-    sendJson(res, 200, {
-      ok: true,
-      authKind: auth.kind,
-      userId: auth.uid,
-      verifiedAt,
-      latestSnapshotDate,
-      recentSnapshotsCount: realSnapshots.length,
-      activeSyncTokens,
-      connectedProviders,
-      ...(auth.kind === "ingest_token" ? { tokenId: auth.tokenId } : {}),
-    });
-    return true;
+    throw new HttpError(
+      410,
+      "WEBHOOK_RETIRED",
+      "Direct webhook and shortcut ingestion is retired. Sync via the Fantasy Fitness iOS or Android mobile app.",
+    );
   }
 
   if (pathname === "/api/me/sync-status" && method === "GET") {
@@ -494,7 +454,11 @@ export async function handleIngestRoutes(
     });
     assertUserSession(auth);
 
-    const status = await computeUserSyncVerification(deps.store, auth.uid);
+    const status = await computeUserSyncVerification(
+      deps.store,
+      auth.uid,
+      deps.now().toISOString(),
+    );
     sendJson(res, 200, status);
     return true;
   }
@@ -525,66 +489,11 @@ export async function handleIngestRoutes(
   }
 
   if (pathname === "/api/ingest/health-auto-export" && method === "POST") {
-    const auth = await resolveRequestAuth({
-      authHeader: req.headers.authorization,
-      store: deps.store,
-      authVerifier: deps.authVerifier,
-    });
-    const body = await readJsonBody(req, { maxBytes: HEALTH_AUTO_EXPORT_MAX_BYTES });
-    if (!isPlainRecord(body)) {
-      throw new HttpError(400, "INVALID_PAYLOAD", "Request body must be a JSON object.");
-    }
-    if (body.source !== undefined && body.source !== "health_auto_export") {
-      if (auth.kind === "ingest_token" || body.source === "oauth") {
-        throw new HttpError(
-          403,
-          "FORBIDDEN_SOURCE",
-          "Health Auto Export endpoint accepts health_auto_export payloads only.",
-        );
-      }
-      throw new HttpError(
-        400,
-        "UNSUPPORTED_SOURCE",
-        `Unsupported ingest source "${String(body.source)}".`,
-      );
-    }
-    if (auth.kind !== "ingest_token") {
-      throw new HttpError(
-        403,
-        "FORBIDDEN_TOKEN_SCOPE",
-        "Health Auto Export webhooks require a Personal Sync Token (ff_sync_...).",
-      );
-    }
-
-    let normalized: NormalizedPayload;
-    try {
-      normalized = healthAutoExportConnector.normalize(body, {
-        userId: auth.uid,
-        defaultTimeZone: "UTC",
-      });
-    } catch (err) {
-      if (err instanceof ConnectorValidationError) {
-        throw new HttpError(400, err.code, err.message);
-      }
-      throw err;
-    }
-
-    const result = await applyNormalizedIngest({
-      store: deps.store,
-      auth,
-      normalized,
-      now: deps.now,
-    });
-
-    sendJson(res, 200, {
-      ok: true,
-      source: normalized.source,
-      provenance: normalized.provenance,
-      snapshotsUpserted: result.snapshotsUpserted,
-      workoutsUpserted: result.workoutsUpserted,
-      ...(result.skippedLockedCount > 0 ? { skippedLockedCount: result.skippedLockedCount } : {}),
-    });
-    return true;
+    throw new HttpError(
+      410,
+      "WEBHOOK_RETIRED",
+      "Direct webhook and shortcut ingestion is retired. Sync via the Fantasy Fitness iOS or Android mobile app.",
+    );
   }
 
   if (pathname === "/api/ingest/metrics" && method === "POST") {
@@ -609,23 +518,15 @@ export async function handleIngestRoutes(
           "Personal sync tokens cannot clear manual workouts.",
         );
       }
-      if (body.source === undefined) {
-        connector = isHealthAutoExportPayload(body)
-          ? healthAutoExportConnector
-          : appleShortcutConnector;
-      } else if (body.source === "apple_healthkit") {
+      if (body.source === "apple_healthkit") {
         connector = appleHealthKitConnector;
       } else if (body.source === "health_connect") {
         connector = healthConnectConnector;
-      } else if (body.source === "apple_shortcut") {
-        connector = appleShortcutConnector;
-      } else if (body.source === "health_auto_export") {
-        connector = healthAutoExportConnector;
       } else {
         throw new HttpError(
           403,
           "FORBIDDEN_SOURCE",
-          "Personal sync tokens may only submit apple_healthkit, health_connect, apple_shortcut, or health_auto_export metrics.",
+          "Sync tokens may only submit apple_healthkit or health_connect watch metrics.",
         );
       }
     } else {
@@ -633,6 +534,13 @@ export async function handleIngestRoutes(
         throw new HttpError(400, "UNSUPPORTED_SOURCE", "source must be a string when provided.");
       }
       const requestedSource = body.source ?? "manual";
+      if (clearManualDates.length > 0 || requestedSource === "manual") {
+        throw new HttpError(
+          403,
+          "MANUAL_LOGGING_DISABLED",
+          "Manual activity logging and file imports are disabled. Connect your watch via Apple Health or Health Connect in the mobile app.",
+        );
+      }
       if (!Object.hasOwn(USER_ALLOWED_CONNECTORS, requestedSource)) {
         const isWearableOnly = WEARABLE_ONLY_SOURCES.has(requestedSource);
         throw new HttpError(
@@ -641,15 +549,8 @@ export async function handleIngestRoutes(
           requestedSource === "oauth"
             ? "OAuth provenance cannot be submitted directly by client requests."
             : isWearableOnly
-              ? `Source "${requestedSource}" requires a Personal Sync Token or connected OAuth gear.`
+              ? `Source "${requestedSource}" must be synced via Apple Health or Health Connect in the mobile app.`
               : `Unsupported ingest source "${requestedSource}".`,
-        );
-      }
-      if (clearManualDates.length > 0 && requestedSource !== "manual") {
-        throw new HttpError(
-          400,
-          "INVALID_PAYLOAD",
-          "clearManualWorkoutDates is only valid for manual metric submissions.",
         );
       }
       connector = USER_ALLOWED_CONNECTORS[requestedSource] as WearableConnector;

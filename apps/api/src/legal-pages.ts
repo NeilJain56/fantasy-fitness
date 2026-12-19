@@ -82,7 +82,7 @@ export const TERMS_HTML = `<!doctype html>
       <p>You own your health data and anything you post, such as team names and chat messages. You give us permission to store, process, and display that content only as needed to run the service, for example showing your category scores to your league. How we handle health data is explained in our <a href="https://fantasyfitness.club/privacy">Privacy Policy</a>. You can delete your synced data at any time in Settings.</p>
 
       <h2>7. Connected apps and devices</h2>
-      <p>Syncing may rely on third-party services such as Apple Health, Google Health Connect, Garmin, Fitbit, or Strava. Their own terms apply to your use of them, and we aren't responsible for their availability or accuracy.</p>
+      <p>Syncing relies on Apple Health (iOS) and Google Health Connect (Android) to read data from Apple Watch, Garmin, Pixel Watch, and WHOOP. Their own terms apply to your use of them, and we aren't responsible for their availability or accuracy.</p>
 
       <h2>8. Ending your use</h2>
       <p>You can stop using Fantasy Fitness and delete your data at any time. We may suspend or close accounts that break these terms or put other users or the service at risk.</p>

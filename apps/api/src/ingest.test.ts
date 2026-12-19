@@ -152,8 +152,8 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(afterRevoke.status).toBe(401);
   });
 
-  it("supports idempotent upsert updates, shortcut > manual precedence, and lastUsedAt updates", async () => {
-    const { baseUrl } = await startTestServer("2026-04-08T14:00:00.000Z");
+  it("supports idempotent upsert updates, watch > historical manual precedence, and lastUsedAt updates", async () => {
+    const { store, baseUrl } = await startTestServer("2026-04-08T14:00:00.000Z");
 
     const tokenRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
       method: "POST",
@@ -161,25 +161,26 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     });
     const { token } = (await tokenRes.json()) as { token: string };
 
-    // 1. User logs inflated manual entry for 2026-04-06 (20k steps -> 13 pts)
-    await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        localDate: "2026-04-06",
-        steps: 20000,
-        sleepMinutes: 450,
-        zone2Minutes: 20,
-        activeMinutes: 40,
-      }),
+    // 1. Seed a historical manual entry for 2026-04-06 (20k steps -> 13 pts)
+    await store.upsertDailySnapshot({
+      idempotencyKey: "u-alice|manual|2026-04-06",
+      userId: "u-alice",
+      source: "manual",
+      localDate: "2026-04-06",
+      steps: 20000,
+      sleepMinutes: 450,
+      zone2Minutes: 20,
+      activeMinutes: 40,
+      workoutCount: 0,
+      provenance: "manual",
     });
 
-    // 2. Shortcut syncs 8k steps (8 pts) + short 10-min workout (no bonus yet)
+    // 2. Apple HealthKit watch syncs 8k steps (8 pts) + short 10-min workout (no bonus yet)
     const sync1 = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({
+        source: "apple_healthkit",
         localDate: "2026-04-06",
         steps: 8000,
         sleepMinutes: 450,
@@ -203,6 +204,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({
+        source: "apple_healthkit",
         localDate: "2026-04-06",
         steps: 10000,
         sleepMinutes: 450,
@@ -238,149 +240,43 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       workouts: unknown[];
       breakdown: { categories: Record<string, number>; ownTotalPoints: number };
     };
-    expect(metrics.snapshots).toHaveLength(2); // 1 manual + 1 upserted shortcut row
+    expect(metrics.snapshots).toHaveLength(2); // 1 historical manual + 1 upserted watch row
     expect(metrics.workouts).toHaveLength(1);
     expect(metrics.breakdown.categories.steps).toBe(10);
     expect(metrics.breakdown.categories.activeMinutes).toBe(13);
     expect(metrics.breakdown.ownTotalPoints).toBe(32.5);
   });
 
-  it("locks manual edits at Sunday night (MANUAL_WINDOW_CLOSED) while keeping automated wearable sync open until statCorrectionEndsAtUtc (FINALIZED_WEEK_LOCKED)", async () => {
-    const { store, baseUrl, setNow } = await startTestServer("2026-04-08T14:00:00.000Z");
-    const weeks = buildSeasonWeeks({
-      seasonStartDate: "2026-04-06",
-      totalWeeks: 1,
-      timeZone: "UTC",
-      statCorrectionHours: 24,
-    });
-    store.setUserWeekWindows("u-alice", weeks);
+  it("enforces watch-only ingestion: rejects manual/omitted/clearManualWorkoutDates with 403 MANUAL_LOGGING_DISABLED, non-watch token sources with 403 FORBIDDEN_SOURCE, and retired webhooks with 410 WEBHOOK_RETIRED", async () => {
+    const { baseUrl } = await startTestServer("2026-04-08T14:00:00.000Z");
 
     const tokRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
       method: "POST",
-      headers: { authorization: "Bearer tok-alice" },
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ label: "iPhone 16 Pro" }),
     });
     const { token: syncToken } = (await tokRes.json()) as { token: string };
 
-    // During LIVE window -> manual allowed
-    const liveRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-06", steps: 9000 }),
-    });
-    expect(liveRes.status).toBe(200);
-
-    // During CORRECTING window (2026-04-13T12:00Z < 2026-04-14T00:00Z):
-    // manual edits/workouts are blocked with 409 MANUAL_WINDOW_CLOSED, while ff_sync_ shortcut succeeds!
-    setNow("2026-04-13T12:00:00.000Z");
-    const correctingManualWorkout = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        workouts: [
-          {
-            externalId: "manual-late-sun",
-            type: "run",
-            startedAt: "2026-04-12T20:00:00.000Z",
-            durationSec: 1500,
-          },
-        ],
-      }),
-    });
-    expect(correctingManualWorkout.status).toBe(409);
-    await expect(correctingManualWorkout.json()).resolves.toMatchObject({
-      code: "MANUAL_WINDOW_CLOSED",
-    });
-
-    const correctingAutomatedWorkout = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        workouts: [
-          {
-            externalId: "hk-late-sun",
-            type: "run",
-            startedAt: "2026-04-12T20:00:00.000Z",
-            durationSec: 1500,
-          },
-        ],
-      }),
-    });
-    expect(correctingAutomatedWorkout.status).toBe(200);
-
-    // After statCorrectionEndsAtUtc (FINAL window) -> BOTH manual and automated rejected with 409 FINALIZED_WEEK_LOCKED!
-    setNow("2026-04-14T00:01:00.000Z");
-    const lockedAutomated = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-06", steps: 12000 }),
-    });
-    expect(lockedAutomated.status).toBe(409);
-    await expect(lockedAutomated.json()).resolves.toMatchObject({ code: "FINALIZED_WEEK_LOCKED" });
-    const lockedSnapshot = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-06", steps: 12000 }),
-    });
-    expect(lockedSnapshot.status).toBe(409);
-    await expect(lockedSnapshot.json()).resolves.toMatchObject({ code: "FINALIZED_WEEK_LOCKED" });
-
-    const lockedWorkoutOnly = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        workouts: [
-          {
-            externalId: "hk-backdated",
-            type: "run",
-            startedAt: "2026-04-08T15:00:00.000Z",
-            durationSec: 1500,
-          },
-        ],
-      }),
-    });
-    expect(lockedWorkoutOnly.status).toBe(409);
-    await expect(lockedWorkoutOnly.json()).resolves.toMatchObject({
-      code: "FINALIZED_WEEK_LOCKED",
-    });
-  });
-
-  it("rejects bad JSON, empty/non-object payloads, non-string/unsupported sources, forged scores, future dates/workouts, streaming 413, and bad metrics query params", async () => {
-    const { baseUrl } = await startTestServer("2026-04-08T14:00:00.000Z");
-
-    // Empty, malformed, array, null, and {} bodies -> 400
-    for (const [rawBody, expectedCode] of [
-      ["", "INVALID_JSON"],
-      ["{broken", "INVALID_JSON"],
-      ["[]", "INVALID_PAYLOAD"],
-      ["null", "INVALID_PAYLOAD"],
-      ["{}", "INVALID_PAYLOAD"],
-    ] as const) {
-      const badJsonRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+    // User JWT: manual source, omitted source, and clearManualWorkoutDates -> 403 MANUAL_LOGGING_DISABLED
+    for (const payload of [
+      { source: "manual", localDate: "2026-04-06", steps: 9000 },
+      { localDate: "2026-04-06", steps: 9000 },
+      { clearManualWorkoutDates: ["2026-04-06"] },
+      { source: "simulator", clearManualWorkoutDates: ["2026-04-06"] },
+    ]) {
+      const res = await fetch(`${baseUrl}/api/ingest/metrics`, {
         method: "POST",
         headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-        body: rawBody,
+        body: JSON.stringify(payload),
       });
-      expect(badJsonRes.status).toBe(400);
-      await expect(badJsonRes.json()).resolves.toMatchObject({ code: expectedCode });
+      expect(res.status).toBe(403);
+      await expect(res.json()).resolves.toMatchObject({ code: "MANUAL_LOGGING_DISABLED" });
     }
 
-    // Non-string source & unsupported source -> 400; browser wearable spoof / oauth -> 403; forged field -> 400
-    const numSource = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ source: 123, localDate: "2026-04-06", steps: 9000 }),
-    });
-    expect(numSource.status).toBe(400);
-
-    const unsupportedSource = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ source: "unknown_wearable", localDate: "2026-04-06", steps: 9000 }),
-    });
-    expect(unsupportedSource.status).toBe(400);
-
+    // User JWT: wearable-only sources -> 403 FORBIDDEN_SOURCE
     for (const spoofedSource of [
+      "apple_healthkit",
+      "health_connect",
       "apple_shortcut",
       "health_auto_export",
       "fitbit",
@@ -396,17 +292,133 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       await expect(spoofAttempt.json()).resolves.toMatchObject({ code: "FORBIDDEN_SOURCE" });
     }
 
-    const browserHaeAttempt = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
+    // Device token: omitted source, apple_shortcut, health_auto_export, manual -> 403 FORBIDDEN_SOURCE
+    for (const payload of [
+      { localDate: "2026-04-06", steps: 9000 },
+      { source: "apple_shortcut", localDate: "2026-04-06", steps: 9000 },
+      { source: "health_auto_export", localDate: "2026-04-06", steps: 9000 },
+      { source: "manual", localDate: "2026-04-06", steps: 9000 },
+      { source: "simulator", localDate: "2026-04-06", steps: 9000 },
+    ]) {
+      const res = await fetch(`${baseUrl}/api/ingest/metrics`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      expect(res.status).toBe(403);
+      await expect(res.json()).resolves.toMatchObject({ code: "FORBIDDEN_SOURCE" });
+    }
+
+    // Retired endpoints return 410 WEBHOOK_RETIRED for both token and user JWT
+    for (const path of ["/api/ingest/health-auto-export", "/api/ingest/test"]) {
+      for (const authHeader of [`Bearer ${syncToken}`, "Bearer tok-alice"]) {
+        const res = await fetch(`${baseUrl}${path}`, {
+          method: "POST",
+          headers: { authorization: authHeader, "content-type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        expect(res.status).toBe(410);
+        await expect(res.json()).resolves.toMatchObject({ code: "WEBHOOK_RETIRED" });
+      }
+    }
+  });
+
+  it("keeps automated watch sync open during correction window and locks after statCorrectionEndsAtUtc (FINALIZED_WEEK_LOCKED)", async () => {
+    const { store, baseUrl, setNow } = await startTestServer("2026-04-08T14:00:00.000Z");
+    const weeks = buildSeasonWeeks({
+      seasonStartDate: "2026-04-06",
+      totalWeeks: 1,
+      timeZone: "UTC",
+      statCorrectionHours: 24,
+    });
+    store.setUserWeekWindows("u-alice", weeks);
+
+    const tokRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    const { token: syncToken } = (await tokRes.json()) as { token: string };
+
+    // During CORRECTING window (2026-04-13T12:00Z < 2026-04-14T00:00Z): watch sync succeeds!
+    setNow("2026-04-13T12:00:00.000Z");
+    const correctingAutomatedWorkout = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "apple_healthkit",
+        workouts: [
+          {
+            externalId: "hk-late-sun",
+            type: "run",
+            startedAt: "2026-04-12T20:00:00.000Z",
+            durationSec: 1500,
+          },
+        ],
+      }),
+    });
+    expect(correctingAutomatedWorkout.status).toBe(200);
+
+    // After statCorrectionEndsAtUtc (FINAL window) -> watch sync rejected with 409 FINALIZED_WEEK_LOCKED
+    setNow("2026-04-14T00:01:00.000Z");
+    const lockedAutomated = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ source: "apple_healthkit", localDate: "2026-04-06", steps: 12000 }),
+    });
+    expect(lockedAutomated.status).toBe(409);
+    await expect(lockedAutomated.json()).resolves.toMatchObject({ code: "FINALIZED_WEEK_LOCKED" });
+  });
+
+  it("rejects bad JSON, empty/non-object payloads, non-string/unsupported sources, forged scores, future dates/workouts, streaming 413, and bad metrics query params", async () => {
+    const { baseUrl } = await startTestServer("2026-04-08T14:00:00.000Z");
+
+    const tokRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    const { token: syncToken } = (await tokRes.json()) as { token: string };
+
+    // Empty, malformed, array, null bodies -> 400
+    for (const [rawBody, expectedCode] of [
+      ["", "INVALID_JSON"],
+      ["{broken", "INVALID_JSON"],
+      ["[]", "INVALID_PAYLOAD"],
+      ["null", "INVALID_PAYLOAD"],
+    ] as const) {
+      const badJsonRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: rawBody,
+      });
+      expect(badJsonRes.status).toBe(400);
+      await expect(badJsonRes.json()).resolves.toMatchObject({ code: expectedCode });
+    }
+
+    // Non-string source & unsupported source -> 400
+    const numSource = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ data: { metrics: [] } }),
+      body: JSON.stringify({ source: 123, localDate: "2026-04-06", steps: 9000 }),
     });
-    expect(browserHaeAttempt.status).toBe(403);
+    expect(numSource.status).toBe(400);
 
+    const unsupportedSource = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ source: "unknown_wearable", localDate: "2026-04-06", steps: 9000 }),
+    });
+    expect(unsupportedSource.status).toBe(400);
+
+    // Forged score field under watch sync token -> 400 FORGED_SCORE_FIELD
     const forgedRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-06", steps: 9000, fantasyPoints: 999 }),
+      headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "apple_healthkit",
+        localDate: "2026-04-06",
+        steps: 9000,
+        fantasyPoints: 999,
+      }),
     });
     expect(forgedRes.status).toBe(400);
     await expect(forgedRes.json()).resolves.toMatchObject({ code: "FORGED_SCORE_FIELD" });
@@ -443,16 +455,21 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     // Future date snapshot & future workout timestamp -> 400 FUTURE_DATE_NOT_ALLOWED
     const futureSnap = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-12", steps: 5000 }),
+      headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "apple_healthkit",
+        localDate: "2026-04-12",
+        steps: 5000,
+      }),
     });
     expect(futureSnap.status).toBe(400);
     await expect(futureSnap.json()).resolves.toMatchObject({ code: "FUTURE_DATE_NOT_ALLOWED" });
 
     const futureWorkout = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
       body: JSON.stringify({
+        source: "apple_healthkit",
         workouts: [
           {
             externalId: "w-fut",
@@ -519,315 +536,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(demoJson.breakdown.ownTotalPoints).toBeGreaterThan(0);
   });
 
-  it("supports Health Auto Export ingest (512 KiB limit vs 128 KiB metrics cap), shortcut > manual provenance over CSV imports, test-sync check, and finalized clearManualWorkoutDates", async () => {
-    const { store, baseUrl, setNow } = await startTestServer("2026-04-08T14:00:00.000Z");
-
-    const tokenRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice" },
-    });
-    expect(tokenRes.status).toBe(201);
-    const tokenData = (await tokenRes.json()) as {
-      tokenId: string;
-      token: string;
-      healthAutoExportGuide: { endpoint: string };
-    };
-    expect(tokenData.healthAutoExportGuide.endpoint).toMatch(/\/api\/ingest\/health-auto-export$/);
-
-    // 1. POST /api/ingest/test updates lastUsedAt immediately while writing ZERO fake metrics
-    const testPing = await fetch(`${baseUrl}/api/ingest/test`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${tokenData.token}` },
-    });
-    expect(testPing.status).toBe(200);
-    await expect(testPing.json()).resolves.toMatchObject({
-      ok: true,
-      authKind: "ingest_token",
-      userId: "u-alice",
-      tokenId: tokenData.tokenId,
-      verifiedAt: "2026-04-08T14:00:00.000Z",
-    });
-
-    const tokensAfterTestRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
-      headers: { authorization: "Bearer tok-alice" },
-    });
-    const tokensAfterTest = (await tokensAfterTestRes.json()) as {
-      tokens: { lastUsedAt: string | null }[];
-    };
-    expect(tokensAfterTest.tokens[0]?.lastUsedAt).toBe("2026-04-08T14:00:00.000Z");
-    expect(await store.listUserSnapshots("u-alice")).toHaveLength(0);
-    expect(await store.listUserWorkouts("u-alice")).toHaveLength(0);
-
-    // 2. Health Auto Export v2 JSON over 128 KiB succeeds within 512 KiB limit and rejects non-HAE/bad payloads
-    const badHaeSource = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${tokenData.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ source: "manual", data: { metrics: [] } }),
-    });
-    expect(badHaeSource.status).toBe(403);
-
-    const userBadHaeSource = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ source: "manual", data: { metrics: [] } }),
-    });
-    expect(userBadHaeSource.status).toBe(400);
-
-    const invalidHaePayload = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${tokenData.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ data: { metrics: [] } }),
-    });
-    expect(invalidHaePayload.status).toBe(400);
-
-    const fillerSamples = Array.from({ length: 1200 }, (_, i) => ({
-      date: "2026-04-06 08:00:00 +0000",
-      qty: i === 0 ? 10500 : 0,
-      source: "x".repeat(90),
-    }));
-    const haePayload = {
-      data: {
-        metrics: [
-          { name: "step_count", units: "count", data: fillerSamples },
-          {
-            name: "sleep_analysis",
-            units: "hr",
-            data: [{ date: "2026-04-06 07:00:00 +0000", totalSleep: 7.5 }],
-          },
-        ],
-        workouts: [
-          {
-            name: "Trail Run",
-            start: "2026-04-06 12:00:00 +0000",
-            duration: 1800,
-          },
-        ],
-      },
-    };
-    expect(JSON.stringify(haePayload).length).toBeGreaterThan(130 * 1024);
-
-    const haeRes = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${tokenData.token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(haePayload),
-    });
-    expect(haeRes.status).toBe(200);
-    await expect(haeRes.json()).resolves.toMatchObject({
-      ok: true,
-      source: "health_auto_export",
-      provenance: "shortcut",
-      snapshotsUpserted: 1,
-      workoutsUpserted: 1,
-    });
-
-    // Health Auto Export payload > 512 KiB returns 413
-    const hugeHae = await fetch(`${baseUrl}/api/ingest/health-auto-export`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${tokenData.token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ data: { metrics: [], pad: "x".repeat(520 * 1024) } }),
-    });
-    expect(hugeHae.status).toBe(413);
-
-    // Subsequent inflated manual CSV/log for 2026-04-06 cannot overwrite Health Auto Export shortcut steps!
-    const manualRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        localDate: "2026-04-06",
-        steps: 30000,
-        workouts: [
-          {
-            externalId: "manual-2026-04-06",
-            type: "Manual Activity",
-            startedAt: "2026-04-06T12:00:00.000Z",
-            durationSec: 1800,
-          },
-        ],
-      }),
-    });
-    expect(manualRes.status).toBe(200);
-
-    // Mismatched manual-YYYY-MM-DD externalId pointing to a later date than startedAt is rejected (400)
-    const mismatchedExternalId = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        workouts: [
-          {
-            externalId: "manual-2026-04-20",
-            type: "Manual Activity",
-            startedAt: "2026-04-06T12:00:00.000Z",
-            durationSec: 1800,
-          },
-        ],
-      }),
-    });
-    expect(mismatchedExternalId.status).toBe(400);
-
-    // Personal sync token & non-manual sources are blocked from clearManualWorkoutDates; clear-only checks bad/forged payloads
-    const tokenClear = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${tokenData.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ clearManualWorkoutDates: ["2026-04-06"] }),
-    });
-    expect(tokenClear.status).toBe(403);
-
-    const shortcutClearAttempt = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "apple_shortcut",
-        localDate: "2026-04-06",
-        steps: 8000,
-        clearManualWorkoutDates: ["2026-04-06"],
-      }),
-    });
-    expect(shortcutClearAttempt.status).toBe(403);
-
-    const simulatorClear = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "simulator",
-        localDate: "2026-04-06",
-        steps: 8000,
-        clearManualWorkoutDates: ["2026-04-06"],
-      }),
-    });
-    expect(simulatorClear.status).toBe(400);
-
-    const clearForged = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ clearManualWorkoutDates: ["2026-04-07"], fantasyPoints: 500 }),
-    });
-    expect(clearForged.status).toBe(400);
-
-    const badClearDate = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ clearManualWorkoutDates: ["2026-02-30"] }),
-    });
-    expect(badClearDate.status).toBe(400);
-
-    // Also add standalone manual day 2026-04-07 with manual workout, then clear via clear-only payload
-    await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        localDate: "2026-04-07",
-        steps: 6000,
-        workouts: [
-          {
-            externalId: "manual-2026-04-07",
-            type: "Manual Activity",
-            startedAt: "2026-04-07T12:00:00.000Z",
-            durationSec: 2400,
-          },
-        ],
-      }),
-    });
-
-    const clearOnlyRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        clearManualWorkoutDates: ["2026-04-07"],
-      }),
-    });
-    expect(clearOnlyRes.status).toBe(200);
-    await expect(clearOnlyRes.json()).resolves.toMatchObject({ workoutsDeleted: 1 });
-
-    const metricsAfterClear = await fetch(
-      `${baseUrl}/api/me/metrics?weekStart=2026-04-06&timeZone=UTC`,
-      { headers: { authorization: "Bearer tok-alice" } },
-    );
-    const metricsJson = (await metricsAfterClear.json()) as {
-      workouts: { externalId: string }[];
-      breakdown: { categories: { steps: number } };
-    };
-    expect(metricsJson.breakdown.categories.steps).toBe(16.25);
-    expect(metricsJson.workouts.some((w) => w.externalId === "manual-2026-04-07")).toBe(false);
-
-    // Finalized week lock rejects clearManualWorkoutDates AND preserves manual-2026-04-06 intact
-    store.setUserWeekWindows(
-      "u-alice",
-      buildSeasonWeeks({
-        seasonStartDate: "2026-04-06",
-        totalWeeks: 1,
-        timeZone: "UTC",
-        statCorrectionHours: 24,
-      }),
-    );
-    // Seed a workout scored in finalized Week 1 whose externalId looks like a future Week 2 date
-    const { buildWorkoutKey } = await import("@fantasy-fitness/connectors");
-    const legacyMismatchKey = buildWorkoutKey("u-alice", "manual", "manual-2026-04-15");
-    await store.upsertWorkout({
-      idempotencyKey: legacyMismatchKey,
-      userId: "u-alice",
-      source: "manual",
-      externalId: "manual-2026-04-15",
-      type: "Manual Activity",
-      startedAt: "2026-04-08T12:00:00.000Z",
-      durationSec: 1800,
-      provenance: "manual",
-    });
-
-    setNow("2026-04-14T01:00:00.000Z");
-    const lockedClear = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        clearManualWorkoutDates: ["2026-04-06"],
-      }),
-    });
-    expect(lockedClear.status).toBe(409);
-    await expect(lockedClear.json()).resolves.toMatchObject({ code: "FINALIZED_WEEK_LOCKED" });
-    expect(
-      (await store.listUserWorkouts("u-alice")).some((w) => w.externalId === "manual-2026-04-06"),
-    ).toBe(true);
-
-    // Clearing the spoofed externalId manual-2026-04-15 is ALSO blocked (409) because stored startedAt is in finalized Week 1!
-    const lockedStoredTimestampClear = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        clearManualWorkoutDates: ["2026-04-15"],
-      }),
-    });
-    expect(lockedStoredTimestampClear.status).toBe(409);
-    await expect(lockedStoredTimestampClear.json()).resolves.toMatchObject({
-      code: "FINALIZED_WEEK_LOCKED",
-    });
-    expect(
-      (await store.listUserWorkouts("u-alice")).some((w) => w.externalId === "manual-2026-04-15"),
-    ).toBe(true);
-
-    // Revoking token causes POST /api/ingest/test to return 401
-    await fetch(`${baseUrl}/api/tokens/ingest/${tokenData.tokenId}`, {
-      method: "DELETE",
-      headers: { authorization: "Bearer tok-alice" },
-    });
-    const revokedPing = await fetch(`${baseUrl}/api/ingest/test`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${tokenData.token}` },
-    });
-    expect(revokedPing.status).toBe(401);
-  });
-
-  it("blocks cross-week workout externalId overwrites across closed/finalized windows, returns connected diagnostics on /api/ingest/test, and purges all user collections safely on DELETE /api/me/data", async () => {
+  it("blocks cross-week workout externalId overwrites across finalized windows and purges all user collections safely on DELETE /api/me/data", async () => {
     const { store, baseUrl, setNow } = await startTestServer("2026-04-12T14:00:00.000Z");
 
     const weeks = buildSeasonWeeks({
@@ -838,18 +547,16 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     });
     store.setUserWeekWindows("u-alice", weeks);
 
-    // Mint 2 sync tokens and revoke the second one -> activeSyncTokens must count ONLY 1!
     const tok1Res = await fetch(`${baseUrl}/api/tokens/ingest`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
       body: JSON.stringify({ label: "Watch Active" }),
     });
     const { token: activeToken } = (await tok1Res.json()) as { token: string };
-
     const tok2Res = await fetch(`${baseUrl}/api/tokens/ingest`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ label: "Watch Revoked" }),
+      body: JSON.stringify({ label: "Watch Old" }),
     });
     const { tokenId: revokedTokenId } = (await tok2Res.json()) as { tokenId: string };
     await fetch(`${baseUrl}/api/tokens/ingest/${revokedTokenId}`, {
@@ -857,11 +564,12 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       headers: { authorization: "Bearer tok-alice" },
     });
 
-    // Store two real shortcut snapshots, manual snapshot/workout on 2026-04-12, and OAuth connections
+    // Store two real apple_healthkit watch snapshots and one workout
     const autoIngestRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: `Bearer ${activeToken}`, "content-type": "application/json" },
       body: JSON.stringify({
+        source: "apple_healthkit",
         days: [
           { localDate: "2026-04-07", steps: 9800, sleepMinutes: 440 },
           { localDate: "2026-04-09", steps: 10200, sleepMinutes: 455 },
@@ -878,26 +586,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     });
     expect(autoIngestRes.status).toBe(200);
 
-    const manualIngestRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        localDate: "2026-04-12",
-        steps: 8000,
-        workouts: [
-          {
-            externalId: "manual-2026-04-12",
-            type: "lift",
-            startedAt: "2026-04-12T12:00:00.000Z",
-            durationSec: 2100,
-          },
-        ],
-      }),
-    });
-    expect(manualIngestRes.status).toBe(200);
-
-    // Simulator snapshot on a newer date (2026-04-13) is ignored by real diagnostics counters
+    // Simulator snapshot on a newer date (2026-04-13) is ignored by real watch counters
     const simIngestRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
@@ -951,6 +640,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       method: "POST",
       headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
       body: JSON.stringify({
+        source: "apple_healthkit",
         localDate: "2026-04-07",
         steps: 7700,
         workouts: [
@@ -983,51 +673,13 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       expiresAt: "2026-04-08T00:10:00.000Z",
     });
 
-    // Diagnostics return max real snapshot date, activeSyncTokens: 1 (excluding revoked), sorted providers
-    const diagRes = await fetch(`${baseUrl}/api/ingest/test`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice" },
-    });
-    expect(diagRes.status).toBe(200);
-    await expect(diagRes.json()).resolves.toMatchObject({
-      ok: true,
-      authKind: "user",
-      userId: "u-alice",
-      latestSnapshotDate: "2026-04-12",
-      recentSnapshotsCount: 3,
-      activeSyncTokens: 1,
-      connectedProviders: ["fitbit", "strava"],
-    });
-
-    // Cross-week workout overwrite exploit check:
-    // 1) In CORRECTING window (2026-04-13T12:00Z), moving manual-2026-04-12 into Week 2 (2026-04-13T12:00Z) is blocked (409 MANUAL_WINDOW_CLOSED)!
-    setNow("2026-04-13T12:00:00.000Z");
-    const manualCrossWeekShift = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        workouts: [
-          {
-            externalId: "manual-2026-04-12",
-            type: "lift",
-            startedAt: "2026-04-13T12:00:00.000Z",
-            durationSec: 2100,
-          },
-        ],
-      }),
-    });
-    expect(manualCrossWeekShift.status).toBe(409);
-    await expect(manualCrossWeekShift.json()).resolves.toMatchObject({
-      code: "MANUAL_WINDOW_CLOSED",
-    });
-
-    // 2) In FINAL window (2026-04-14T00:05Z), moving Week 1 hk-w1-run into Week 2 is blocked (409 FINALIZED_WEEK_LOCKED)!
+    // In FINAL window (2026-04-14T00:05Z), moving Week 1 hk-w1-run into Week 2 is blocked (409 FINALIZED_WEEK_LOCKED)
     setNow("2026-04-14T00:05:00.000Z");
-    const shortcutCrossWeekShift = await fetch(`${baseUrl}/api/ingest/metrics`, {
+    const watchCrossWeekShift = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: `Bearer ${activeToken}`, "content-type": "application/json" },
       body: JSON.stringify({
+        source: "apple_healthkit",
         workouts: [
           {
             externalId: "hk-w1-run",
@@ -1038,8 +690,8 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
         ],
       }),
     });
-    expect(shortcutCrossWeekShift.status).toBe(409);
-    await expect(shortcutCrossWeekShift.json()).resolves.toMatchObject({
+    expect(watchCrossWeekShift.status).toBe(409);
+    await expect(watchCrossWeekShift.json()).resolves.toMatchObject({
       code: "FINALIZED_WEEK_LOCKED",
     });
 
@@ -1072,8 +724,8 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     await expect(purgeRes.json()).resolves.toMatchObject({
       ok: true,
       deleted: {
-        snapshotsDeleted: 4,
-        workoutsDeleted: 2,
+        snapshotsDeleted: 3,
+        workoutsDeleted: 1,
         tokensDeleted: 2,
         oauthConnectionsDeleted: 2,
         oauthNoncesDeleted: 1,
@@ -1085,9 +737,10 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(await store.listOAuthConnections("u-alice")).toHaveLength(0);
     expect(
       (
-        await fetch(`${baseUrl}/api/ingest/test`, {
+        await fetch(`${baseUrl}/api/ingest/metrics`, {
           method: "POST",
-          headers: { authorization: `Bearer ${activeToken}` },
+          headers: { authorization: `Bearer ${activeToken}`, "content-type": "application/json" },
+          body: JSON.stringify({ source: "apple_healthkit", localDate: "2026-04-13", steps: 100 }),
         })
       ).status,
     ).toBe(401);
@@ -1200,11 +853,12 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(syncToken).not.toBe(firstLabelToken);
 
     // Old rotated token MUST be revoked (401), active count remains 10, and Bob's same-label token stays valid (200)
-    const oldTokenTest = await fetch(`${baseUrl}/api/ingest/test`, {
+    const oldTokenUse = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
-      headers: { authorization: `Bearer ${firstLabelToken}` },
+      headers: { authorization: `Bearer ${firstLabelToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ source: "apple_healthkit", localDate: "2026-04-20", steps: 100 }),
     });
-    expect(oldTokenTest.status).toBe(401);
+    expect(oldTokenUse.status).toBe(401);
     const listTokensRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
       headers: { authorization: "Bearer tok-alice" },
     });
@@ -1215,11 +869,12 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(listTokensData.tokens.find((t) => t.tokenId === firstLabelTokenId)?.revokedAt).not.toBe(
       null,
     );
-    const bobTokenTest = await fetch(`${baseUrl}/api/ingest/test`, {
+    const bobTokenUse = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
-      headers: { authorization: `Bearer ${bobTok}` },
+      headers: { authorization: `Bearer ${bobTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ source: "apple_healthkit", localDate: "2026-04-20", steps: 100 }),
     });
-    expect(bobTokenTest.status).toBe(200);
+    expect(bobTokenUse.status).toBe(200);
 
     // Seed an existing workout in finalized Week 1 (2026-04-06) using store directly
     await store.upsertWorkout({
@@ -1303,7 +958,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       snapshotsUpserted: 1,
     });
 
-    // Manual/JWT write touching locked Week 1 + live Week 3 MUST still fail strictly with 409 FINALIZED_WEEK_LOCKED
+    // Manual/JWT write returns 403 MANUAL_LOGGING_DISABLED even across locked Week 1 + live Week 3
     const manualLockedRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
@@ -1315,9 +970,9 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
         ],
       }),
     });
-    expect(manualLockedRes.status).toBe(409);
+    expect(manualLockedRes.status).toBe(403);
     await expect(manualLockedRes.json()).resolves.toMatchObject({
-      code: "FINALIZED_WEEK_LOCKED",
+      code: "MANUAL_LOGGING_DISABLED",
     });
 
     // Verify existing locked workout stayed untouched in Week 1 and live workout was saved
@@ -1327,16 +982,24 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(storedWorkouts.some((w) => w.externalId === "wk-live-1")).toBe(true);
   });
 
-  it("reports GET /api/me/sync-status across unverified, simulator, snapshot, watch_token, and purge", async () => {
-    const { baseUrl } = await startTestServer("2026-04-21T12:00:00.000Z");
+  it("reports GET /api/me/sync-status across not_connected, simulator, token_only_no_data, WHOOP 0-step day, workout-only pull, and purge", async () => {
+    const { store, baseUrl } = await startTestServer("2026-04-21T12:00:00.000Z");
 
-    // 1. Fresh user -> unverified
+    // 1. Fresh user -> not_connected with checkedAt from server clock
     const initialRes = await fetch(`${baseUrl}/api/me/sync-status`, {
       headers: { authorization: "Bearer tok-alice" },
     });
     expect(initialRes.status).toBe(200);
-    await expect(initialRes.json()).resolves.toMatchObject({
+    await expect(initialRes.json()).resolves.toEqual({
+      checkedAt: "2026-04-21T12:00:00.000Z",
+      status: "not_connected",
       verified: false,
+      activeSource: null,
+      activeDeviceLabel: null,
+      lastDeviceSyncAt: null,
+      watchSnapshotCount: 0,
+      watchWorkoutCount: 0,
+      latestPull: null,
       methods: [],
       connectedProviders: [],
       verifiedTokenCount: 0,
@@ -1346,7 +1009,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       verifiedAt: null,
     });
 
-    // 2. Simulator-only snapshot does NOT verify a user for real leagues
+    // 2. Simulator-only snapshot does NOT verify a user
     const simRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
@@ -1361,77 +1024,190 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       headers: { authorization: "Bearer tok-alice" },
     });
     await expect(afterSim.json()).resolves.toMatchObject({
+      status: "not_connected",
       verified: false,
       realSnapshotCount: 0,
+      latestPull: null,
     });
 
-    // 3. Real manual snapshot verifies user with method "snapshot"
-    const manualRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        localDate: "2026-04-21",
-        steps: 8500,
-      }),
+    // 3. Legacy manual snapshot & OAuth connection do NOT verify under watch-only policy
+    await store.upsertDailySnapshot({
+      idempotencyKey: "u-alice|manual|2026-04-20",
+      userId: "u-alice",
+      source: "manual",
+      localDate: "2026-04-20",
+      steps: 8500,
+      sleepMinutes: 420,
+      zone2Minutes: 20,
+      activeMinutes: 30,
+      workoutCount: 0,
+      provenance: "manual",
     });
-    expect(manualRes.status).toBe(200);
-    const afterManual = await fetch(`${baseUrl}/api/me/sync-status`, {
+    await store.upsertOAuthConnection({
+      connectionId: "u-alice_strava",
+      userId: "u-alice",
+      provider: "strava",
+      externalAthleteId: "ath-a",
+      accessTokenEnc: "v1:enc",
+      refreshTokenEnc: "v1:ref",
+      expiresAtUtc: "2026-04-22T00:00:00.000Z",
+      scopes: ["activity:read_all"],
+      connectedAt: "2026-04-20T00:00:00.000Z",
+    });
+    const afterLegacy = await fetch(`${baseUrl}/api/me/sync-status`, {
       headers: { authorization: "Bearer tok-alice" },
     });
-    await expect(afterManual.json()).resolves.toMatchObject({
+    await expect(afterLegacy.json()).resolves.toMatchObject({
+      status: "not_connected",
+      verified: false,
+      connectedProviders: [],
+      realSnapshotCount: 0,
+      latestPull: null,
+    });
+
+    // 4. Token minted with 0 watch samples reports token_only_no_data (verified: false)
+    const aliceMint = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Alice iPhone (WHOOP)" }),
+    });
+    const { token: aliceToken } = (await aliceMint.json()) as { token: string };
+    const afterMintOnly = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    await expect(afterMintOnly.json()).resolves.toMatchObject({
+      status: "token_only_no_data",
+      verified: false,
+      activeDeviceLabel: "Alice iPhone (WHOOP)",
+      latestPull: null,
+    });
+
+    // 5. WHOOP 0-step day (steps: 0, sleepMinutes: 460, restingHr: 51, activeMinutes: 45, workoutCount: 1) verifies cleanly!
+    const whoopRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "apple_healthkit",
+        localDate: "2026-04-21",
+        steps: 0,
+        sleepMinutes: 460,
+        zone2Minutes: 22,
+        activeMinutes: 45,
+        workoutCount: 1,
+        restingHr: 51,
+      }),
+    });
+    expect(whoopRes.status).toBe(200);
+    const afterWhoop = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
+    await expect(afterWhoop.json()).resolves.toMatchObject({
+      checkedAt: "2026-04-21T12:00:00.000Z",
+      status: "verified",
       verified: true,
-      methods: ["snapshot"],
+      activeSource: "apple_healthkit",
+      activeDeviceLabel: "Alice iPhone (WHOOP)",
+      lastDeviceSyncAt: "2026-04-21T12:00:00.000Z",
+      watchSnapshotCount: 1,
+      watchWorkoutCount: 0,
+      latestPull: {
+        localDate: "2026-04-21",
+        source: "apple_healthkit",
+        steps: 0,
+        sleepMinutes: 460,
+        zone2Minutes: 22,
+        activeMinutes: 45,
+        workoutCount: 1,
+        restingHr: 51,
+        vo2Max: null,
+      },
+      methods: ["watch_token", "snapshot"],
+      connectedProviders: [],
+      verifiedTokenCount: 1,
       realSnapshotCount: 1,
       latestSnapshotDate: "2026-04-21",
-      latestProvenance: "manual",
+      latestProvenance: "watch",
+      verifiedAt: "2026-04-21T12:00:00.000Z",
     });
 
-    // 4. Minting without testing stays unverified; testing unlocks watch_token; revoking resets to false
-    const mintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+    // 6. Workout-only pull (0 snapshots, 2 health_connect workouts on same UTC day) verifies with synthesized latestPull
+    const bobMint = await fetch(`${baseUrl}/api/tokens/ingest`, {
       method: "POST",
       headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ label: "Bob Watch" }),
+      body: JSON.stringify({ label: "Bob Pixel Watch" }),
     });
-    const minted = (await mintRes.json()) as { token: string; tokenId: string };
-    const bobUnused = await fetch(`${baseUrl}/api/me/sync-status`, {
-      headers: { authorization: "Bearer tok-bob" },
-    });
-    await expect(bobUnused.json()).resolves.toMatchObject({
-      verified: false,
-      verifiedTokenCount: 0,
-    });
-
-    const testRes = await fetch(`${baseUrl}/api/ingest/test`, {
+    const { token: bobToken, tokenId: bobTokenId } = (await bobMint.json()) as {
+      token: string;
+      tokenId: string;
+    };
+    const bobWorkoutOnly = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
-      headers: { authorization: `Bearer ${minted.token}` },
+      headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "health_connect",
+        workouts: [
+          {
+            externalId: "hc-old-0",
+            type: "run",
+            startedAt: "2026-04-19T07:00:00.000Z",
+            durationSec: 2400,
+          },
+          {
+            externalId: "hc-run-1",
+            type: "run",
+            startedAt: "2026-04-21T07:00:00.000Z",
+            durationSec: 1800,
+          },
+          {
+            externalId: "hc-walk-2",
+            type: "walk",
+            startedAt: "2026-04-21T11:00:00.000Z",
+            durationSec: 930,
+          },
+        ],
+      }),
     });
-    expect(testRes.status).toBe(200);
-
+    expect(bobWorkoutOnly.status).toBe(200);
     const bobStatus = await fetch(`${baseUrl}/api/me/sync-status`, {
       headers: { authorization: "Bearer tok-bob" },
     });
     await expect(bobStatus.json()).resolves.toMatchObject({
+      status: "verified",
       verified: true,
-      methods: ["watch_token"],
-      verifiedTokenCount: 1,
+      activeSource: "health_connect",
+      watchSnapshotCount: 0,
+      watchWorkoutCount: 3,
+      latestPull: {
+        localDate: "2026-04-21",
+        source: "health_connect",
+        steps: 0,
+        sleepMinutes: 0,
+        zone2Minutes: 0,
+        activeMinutes: 46, // Math.round((1800 + 930) / 60), excluding older 2026-04-19 workout
+        workoutCount: 2,
+        restingHr: null,
+        vo2Max: null,
+      },
+      latestProvenance: "watch",
     });
 
-    const revokeRes = await fetch(`${baseUrl}/api/tokens/ingest/${minted.tokenId}`, {
+    // Revoking a token that already pulled watch data keeps verified=true while dropping verifiedTokenCount to 0
+    const bobRevoke = await fetch(`${baseUrl}/api/tokens/ingest/${bobTokenId}`, {
       method: "DELETE",
       headers: { authorization: "Bearer tok-bob" },
     });
-    expect(revokeRes.status).toBe(200);
-    const bobRevoked = await fetch(`${baseUrl}/api/me/sync-status`, {
+    expect(bobRevoke.status).toBe(200);
+    const bobAfterRevoke = await fetch(`${baseUrl}/api/me/sync-status`, {
       headers: { authorization: "Bearer tok-bob" },
     });
-    await expect(bobRevoked.json()).resolves.toMatchObject({
-      verified: false,
-      methods: [],
+    await expect(bobAfterRevoke.json()).resolves.toMatchObject({
+      status: "verified",
+      verified: true,
       verifiedTokenCount: 0,
+      watchWorkoutCount: 3,
     });
 
-    // 5. Purging all user data resets verified back to false
+    // 7. Purging all user data resets verified back to not_connected / false
     const purgeRes = await fetch(`${baseUrl}/api/me/data`, {
       method: "DELETE",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
@@ -1442,9 +1218,13 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       headers: { authorization: "Bearer tok-alice" },
     });
     await expect(afterPurge.json()).resolves.toMatchObject({
+      status: "not_connected",
       verified: false,
       methods: [],
       realSnapshotCount: 0,
+      watchSnapshotCount: 0,
+      watchWorkoutCount: 0,
+      latestPull: null,
     });
   });
 });

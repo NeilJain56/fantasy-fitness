@@ -288,6 +288,8 @@ describe("createAppServer", () => {
     expect(privacyHtml).toContain("Limited Use");
     expect(privacyHtml).toContain("DELETE /api/me/data");
     expect(privacyHtml).toContain("retained only while your account is active");
+    expect(privacyHtml).toContain("Apple Watch, Garmin, Pixel Watch, and WHOOP");
+    expect(privacyHtml).not.toMatch(/Fitbit|Strava|Shortcuts/i);
     expect(privacyHtml).toContain('<link rel="icon" href="data:," />');
 
     const privacyHead = await fetch(`${prodBase}/privacy`, { method: "HEAD" });
@@ -303,6 +305,9 @@ describe("createAppServer", () => {
     expect(termsHtml).toContain("Terms of Service");
     expect(termsHtml).toContain("Not medical advice");
     expect(termsHtml).toContain("No prizes or wagering");
+    expect(termsHtml).toContain("Apple Watch, Garmin, Pixel Watch, and WHOOP");
+    expect(termsHtml).toContain("Apple Health (iOS) and Google Health Connect (Android)");
+    expect(termsHtml).not.toMatch(/Fitbit|Strava|Shortcuts/i);
     expect(termsHtml).toContain('href="https://fantasyfitness.club/privacy"');
 
     const termsHead = await fetch(`${prodBase}/terms`, { method: "HEAD" });
