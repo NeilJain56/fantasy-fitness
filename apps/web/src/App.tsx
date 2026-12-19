@@ -1430,6 +1430,11 @@ export function App() {
       setBannerSuccess(`Created private league "${created.league.name}".`);
       return true;
     } catch (err) {
+      if (err instanceof ApiClientError && err.code === "SYNC_VERIFICATION_REQUIRED") {
+        void runWithFreshToken(session, fetchMySyncStatus)
+          .then((next) => setSyncStatus(next))
+          .catch(() => undefined);
+      }
       setBannerError(err instanceof Error ? err.message : "Failed to create league.");
       return false;
     } finally {
@@ -2185,12 +2190,14 @@ export function App() {
       }
       return true;
     } catch (err) {
-      if (sessionRef.current?.uid === originalUid) {
+      if (sessionRef.current?.uid === originalUid && nativeSyncEpochRef.current === purgeEpoch) {
         setBannerError(err instanceof Error ? err.message : "Failed to purge health data.");
       }
       return false;
     } finally {
-      setBusy(false);
+      if (sessionRef.current?.uid === originalUid && nativeSyncEpochRef.current === purgeEpoch) {
+        setBusy(false);
+      }
     }
   }
 
@@ -2572,6 +2579,7 @@ export function App() {
             <select
               id="active-league-select"
               className="league-switcher-select"
+              disabled={busy || workspaceLoading}
               value={
                 liveLeagues.some((lg) => lg.leagueId === activeLeagueId)
                   ? activeLeagueId
@@ -2962,7 +2970,13 @@ export function App() {
         !hasProdLeague &&
         (activeTab === "matchup" || activeTab === "standings" || activeTab === "ally-sync") ? (
           liveLeagues.length > 0 && (workspaceLoading || busy) ? (
-            <section className="module" aria-label="Loading active league">
+            <section
+              className="module"
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              aria-label="Loading active league"
+            >
               <div className="module-bar">
                 <h2 className="module-bar-title">
                   <Trophy size={16} aria-hidden="true" />
@@ -2985,15 +2999,14 @@ export function App() {
               </div>
               <div className="module-body">
                 <p className="muted small" style={{ margin: "0 0 12px" }}>
-                  {workspaceError ??
-                    bannerError ??
-                    "We couldn't load details for this league right now."}
+                  {bannerError
+                    ? "We couldn't load details for this league right now. Retry below or pick another league."
+                    : (workspaceError ?? "We couldn't load details for this league right now.")}
                 </p>
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={busy || workspaceLoading}
                     onClick={() => {
                       const targetId = liveLeagues.some((lg) => lg.leagueId === activeLeagueId)
                         ? activeLeagueId
@@ -3007,7 +3020,7 @@ export function App() {
                   </button>
                   <button
                     type="button"
-                    className="btn btn-dark"
+                    className="btn btn-secondary"
                     onClick={() => setActiveTab("leagues")}
                   >
                     Go to My Leagues

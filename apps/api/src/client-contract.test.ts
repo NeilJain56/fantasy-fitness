@@ -284,6 +284,25 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       }),
     });
     expect(demoCreateRes.status).toBe(201);
+    const demoCreated = (await demoCreateRes.json()) as { league: { isDemo: boolean } };
+    expect(demoCreated.league.isDemo).toBe(true);
+
+    // Demo league seeding uses simulator provenance and must NOT self-verify the caller
+    const stillBlockedCreateRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Still Unverified League",
+        timezone: "America/New_York",
+        seasonStartDate: "2026-12-21",
+        totalWeeks: 16,
+        regularSeasonWeeks: 13,
+      }),
+    });
+    expect(stillBlockedCreateRes.status).toBe(403);
+    await expect(stillBlockedCreateRes.json()).resolves.toMatchObject({
+      code: "SYNC_VERIFICATION_REQUIRED",
+    });
 
     // Bob must verify data sync before joining a private league
     const blockedJoinRes = await fetch(`${baseUrl}/api/leagues/join`, {
