@@ -19,7 +19,9 @@ import {
   isInAppWebView,
   parseInviteCodeInput,
   resolveAppBaseUrl,
+  resolveMobileAppUrls,
   sanitizeAppBaseUrl,
+  sanitizeOptionalStoreUrl,
 } from "./marketing-helpers.js";
 
 const TEST_WEEK_WINDOW: WeekWindow = {
@@ -143,6 +145,26 @@ describe("marketing app URL sanitization & builders", () => {
       location: { hostname: "join-fantasy-fitness.cloud.run" },
     };
     expect(resolveAppBaseUrl()).toBe(DEFAULT_APP_BASE_URL);
+  });
+
+  it("sanitizes and resolves optional mobile store URLs from runtime config", () => {
+    expect(sanitizeOptionalStoreUrl("https://apps.apple.com/app/id1234567890")).toBe(
+      "https://apps.apple.com/app/id1234567890",
+    );
+    expect(sanitizeOptionalStoreUrl("http://apps.apple.com/app/id1234567890")).toBeNull();
+    expect(sanitizeOptionalStoreUrl("https://user@apps.apple.com/app/id1234567890")).toBeNull();
+    expect(sanitizeOptionalStoreUrl("https://*.apple.com/app/id123")).toBeNull();
+    delete (globalThis as Record<string, unknown>).__FF_MARKETING_CONFIG__;
+    expect(resolveMobileAppUrls()).toEqual({ iosAppUrl: null, androidAppUrl: null });
+
+    (globalThis as Record<string, unknown>).__FF_MARKETING_CONFIG__ = {
+      iosAppUrl: "https://testflight.apple.com/join/ABC123",
+      androidAppUrl: "https://play.google.com/store/apps/details?id=club.fantasyfitness.app",
+    };
+    expect(resolveMobileAppUrls()).toEqual({
+      iosAppUrl: "https://testflight.apple.com/join/ABC123",
+      androidAppUrl: "https://play.google.com/store/apps/details?id=club.fantasyfitness.app",
+    });
   });
 
   it("builds exact top-level CTA and privacy links with sanitized origins and zero-arg defaults", () => {

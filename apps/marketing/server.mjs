@@ -129,6 +129,40 @@ export function sanitizeServerAppBaseUrl(raw, env = {}) {
 }
 
 /**
+ * Validates optional App Store / Google Play / TestFlight HTTPS URLs while
+ * preserving full path and query parameters. Returns null when unset or invalid.
+ *
+ * @param {string | undefined} raw
+ * @returns {string | null}
+ */
+export function sanitizeOptionalStoreUrl(raw) {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > 2048 ||
+    trimmed.includes("*") ||
+    hasAsciiControlOrWhitespace(trimmed)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") {
+      return null;
+    }
+    if (parsed.username !== "" || parsed.password !== "" || parsed.hostname.length === 0) {
+      return null;
+    }
+    if (!parsed.origin || parsed.origin === "null") {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
  * @param {boolean} isCloudRun
  * @returns {Record<string, string>}
  */
@@ -301,7 +335,15 @@ export function createMarketingServer(options = {}) {
           DEFAULT_DEMO_BASE_URL,
           serverEnv,
         );
-        const serialized = escapeJsonForScript(JSON.stringify({ appBaseUrl, demoBaseUrl }));
+        const iosAppUrl = sanitizeOptionalStoreUrl(
+          serverEnv.PUBLIC_IOS_APP_URL ?? serverEnv.IOS_APP_URL,
+        );
+        const androidAppUrl = sanitizeOptionalStoreUrl(
+          serverEnv.PUBLIC_ANDROID_APP_URL ?? serverEnv.ANDROID_APP_URL,
+        );
+        const serialized = escapeJsonForScript(
+          JSON.stringify({ appBaseUrl, demoBaseUrl, iosAppUrl, androidAppUrl }),
+        );
         const script = `window.__FF_MARKETING_CONFIG__ = Object.freeze(${serialized});\n`;
         sendBuffer(
           res,

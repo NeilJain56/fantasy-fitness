@@ -330,12 +330,61 @@ input {
   font-size: 18px;
 }
 
-.hero-actions {
+.hero-store-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.store-cta {
+  min-height: 48px;
+}
+
+.btn-surface {
+  background-color: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.btn-surface:hover {
+  background-color: var(--navy-tint);
+  border-color: var(--navy);
+}
+
+.hero-beta-note {
+  margin: 0 0 14px;
+  max-width: 480px;
+  padding: 10px 14px;
+  background-color: var(--navy-tint);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--ink-primary);
+  font-size: 14px;
+}
+
+.hero-web-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   margin-bottom: 20px;
+}
+
+.hero-web-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--navy);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.hero-web-link:hover {
+  color: var(--navy-hover);
 }
 
 .hero-meta {
@@ -359,6 +408,7 @@ input {
 .invite-input {
   flex: 1;
   min-width: 0;
+  min-height: 44px;
   border: none;
   background: transparent;
   padding: 10px 12px;
@@ -379,6 +429,7 @@ input {
 }
 
 .invite-submit {
+  min-height: 44px;
   border: none;
   background: transparent;
   padding: 10px 14px;

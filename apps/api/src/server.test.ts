@@ -704,6 +704,8 @@ describe("createAppServer", () => {
         K_SERVICE: "fantasy-fitness",
         PUBLIC_APP_URL: "https://app.fantasyfitness.club",
         PUBLIC_DEMO_URL: "https://try-fantasy-fitness.cloud.run",
+        PUBLIC_IOS_APP_URL: "https://apps.apple.com/app/id1234567890",
+        PUBLIC_ANDROID_APP_URL: "http://insecure.example/app",
       },
     });
     servers.push(srv);
@@ -751,6 +753,8 @@ describe("createAppServer", () => {
     expect(cfgJs.status).toBe(200);
     expect(cfgJs.body).toContain("https:\\/\\/try-fantasy-fitness.cloud.run");
     expect(cfgJs.body).toContain("https:\\/\\/app.fantasyfitness.club");
+    expect(cfgJs.body).toContain("https:\\/\\/apps.apple.com\\/app\\/id1234567890");
+    expect(cfgJs.body).toContain('"androidAppUrl":null');
     const apiCfgJs = await req("/app-config.js", { "x-forwarded-host": "api.fantasyfitness.club" });
     expect(apiCfgJs.status).toBe(404);
 

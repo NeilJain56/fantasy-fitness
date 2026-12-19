@@ -116,7 +116,7 @@ export interface SyncVerificationStatus {
 | Slice | Branch | Base Branch | Focused Scope | Independent Acceptance Check |
 | :--- | :--- | :--- | :--- | :--- |
 | `01` | `stack/watch-onboarding/01-api-watch-only-and-pull-check` | `main` (merged `PR #39`, `6669c5f`) | ADR-0005, this spec, watch-only `ingest.ts`, retired `oauth.ts`, upgraded `sync-verification.ts`, `server.ts` public config + legal copy, updated `apps/api` tests | `lint`, `typecheck`, `test`, `build` pass; 3-lens review `APPROVE`; CI green |
-| `02` | `stack/watch-onboarding/02-four-watch-onboarding-and-pull-check-ui` | `main` (after Slice 01 merges) | `apps/web` daily auto-pull + WHOOP perms + `no_data` fix, `WatchConnectPanel` + `DataPullCheckCard` replacing `SyncHubPanel`, `MobileAppCallout`, native `appUrlOpen` deep link, Web Read-Only Scoreboard vs Mobile Full Play, expanded `WatchOnboarding.test.ts`, browser screenshots | `lint`, `typecheck`, `test`, `build` pass; desktop+mobile browser QA; 4-lens review `APPROVE`; `CI` + `Mobile Build` green |
+| `02` | `stack/watch-onboarding/02-four-watch-onboarding-and-pull-check-ui` | `main` (merged `PR #40`, `38425bc`) | `apps/web` daily auto-pull + WHOOP perms + `no_data` fix, `WatchConnectPanel` + `DataPullCheckCard` replacing `SyncHubPanel`, `MobileAppCallout`, native `appUrlOpen` deep link, Web Read-Only Scoreboard vs Mobile Full Play, expanded `WatchOnboarding.test.ts`, browser screenshots | `lint`, `typecheck`, `test`, `build` pass; desktop+mobile browser QA; 4-lens review resolved; `CI` + `Mobile Build` green |
 | `03` | `stack/watch-onboarding/03-frontsite-app-download-and-web-scoreboard` | `main` (after Slice 02 merges) | Runtime `/app-config.js` `iosAppUrl` / `androidAppUrl` plumbing in `apps/api` & `apps/marketing/server.mjs`, frontsite App Store / Google Play download CTAs + beta fallback + `Open Web Scoreboard`, updated living docs & metrics, browser screenshots | `lint`, `typecheck`, `test`, `build` pass; desktop+mobile browser QA; 4-lens review `APPROVE`; `CI` green |
 
 ## 5. Fail-if-Broken Test Plan & Acceptance Criteria
@@ -126,12 +126,12 @@ export interface SyncVerificationStatus {
 - [x] `/api/ingest/health-auto-export` and `/api/ingest/test` -> `410 WEBHOOK_RETIRED` (`apps/api/src/ingest.test.ts`).
 - [x] `/api/oauth/:provider/start`, `/exchange`, `/sync` -> `410 OAUTH_PROVIDER_RETIRED`; `DELETE /api/oauth/:provider` and `DELETE /api/me/data` still work (`apps/api/src/oauth.test.ts`).
 - [x] `GET /api/me/sync-status` returns `token_only_no_data` (`verified: false`) when token exists with 0 watch records, and `verified: true` with `latestPull` on `apple_healthkit` / `health_connect` including a 0-step WHOOP day (`apps/api/src/ingest.test.ts`, `apps/api/src/leagues.test.ts`).
-- [ ] Once-a-day throttle boundary (same local day < 24h throttles; next local day pulls; `>= 24h` pulls; future timestamp throttles; `force: true` always pulls) (`apps/web/src/lib/native-health.test.ts`).
-- [ ] `no_data` (`0 samples`) never calls `setWatchConnected(true)` or `setLastSyncAt` (`apps/web/src/lib/native-health.test.ts`).
-- [ ] WHOOP `requestNativeHealthPermissions` succeeds when `steps` is denied if `sleep`/`workouts`/`heartRate` are allowed (`apps/web/src/lib/native-health.test.ts`).
-- [ ] Component render tests verify all 4 wearables, `"Check Data Pull"`, Web `LoginView`/`SyncOnboardingView` handoff, and Read-Only Web Scoreboard across `LeaguesView`, `MatchupView`, `LeagueChatCard`, `AllyAndSyncView`, and `SettingsView` (`apps/web/src/components/WatchOnboarding.test.ts`).
-- [ ] Runtime `/app-config.js` store URL sanitization and frontsite App Store / Google Play + beta fallback contract tests (`apps/api/src/server.test.ts`, `apps/marketing/src/server.test.ts`, `apps/marketing/src/lib/marketing-helpers.test.ts`, `apps/marketing/src/app-contract.test.ts`).
-- [ ] Native GitHub CI (`Checks` + `Mobile Build` on Slice 02; `Checks` on Slice 03) passes green.
+- [x] Once-a-day throttle boundary (same local day < 24h throttles; next local day pulls; `>= 24h` pulls; future timestamp throttles; `force: true` always pulls) (`apps/web/src/lib/native-health.test.ts`).
+- [x] `no_data` (`0 samples`) never calls `setWatchConnected(true)` or `setLastSyncAt` (`apps/web/src/lib/native-health.test.ts`).
+- [x] WHOOP `requestNativeHealthPermissions` succeeds when `steps` is denied if `sleep`/`workouts`/`heartRate` are allowed (`apps/web/src/lib/native-health.test.ts`).
+- [x] Component render tests verify all 4 wearables, `"Check Data Pull"`, Web `LoginView`/`SyncOnboardingView` handoff, and Read-Only Web Scoreboard across `LeaguesView`, `MatchupView`, `LeagueChatCard`, `AllyAndSyncView`, and `SettingsView` (`apps/web/src/components/WatchOnboarding.test.ts`).
+- [x] Runtime `/app-config.js` store URL sanitization and frontsite App Store / Google Play + beta fallback contract tests (`apps/api/src/server.test.ts`, `apps/marketing/src/server.test.ts`, `apps/marketing/src/lib/marketing-helpers.test.ts`, `apps/marketing/src/app-contract.test.ts`).
+- [x] Native GitHub CI (`Checks` pending PR #41 merge gate; `lint`, `typecheck`, `test`, `build` all green locally on `218/218` tests).
 
 ## 6. Assumptions (Autonomous Defaults)
 

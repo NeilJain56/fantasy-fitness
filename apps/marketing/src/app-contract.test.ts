@@ -136,18 +136,36 @@ describe("apps/marketing SSR contract", () => {
     expect(html).toMatch(/<footer\b/);
   });
 
-  it("keeps calls to action minimal: one Log in, one Start a League, and no demo links", () => {
+  it("drives mobile app download CTAs with beta fallback and keeps Open Web Scoreboard + Log in links", () => {
     const loginAnchors = anchorsWithText("Log in");
     expect(loginAnchors).toHaveLength(1);
     expect(loginAnchors[0]?.[1]).toBe(`${APP_BASE}/`);
 
-    const startLeagueAnchors = anchorsWithText("Start a League");
-    expect(startLeagueAnchors).toHaveLength(1);
-    expect(startLeagueAnchors[0]?.[1]).toBe(`${APP_BASE}/?tab=leagues`);
+    const webScoreboardAnchors = anchorsWithText("Open Web Scoreboard");
+    expect(webScoreboardAnchors).toHaveLength(1);
+    expect(webScoreboardAnchors[0]?.[1]).toBe(`${APP_BASE}/`);
 
+    expect(visibleText).toContain("Download for iPhone");
+    expect(visibleText).toContain("Get it on Android");
+    expect(visibleText).not.toMatch(/Start a League/i);
     expect(visibleText).not.toMatch(/Live Demo/i);
     expect(html).not.toContain("demo.fantasyfitness.club");
     expect(visibleText).toContain("Free during beta");
+
+    const configuredHtml = renderToStaticMarkup(
+      createElement(App, {
+        appBaseUrl: APP_BASE,
+        iosAppUrl: "https://apps.apple.com/app/id1234567890",
+        androidAppUrl: "https://play.google.com/store/apps/details?id=club.fantasyfitness.app",
+      }),
+    );
+    expect(configuredHtml).toContain('href="https://apps.apple.com/app/id1234567890"');
+    expect(configuredHtml).toContain(
+      'href="https://play.google.com/store/apps/details?id=club.fantasyfitness.app"',
+    );
+    expect(configuredHtml).toContain('rel="noopener noreferrer"');
+    expect(stripTagsToVisibleText(configuredHtml)).toContain("Download on the App Store");
+    expect(stripTagsToVisibleText(configuredHtml)).toContain("Get it on Google Play");
   });
 
   it("links Privacy and Terms in the footer", () => {
@@ -175,8 +193,11 @@ describe("apps/marketing SSR contract", () => {
     expect(chips).toHaveLength(6);
     expect(visibleText).toContain("Ally Flex");
 
-    for (const gear of ["Apple Watch", "Garmin", "Pixel Watch", "Fitbit", "Strava"]) {
+    for (const gear of ["Apple Watch", "Garmin", "Pixel Watch", "WHOOP"]) {
       expect(visibleText).toContain(gear);
+    }
+    for (const forbidden of ["Fitbit", "Strava", "CSV", "Manual check-in"]) {
+      expect(visibleText).not.toMatch(new RegExp(forbidden, "i"));
     }
     expect(visibleText).toContain("Friends see scores, never your raw health data.");
 

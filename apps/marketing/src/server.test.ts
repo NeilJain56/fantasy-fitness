@@ -10,6 +10,7 @@ import {
   createMarketingServer,
   escapeJsonForScript,
   resolveServerListenConfig,
+  sanitizeOptionalStoreUrl,
   sanitizeServerAppBaseUrl,
 } from "../server.mjs";
 
@@ -104,6 +105,30 @@ describe("sanitizeServerAppBaseUrl & escapeJsonForScript", () => {
     expect(escaped).not.toContain("\u2029");
     expect(escaped).toContain("\\u003c\\/script\\u003e\\u2028\\u2029");
     expect(escaped).toContain("https:\\/\\/a.test\\/");
+  });
+
+  it("sanitizes optional store URLs preserving full https path/query and rejecting unsafe values", () => {
+    expect(sanitizeOptionalStoreUrl(undefined)).toBeNull();
+    expect(sanitizeOptionalStoreUrl("")).toBeNull();
+    expect(sanitizeOptionalStoreUrl("   ")).toBeNull();
+    expect(sanitizeOptionalStoreUrl("https://apps.apple.com/us/app/id1234567890?l=en")).toBe(
+      "https://apps.apple.com/us/app/id1234567890?l=en",
+    );
+    expect(
+      sanitizeOptionalStoreUrl(
+        "https://play.google.com/store/apps/details?id=club.fantasyfitness.app",
+      ),
+    ).toBe("https://play.google.com/store/apps/details?id=club.fantasyfitness.app");
+    for (const bad of [
+      "http://apps.apple.com/app/id123",
+      "javascript:alert(1)",
+      "https://user:pass@apps.apple.com/app/id123",
+      "https://*.apple.com/app/id123",
+      "https://apps.apple.com/app/id123\nbad",
+      `https://apps.apple.com/${"a".repeat(2050)}`,
+    ]) {
+      expect(sanitizeOptionalStoreUrl(bad)).toBeNull();
+    }
   });
 });
 
@@ -250,10 +275,14 @@ describe("createMarketingServer", () => {
     const cfgObj = sandbox.window.__FF_MARKETING_CONFIG__ as {
       appBaseUrl: string;
       demoBaseUrl: string;
+      iosAppUrl: string | null;
+      androidAppUrl: string | null;
     };
     expect(cfgObj).toEqual({
       appBaseUrl: "https://staging.fantasy-fitness.cloud.run",
       demoBaseUrl: "https://demo.staging.example",
+      iosAppUrl: null,
+      androidAppUrl: null,
     });
     expect(Object.isFrozen(cfgObj)).toBe(true);
 
@@ -320,6 +349,8 @@ describe("createMarketingServer", () => {
       K_SERVICE: "fantasy-fitness-site",
       APP_BASE_URL: "http://127.0.0.1:8080",
       DEMO_BASE_URL: "http://127.0.0.1:8081",
+      IOS_APP_URL: "https://apps.apple.com/app/id1234567890",
+      ANDROID_APP_URL: "http://insecure.example/app",
     });
 
     const homeRes = await fetch(`${baseUrl}/`);
@@ -334,6 +365,8 @@ describe("createMarketingServer", () => {
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
       appBaseUrl: "https://app.fantasyfitness.club",
       demoBaseUrl: "https://demo.fantasyfitness.club",
+      iosAppUrl: "https://apps.apple.com/app/id1234567890",
+      androidAppUrl: null,
     });
   });
 
@@ -438,6 +471,8 @@ describe("createMarketingServer", () => {
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
       appBaseUrl: "https://app.fantasyfitness.club",
       demoBaseUrl: "https://demo.fantasyfitness.club",
+      iosAppUrl: null,
+      androidAppUrl: null,
     });
 
     const healthQuery = await fetch(`${baseUrl}/healthz?v=1`);
