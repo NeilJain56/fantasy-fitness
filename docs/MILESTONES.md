@@ -2,8 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestones:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & `club.fantasyfitness.app` Migration (`in progress`)
-- **Latest Production Release:** Milestone 7 app (`PR #26`–`#29`, `9bac53b`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run`) · Milestone 9 standalone marketing site `fantasy-fitness-site` (`PR #30`, `PR #32`, `6207248`) live at `https://get-fantasy-fitness.cloud.run`
+- **Active Milestones:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & `demo.fantasyfitness.club` Edge Routing (`in progress`)
+- **Latest Production Release:** Auth fix, Demo host routing & Login → Verified Sync → My Leagues + Settings (`PR #34`, `683a6c7`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run` / `https://app.fantasyfitness.club`) · Standalone marketing site `fantasy-fitness-site` (`PR #30`, `PR #32`, `PR #34`) live at `https://get-fantasy-fitness.cloud.run`
 
 ---
 
@@ -64,10 +64,11 @@
 - [x] Pre-deploy Cloudflare edge router Worker (`fantasy-fitness-edge-router`) and authorize `fantasyfitness.club`, `www.fantasyfitness.club`, and `app.fantasyfitness.club` in Firebase Auth
 - [x] Rename permanent iOS Bundle ID & Android Package Name from `run.cloud.fantasyfitness` to `club.fantasyfitness.app` (+ Health Connect privacy URL -> `https://fantasyfitness.club/privacy`)
 - [x] Add broadcast-styled public frontsite (`apps/web/frontsite.html`), host-based routing & strict exact-origin CORS (`apps/api/src/server.ts`), and updated web/share-card defaults
-- [ ] Complete 1-click Cloudflare Registrar checkout for `fantasyfitness.club` (`$15.20/yr` standard), attach 4 Workers Custom Domains, flip `PUBLIC_BASE_URL=https://app.fantasyfitness.club`, and verify live multi-domain browser QA
+- [x] Live domains active (`fantasyfitness.club`, `www.fantasyfitness.club` 301 → apex, `app.fantasyfitness.club`, `api.fantasyfitness.club`) and PR #34 (`683a6c7`) shipped Starter Tier auth fix (`checkRevoked: false` default), `demo.fantasyfitness.club` host mode, and dedicated Login → Verified Sync → My Leagues + Settings flow
+- [ ] Attach `demo.fantasyfitness.club` DNS & `fantasy-fitness-edge-router` Worker route in Cloudflare (external step), authorize `demo.fantasyfitness.club` in Firebase Auth, flip `PUBLIC_BASE_URL=https://app.fantasyfitness.club`, and verify live multi-domain browser QA
 
-## Milestone 9: Standalone Broadcast Marketing Front-Site (`done` — PR #30 & #32)
+## Milestone 9: Standalone Broadcast Marketing Front-Site (`done` — PR #30, #32 & #34)
 
-- [x] `stack/marketing-site/01-deep-links-and-marketing-foundation` (PR #30 `9562c54`): `ADR-0004`, `docs/specs/marketing-frontsite.md`, `apps/web` `?tab=` deep-link support, zero-runtime-dependency `apps/marketing/` scaffold, `marketing-helpers.ts` (invite parser + real scoring calculator), hardened `server.mjs`, two-way `.gcloudignore` isolation (`3/3 APPROVE`)
+- [x] `stack/marketing-site/01-deep-links-and-marketing-foundation` (PR #30 `9562c54`): `ADR-0004`, `docs/specs/marketing-frontsite.md`, `apps/web` `?tab=` deep links, zero-runtime-dependency `apps/marketing/` scaffold, `marketing-helpers.ts` (invite parser + real scoring calculator), hardened `server.mjs`, two-way `.gcloudignore` isolation (`3/3 APPROVE`)
 - [x] `stack/marketing-site/02-broadcast-frontsite-and-user-testing` (PR #32 `6207248`): `activeDaysPerWeek` calculator hardening, dot-segment `404` defense-in-depth, full Broadcast editorial front-site (`apps/marketing/`), SSR + Anti-AI-Slop contract tests (`197` tests), desktop/tablet/mobile `browser` QA, 4-round 5-Persona User Testing Swarm (`4/4 APPROVE`), live cross-site E2E passed
-- [x] Deployed separately on Google Cloud Run as `fantasy-fitness-site` at **`https://get-fantasy-fitness.cloud.run`**, pointing to `https://fantasy-fitness.cloud.run` (`join-fantasy-fitness.cloud.run` was rejected because `join` is prohibited in `.cloud.run` subdomains; switchable later via `APP_BASE_URL=https://app.fantasyfitness.club` with zero rebuild)
+- [x] Deployed separately on Google Cloud Run as `fantasy-fitness-site` at **`https://get-fantasy-fitness.cloud.run`**, updated in PR #34 with `APP_BASE_URL=https://app.fantasyfitness.club` and `DEMO_BASE_URL=https://demo.fantasyfitness.club`

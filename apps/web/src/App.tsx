@@ -1430,6 +1430,11 @@ export function App() {
       setBannerSuccess(`Created private league "${created.league.name}".`);
       return true;
     } catch (err) {
+      if (err instanceof ApiClientError && err.code === "SYNC_VERIFICATION_REQUIRED") {
+        void runWithFreshToken(session, fetchMySyncStatus)
+          .then((next) => setSyncStatus(next))
+          .catch(() => undefined);
+      }
       setBannerError(err instanceof Error ? err.message : "Failed to create league.");
       return false;
     } finally {
@@ -2178,17 +2183,21 @@ export function App() {
       } catch {
         // Server deletion succeeded; optimistic unverified reset is already applied.
       }
-      setBannerSuccess(
-        "All personal health data, watch links, and sync tokens have been permanently deleted.",
-      );
+      if (sessionRef.current?.uid === originalUid && nativeSyncEpochRef.current === purgeEpoch) {
+        setBannerSuccess(
+          "All personal health data, watch links, and sync tokens have been permanently deleted.",
+        );
+      }
       return true;
     } catch (err) {
-      if (sessionRef.current?.uid === originalUid) {
+      if (sessionRef.current?.uid === originalUid && nativeSyncEpochRef.current === purgeEpoch) {
         setBannerError(err instanceof Error ? err.message : "Failed to purge health data.");
       }
       return false;
     } finally {
-      setBusy(false);
+      if (sessionRef.current?.uid === originalUid && nativeSyncEpochRef.current === purgeEpoch) {
+        setBusy(false);
+      }
     }
   }
 
@@ -2570,7 +2579,12 @@ export function App() {
             <select
               id="active-league-select"
               className="league-switcher-select"
-              value={activeLeagueId}
+              disabled={busy || workspaceLoading}
+              value={
+                liveLeagues.some((lg) => lg.leagueId === activeLeagueId)
+                  ? activeLeagueId
+                  : (liveLeagues[0]?.leagueId ?? "")
+              }
               onChange={(e) => void handleSelectLeague(e.target.value)}
             >
               {liveLeagues.map((lg) => (
@@ -2955,27 +2969,88 @@ export function App() {
         {isProdApp &&
         !hasProdLeague &&
         (activeTab === "matchup" || activeTab === "standings" || activeTab === "ally-sync") ? (
-          <section className="module" aria-label="No league selected">
-            <div className="module-bar">
-              <h2 className="module-bar-title">
-                <Trophy size={16} aria-hidden="true" />
-                <span>No League Selected Yet</span>
-              </h2>
-            </div>
-            <div className="module-body">
-              <p className="muted small" style={{ margin: "0 0 12px" }}>
-                Create a new private league or join one with an invite code in{" "}
-                <strong>My Leagues</strong> to view matchups, standings, and Ally Flex picks.
-              </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setActiveTab("leagues")}
-              >
-                Go to My Leagues
-              </button>
-            </div>
-          </section>
+          liveLeagues.length > 0 && (workspaceLoading || busy) ? (
+            <section
+              className="module"
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              aria-label="Loading active league"
+            >
+              <div className="module-bar">
+                <h2 className="module-bar-title">
+                  <Trophy size={16} aria-hidden="true" />
+                  <span>Loading Active League</span>
+                </h2>
+              </div>
+              <div className="module-body">
+                <p className="muted small" style={{ margin: 0 }}>
+                  Fetching your league schedule, matchups, and standings...
+                </p>
+              </div>
+            </section>
+          ) : liveLeagues.length > 0 ? (
+            <section className="module" aria-label="Could not load active league">
+              <div className="module-bar">
+                <h2 className="module-bar-title">
+                  <Trophy size={16} aria-hidden="true" />
+                  <span>Could Not Load Active League</span>
+                </h2>
+              </div>
+              <div className="module-body">
+                <p className="muted small" style={{ margin: "0 0 12px" }}>
+                  {bannerError
+                    ? "We couldn't load details for this league right now. Retry below or pick another league."
+                    : (workspaceError ?? "We couldn't load details for this league right now.")}
+                </p>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      const targetId = liveLeagues.some((lg) => lg.leagueId === activeLeagueId)
+                        ? activeLeagueId
+                        : (liveLeagues[0]?.leagueId ?? "");
+                      if (targetId) {
+                        void handleSelectLeague(targetId);
+                      }
+                    }}
+                  >
+                    Retry Loading League
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setActiveTab("leagues")}
+                  >
+                    Go to My Leagues
+                  </button>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <section className="module" aria-label="No league selected">
+              <div className="module-bar">
+                <h2 className="module-bar-title">
+                  <Trophy size={16} aria-hidden="true" />
+                  <span>No League Selected Yet</span>
+                </h2>
+              </div>
+              <div className="module-body">
+                <p className="muted small" style={{ margin: "0 0 12px" }}>
+                  Create a new private league or join one with an invite code in{" "}
+                  <strong>My Leagues</strong> to view matchups, standings, and Ally Flex picks.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setActiveTab("leagues")}
+                >
+                  Go to My Leagues
+                </button>
+              </div>
+            </section>
+          )
         ) : null}
 
         {activeTab === "matchup" &&

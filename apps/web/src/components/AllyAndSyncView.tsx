@@ -681,7 +681,11 @@ export function AllyAndSyncView({
                               <button
                                 type="button"
                                 className="ledger-load-btn tabular"
-                                aria-label={`Load ${formatCalendarDate(row.localDate)} metrics into Studio Check-In`}
+                                aria-label={
+                                  showInlineSyncHub
+                                    ? `Load ${formatCalendarDate(row.localDate)} metrics into Studio Check-In`
+                                    : `Load ${formatCalendarDate(row.localDate)} metrics in Settings`
+                                }
                                 onClick={() => loadDayIntoForm(entry)}
                               >
                                 {formatCalendarDate(row.localDate)}

@@ -3426,10 +3426,35 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     ).toBe(true);
   });
 
-  it("blocks POST /api/leagues/join with 403 SYNC_VERIFICATION_REQUIRED until user verifies data sync", async () => {
+  it("blocks POST /api/leagues and POST /api/leagues/join with 403 SYNC_VERIFICATION_REQUIRED until user verifies data sync", async () => {
     const { baseUrl } = await startLeagueServer("2026-04-21T12:00:00.000Z", {
       preverifyTestUsers: false,
     });
+
+    // Unverified Alice cannot create a non-demo league
+    const blockedAliceCreate = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Sync Gate Club",
+        timezone: "America/Los_Angeles",
+        seasonStartDate: "2026-04-20",
+        totalWeeks: 6,
+        regularSeasonWeeks: 4,
+      }),
+    });
+    expect(blockedAliceCreate.status).toBe(403);
+    await expect(blockedAliceCreate.json()).resolves.toMatchObject({
+      code: "SYNC_VERIFICATION_REQUIRED",
+    });
+
+    // Alice syncs one real snapshot -> allowed to create a league
+    const aliceSnapRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ source: "manual", localDate: "2026-04-21", steps: 8100 }),
+    });
+    expect(aliceSnapRes.status).toBe(200);
 
     const createRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",

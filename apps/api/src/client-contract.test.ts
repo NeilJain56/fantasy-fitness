@@ -13,6 +13,9 @@ const fakeVerifier: AuthVerifier = {
     if (token === "tok-bob") {
       return { uid: "u-bob", displayName: "Bob" };
     }
+    if (token === "tok-carol") {
+      return { uid: "u-carol", displayName: "Carol" };
+    }
     return null;
   },
 };
@@ -34,6 +37,14 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
 
   async function startContractServer(nowIso = "2026-12-17T12:00:00.000Z") {
     const store = new InMemoryAppStore();
+    await store.createIngestToken({
+      tokenId: "tok_preverified_u-alice",
+      tokenHash: "hash_preverified_u-alice",
+      userId: "u-alice",
+      label: "Alice Verified Watch",
+      createdAt: nowIso,
+      lastUsedAt: nowIso,
+    });
     const server = createAppServer({
       store,
       authVerifier: fakeVerifier,
@@ -134,13 +145,14 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
     });
     expect(listRes.status).toBe(200);
     const listed = (await listRes.json()) as { tokens: Record<string, unknown>[] };
-    expect(listed.tokens[0]).toMatchObject({
+    const mintedEntry = listed.tokens.find((t) => t.tokenId === minted.tokenId);
+    expect(mintedEntry).toMatchObject({
       tokenId: minted.tokenId,
       label: "Apple Watch Ultra Shortcut",
       lastUsedAt: null,
       revokedAt: null,
     });
-    expect(listed.tokens[0]?.prefix).toBeUndefined();
+    expect(mintedEntry?.prefix).toBeUndefined();
 
     const shortcutRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
@@ -242,6 +254,56 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       status: "INVITE_INVALID",
     });
 
+    // Unverified Carol cannot create a non-demo league, while demo sandbox creation remains allowed
+    const blockedCreateRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Unverified League",
+        timezone: "America/New_York",
+        seasonStartDate: "2026-12-21",
+        totalWeeks: 16,
+        regularSeasonWeeks: 13,
+      }),
+    });
+    expect(blockedCreateRes.status).toBe(403);
+    await expect(blockedCreateRes.json()).resolves.toMatchObject({
+      code: "SYNC_VERIFICATION_REQUIRED",
+    });
+
+    const demoCreateRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Demo Preview League",
+        timezone: "America/New_York",
+        seasonStartDate: "2026-12-21",
+        totalWeeks: 16,
+        regularSeasonWeeks: 13,
+        isDemo: true,
+      }),
+    });
+    expect(demoCreateRes.status).toBe(201);
+    const demoCreated = (await demoCreateRes.json()) as { league: { isDemo: boolean } };
+    expect(demoCreated.league.isDemo).toBe(true);
+
+    // Demo league seeding uses simulator provenance and must NOT self-verify the caller
+    const stillBlockedCreateRes = await fetch(`${baseUrl}/api/leagues`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Still Unverified League",
+        timezone: "America/New_York",
+        seasonStartDate: "2026-12-21",
+        totalWeeks: 16,
+        regularSeasonWeeks: 13,
+      }),
+    });
+    expect(stillBlockedCreateRes.status).toBe(403);
+    await expect(stillBlockedCreateRes.json()).resolves.toMatchObject({
+      code: "SYNC_VERIFICATION_REQUIRED",
+    });
+
     // Bob must verify data sync before joining a private league
     const blockedJoinRes = await fetch(`${baseUrl}/api/leagues/join`, {
       method: "POST",
@@ -315,7 +377,7 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       verifiedAt: expect.any(String),
       latestSnapshotDate: null,
       recentSnapshotsCount: 0,
-      activeSyncTokens: 1,
+      activeSyncTokens: 2,
       connectedProviders: [],
     });
 
