@@ -1,0 +1,100 @@
+/**
+ * Static legal pages served on every web host (apex, app, demo) next to /privacy.
+ *
+ * NOTE: This Terms of Service is a plain-language beta draft written for product
+ * review. It is not legal advice and should be reviewed before public launch.
+ */
+
+export const TERMS_EFFECTIVE_DATE = "December 18, 2026";
+
+export const TERMS_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Terms of Service — Fantasy Fitness</title>
+    <style>
+      :root { color-scheme: light; }
+      body {
+        margin: 0;
+        background: #f5f5f5;
+        color: #15171a;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.55;
+      }
+      header {
+        background: #15171a;
+        color: #ffffff;
+        padding: 16px 24px;
+        border-bottom: 3px solid #cc0000;
+      }
+      header strong { font-size: 16px; letter-spacing: 0.04em; text-transform: uppercase; }
+      main {
+        max-width: 760px;
+        margin: 24px auto;
+        background: #ffffff;
+        border: 1px solid #d9dce0;
+        border-radius: 6px;
+        padding: 28px;
+      }
+      h1 { margin: 0 0 8px; font-size: 26px; }
+      h2 { margin: 24px 0 8px; font-size: 18px; border-bottom: 1px solid #e6e8ec; padding-bottom: 4px; }
+      p, li { font-size: 15px; color: #2b2f36; }
+      .meta { font-size: 13px; color: #5c6370; margin-bottom: 20px; }
+      a { color: #cc0000; text-decoration: none; font-weight: 600; }
+      a:hover { text-decoration: underline; }
+      @media (max-width: 640px) { main { margin: 12px; padding: 20px; } }
+    </style>
+  </head>
+  <body>
+    <header><strong>Fantasy Fitness</strong></header>
+    <main>
+      <h1>Terms of Service</h1>
+      <p class="meta">Effective date: ${TERMS_EFFECTIVE_DATE} &middot; Applies to the Fantasy Fitness website, web app, and iOS and Android beta apps.</p>
+      <p>These terms are an agreement between you and Fantasy Fitness. By creating an account, joining a league, or otherwise using Fantasy Fitness, you agree to them. If you don't agree, please don't use the service.</p>
+
+      <h2>1. The beta</h2>
+      <p>Fantasy Fitness is in beta. Features may change, break, or be removed, and scores or data could occasionally be wrong or lost. The service is currently free, and we will tell you before introducing any paid features.</p>
+
+      <h2>2. Not medical advice</h2>
+      <p>Fantasy Fitness is a game. Scores, suggestions, and stats are not medical advice. Talk to a doctor before starting a new exercise program, and stop exercising if you feel pain, dizziness, or shortness of breath. You are responsible for exercising safely and within your own limits.</p>
+
+      <h2>3. Your account</h2>
+      <ul>
+        <li>You sign in with Google. Keep your account secure; you are responsible for activity under it.</li>
+        <li>You must be at least 13 years old, or the minimum age required to use online services in your country, whichever is higher.</li>
+        <li>Give accurate information and use only one account.</li>
+      </ul>
+
+      <h2>4. Leagues and fair play</h2>
+      <ul>
+        <li>Leagues are private. Commissioners set league rules and may remove members from their league.</li>
+        <li>Don't enter fake activity, tamper with synced data, or use scripts or other tools to inflate scores.</li>
+        <li>Be respectful in league chat. No harassment, hate speech, threats, or sharing someone else's personal information.</li>
+        <li>Don't try to break, overload, reverse engineer, or get unauthorized access to the service.</li>
+      </ul>
+
+      <h2>5. No prizes or wagering</h2>
+      <p>Fantasy Fitness does not offer cash prizes and does not support betting. Any side bets between league members are entirely between those members and are not run, held, or guaranteed by Fantasy Fitness.</p>
+
+      <h2>6. Your data and content</h2>
+      <p>You own your health data and anything you post, such as team names and chat messages. You give us permission to store, process, and display that content only as needed to run the service, for example showing your category scores to your league. How we handle health data is explained in our <a href="https://fantasyfitness.club/privacy">Privacy Policy</a>. You can delete your synced data at any time in Settings.</p>
+
+      <h2>7. Connected apps and devices</h2>
+      <p>Syncing may rely on third-party services such as Apple Health, Google Health Connect, Garmin, Fitbit, or Strava. Their own terms apply to your use of them, and we aren't responsible for their availability or accuracy.</p>
+
+      <h2>8. Ending your use</h2>
+      <p>You can stop using Fantasy Fitness and delete your data at any time. We may suspend or close accounts that break these terms or put other users or the service at risk.</p>
+
+      <h2>9. Disclaimers and limitation of liability</h2>
+      <p>The service is provided "as is" and "as available", without warranties of any kind. To the fullest extent allowed by law, Fantasy Fitness is not liable for indirect, incidental, or consequential damages, or for any injury arising from physical activity you choose to do. Some places don't allow these limits, so they may not apply to you.</p>
+
+      <h2>10. Changes to these terms</h2>
+      <p>We may update these terms as the product evolves. If we make significant changes, we'll update the effective date above and let you know in the app. Continuing to use Fantasy Fitness after changes take effect means you accept the updated terms.</p>
+
+      <h2>Back to Fantasy Fitness</h2>
+      <p><a href="https://app.fantasyfitness.club">Open Fantasy Fitness App &rarr;</a> &middot; <a href="https://fantasyfitness.club/privacy">Privacy Policy</a> &middot; <a href="https://fantasyfitness.club">fantasyfitness.club</a></p>
+    </main>
+  </body>
+</html>`;

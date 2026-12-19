@@ -111,6 +111,7 @@ import {
   isDemoHostLocation,
   isInAppWebView,
   runWithFreshToken as runWithFreshTokenHelper,
+  shouldAutoEnterLeague,
 } from "./lib/mvp-helpers.js";
 import {
   checkNativeHealthAvailability,
@@ -298,6 +299,16 @@ export function App() {
   sessionRef.current = session;
   const includeProvisionalRef = useRef<boolean>(includeProvisional);
   includeProvisionalRef.current = includeProvisional;
+  const isDemoHostRef = useRef<boolean>(isDemoHost);
+  isDemoHostRef.current = isDemoHost;
+  // URL the app was opened with; used once to send signed-in members from the bare root
+  // (e.g. the marketing site's "Log in" button) straight into their league.
+  const initialLandingRef = useRef<{ pathname: string; search: string } | null>(
+    typeof window !== "undefined"
+      ? { pathname: window.location.pathname, search: window.location.search }
+      : null,
+  );
+  const autoEnterLeagueHandledRef = useRef<boolean>(false);
   const mainRef = useRef<HTMLElement>(null);
   const lastFocusedTabRef = useRef<AppTab>(activeTab);
   const oauthHandledRef = useRef<boolean>(false);
@@ -623,6 +634,23 @@ export function App() {
     setWorkspaceError(null);
     setWorkspaceLoading(true);
     void refreshLiveWorkspace(sessionRef.current)
+      .then((leagues) => {
+        if (autoEnterLeagueHandledRef.current || leagues === null) {
+          return;
+        }
+        autoEnterLeagueHandledRef.current = true;
+        const landing = initialLandingRef.current;
+        if (
+          landing &&
+          shouldAutoEnterLeague({
+            ...landing,
+            isDemoHost: isDemoHostRef.current,
+            leagueCount: leagues.length,
+          })
+        ) {
+          setActiveTab((prev) => (prev === "leagues" ? "matchup" : prev));
+        }
+      })
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : "Failed to load leagues.";
         setWorkspaceError(msg);

@@ -36,7 +36,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(currentDir, "index.html"),
-        frontsite: resolve(currentDir, "frontsite.html"),
       },
     },
   },

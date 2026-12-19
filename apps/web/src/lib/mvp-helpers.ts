@@ -264,6 +264,31 @@ export function extractTabFromSearch(search: string): AppTab | null {
   }
 }
 
+/**
+ * Decides whether a signed-in member who landed on the bare app root (for example via the
+ * marketing site's "Log in" button) should skip the Leagues list and go straight into their
+ * league. Explicit deep links (`?tab=`, `?join=`, other paths) and the demo host are respected.
+ */
+export function shouldAutoEnterLeague(input: {
+  pathname: string;
+  search: string;
+  isDemoHost: boolean;
+  leagueCount: number;
+}): boolean {
+  if (input.isDemoHost || input.leagueCount < 1) {
+    return false;
+  }
+  if (input.pathname !== "/" && input.pathname !== "") {
+    return false;
+  }
+  try {
+    const params = new URLSearchParams(input.search);
+    return !params.has("tab") && !params.has("join");
+  } catch {
+    return false;
+  }
+}
+
 const EXPLICIT_PROD_HOSTS: ReadonlySet<string> = new Set([
   "app.fantasyfitness.club",
   "fantasy-fitness.cloud.run",

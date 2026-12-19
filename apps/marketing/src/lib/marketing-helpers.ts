@@ -140,6 +140,18 @@ export function buildPrivacyUrl(baseUrl?: string): string {
   return `${sanitizeBaseForLink(baseUrl)}/privacy`;
 }
 
+export function buildTermsUrl(baseUrl?: string): string {
+  return `${sanitizeBaseForLink(baseUrl)}/terms`;
+}
+
+/**
+ * Nav "Log in" target. Opens the app root without a `?tab=` override so the app
+ * can send already signed-in members straight into their league.
+ */
+export function buildLoginUrl(baseUrl?: string): string {
+  return `${sanitizeBaseForLink(baseUrl)}/`;
+}
+
 const LEADING_WRAPPER_REGEX = /^[\s"'`(<[]+/;
 const TRAILING_WRAPPER_REGEX = /[.,!?)\];:'"`>]+$/;
 
