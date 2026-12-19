@@ -76,6 +76,14 @@ export function fetchPublicConfig(): Promise<PublicServerConfig> {
   return requestJson<PublicServerConfig>("/api/config/public");
 }
 
+/** Staging/local only (404 unless the server sets ENABLE_MOCK_WATCH=true). */
+export function postMockWatchSync(
+  token: string,
+  body: { timeZone?: string; archetype?: "runner" | "sleeper" | "balanced" | "lifter" } = {},
+): Promise<{ ok: true; mock: true; snapshotsUpserted: number; workoutsUpserted: number }> {
+  return requestJson("/api/dev/mock-watch-sync", { method: "POST", token, body });
+}
+
 export function fetchMySyncStatus(token: string): Promise<SyncVerificationStatus> {
   return requestJson<SyncVerificationStatus>("/api/me/sync-status", { token });
 }

@@ -680,6 +680,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
             appleWatchShortcuts: false,
             appleShortcutUrl: null,
             oauth: resolveOAuthFeatureFlags(serverEnv),
+            mockWatch: serverEnv.ENABLE_MOCK_WATCH === "true",
             mobileApps: {
               iosAppUrl: sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_IOS_APP_URL),
               androidAppUrl: sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_ANDROID_APP_URL),
@@ -693,6 +694,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         store,
         authVerifier: options.authVerifier,
         now,
+        mockWatchEnabled: serverEnv.ENABLE_MOCK_WATCH === "true",
       });
       if (ingestHandled) {
         return;

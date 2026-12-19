@@ -9,6 +9,7 @@ import {
   Unlink,
   Watch,
 } from "lucide-react";
+import { useMockWatchHandler } from "../lib/mock-watch.js";
 import { formatLocalDateTime } from "../lib/mvp-helpers.js";
 import {
   getNativePlatform,
@@ -121,6 +122,7 @@ export function WatchConnectPanel({
   const platform: NativePlatformName = platformOverride ?? getNativePlatform();
   const isConnected = Boolean(nativeWatchState?.connected);
   const isBusy = busy || Boolean(nativeWatchState?.syncing);
+  const mockWatchHandler = useMockWatchHandler();
 
   const isBrandMismatch =
     native &&
@@ -311,6 +313,19 @@ export function WatchConnectPanel({
                   Mobile beta builds are distributed directly to invited league members.
                 </p>
               )}
+              {mockWatchHandler ? (
+                <div className="watch-setup-actions" style={{ marginTop: "8px" }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    data-testid="mock-watch-sync"
+                    disabled={isBusy}
+                    onClick={() => void mockWatchHandler()}
+                  >
+                    Load sample watch data (testing only)
+                  </button>
+                </div>
+              ) : null}
             </div>
           )}
         </div>

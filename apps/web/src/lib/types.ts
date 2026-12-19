@@ -78,6 +78,8 @@ export interface PublicServerConfig {
     demoMode: boolean;
     appleWatchShortcuts: boolean;
     appleShortcutUrl?: string | null | undefined;
+    /** Staging/local only: server allows mock watch data (ENABLE_MOCK_WATCH). */
+    mockWatch?: boolean | undefined;
     oauth?:
       | {
           strava: boolean;
