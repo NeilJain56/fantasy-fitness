@@ -1086,6 +1086,17 @@ export async function handleLeagueRoutes(
       }
     }
 
+    if (!isDemo) {
+      const syncVerification = await computeUserSyncVerification(deps.store, auth.uid);
+      if (!syncVerification.verified) {
+        throw new HttpError(
+          403,
+          "SYNC_VERIFICATION_REQUIRED",
+          "Verify your fitness data sync before creating a league.",
+        );
+      }
+    }
+
     const leagueId = `lg_${randomUUID()}`;
     const memberUids = [auth.uid];
     const memberProfiles: Record<string, { uid: string; displayName: string }> = {
