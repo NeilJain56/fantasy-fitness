@@ -392,63 +392,6 @@ input {
   font-size: 14px;
 }
 
-.invite-form {
-  max-width: 340px;
-}
-
-.invite-row {
-  display: flex;
-  align-items: center;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.invite-input {
-  flex: 1;
-  min-width: 0;
-  min-height: 44px;
-  border: none;
-  background: transparent;
-  padding: 10px 12px;
-  font-size: 14px;
-}
-
-.invite-input::placeholder {
-  color: var(--ink-muted);
-}
-
-.invite-input:focus-visible {
-  outline: none;
-}
-
-.invite-row:focus-within {
-  border-color: var(--navy);
-  box-shadow: 0 0 0 2px var(--navy-tint);
-}
-
-.invite-submit {
-  min-height: 44px;
-  border: none;
-  background: transparent;
-  padding: 10px 14px;
-  color: var(--navy);
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.invite-submit:hover {
-  text-decoration: underline;
-}
-
-.invite-error {
-  margin: 8px 0 0;
-  color: var(--broadcast-red);
-  font-size: 13px;
-}
-
 /* Sample matchup card */
 .matchup-card {
   margin: 0;
