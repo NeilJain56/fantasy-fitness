@@ -575,6 +575,8 @@ describe("apps/marketing packaging & isolation audit", () => {
     const rootIgnore = readFileSync(join(REPO_ROOT, ".gcloudignore"), "utf8")
       .split(/\r?\n/)
       .map((line) => line.trim());
-    expect(rootIgnore).toContain("apps/marketing/");
+    expect(rootIgnore).toContain("apps/marketing/*");
+    expect(rootIgnore).toContain("!apps/marketing/dist");
+    expect(rootIgnore).toContain("apps/marketing/dist/**/*.map");
   });
 });

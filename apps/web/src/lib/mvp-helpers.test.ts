@@ -270,6 +270,7 @@ describe("MVP web helpers", () => {
 
   it("detects dedicated demo host and local ?demo=1 mode safely", () => {
     expect(isDemoHostLocation("demo.fantasyfitness.club", "")).toBe(true);
+    expect(isDemoHostLocation("try-fantasy-fitness.cloud.run", "")).toBe(true);
     expect(isDemoHostLocation("demo-fantasy-fitness.cloud.run", "")).toBe(true);
     expect(isDemoHostLocation("custom.example", "", "demo")).toBe(true);
     expect(isDemoHostLocation("app.fantasyfitness.club", "", "demo")).toBe(false);
