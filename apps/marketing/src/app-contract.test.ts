@@ -150,7 +150,6 @@ describe("apps/marketing SSR contract", () => {
     expect(visibleText).not.toMatch(/Start a League/i);
     expect(visibleText).not.toMatch(/Live Demo/i);
     expect(html).not.toContain("demo.fantasyfitness.club");
-    expect(visibleText).toContain("Free during beta");
 
     const configuredHtml = renderToStaticMarkup(
       createElement(App, {
@@ -175,10 +174,12 @@ describe("apps/marketing SSR contract", () => {
     expect(stripTagsToVisibleText(footer)).toMatch(/Privacy.*Terms/);
   });
 
-  it("keeps the invite code box", () => {
-    expect(html).toContain('id="invite-code-box"');
-    expect(html).toContain('id="invite-code-input"');
-    expect(html).toMatch(/<label[^>]*for="invite-code-input"/);
+  it("has no invite code box or 'free during beta' wording", () => {
+    expect(html).not.toContain("invite-code-box");
+    expect(html).not.toContain("invite-code-input");
+    expect(visibleText).not.toMatch(/invite code/i);
+    expect(visibleText).not.toMatch(/free during beta/i);
+    expect(visibleText).not.toMatch(/has an invite|have an invite/i);
   });
 
   it("renders the simple sections: how it works, scoring at a glance, watches, privacy, and 5 FAQs", () => {

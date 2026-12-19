@@ -15,10 +15,9 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { LeagueEmblem, TeamShield } from "./components/TeamShield.js";
 import {
-  buildInviteRedeemUrl,
   buildLoginUrl,
   buildPrivacyUrl,
   buildTermsUrl,
@@ -120,7 +119,7 @@ const FAQ_ITEMS = [
   {
     question: "How do the mobile app and web scoreboard work together?",
     answer:
-      "Free during beta, with no ads. Download the mobile app to connect your watch, create or join leagues, and make weekly moves, then log in on the web anytime to view live matchups and standings.",
+      "Download the mobile app to connect your watch, create or join leagues, and make weekly moves, then log in on the web anytime to view live matchups and standings.",
   },
 ] as const;
 
@@ -144,8 +143,6 @@ export function App({ appBaseUrl, iosAppUrl, androidAppUrl }: AppProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showWebViewWarning, setShowWebViewWarning] = useState(false);
   const [betaInfoOpen, setBetaInfoOpen] = useState(false);
-  const [inviteInput, setInviteInput] = useState("");
-  const [inviteError, setInviteError] = useState<string | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -187,19 +184,6 @@ export function App({ appBaseUrl, iosAppUrl, androidAppUrl }: AppProps) {
     },
     { label: "Ally Flex", you: sampleYou.allyFlexPoints, opp: sampleOpp.allyFlexPoints },
   ] as const;
-
-  function handleInviteSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const targetUrl = buildInviteRedeemUrl(resolvedBase, inviteInput);
-    if (!targetUrl) {
-      setInviteError(
-        "That doesn't look like an invite code. Paste the code or the full invite link.",
-      );
-      return;
-    }
-    setInviteError(null);
-    window.location.assign(targetUrl);
-  }
 
   return (
     <div id="top" className="site-shell">
@@ -344,58 +328,17 @@ export function App({ appBaseUrl, iosAppUrl, androidAppUrl }: AppProps) {
 
               {betaInfoOpen && (!resolvedIosUrl || !resolvedAndroidUrl) ? (
                 <p id="hero-beta-note" className="hero-beta-note" role="status">
-                  Mobile beta builds come with your private league invite. Paste your invite code
-                  below to preview your league, or open the Web Scoreboard if you already set up on
-                  your phone.
+                  The mobile app is coming soon to the App Store and Google Play. If you already set
+                  up on your phone, open the Web Scoreboard.
                 </p>
               ) : null}
 
               <div className="hero-web-row">
-                <span className="hero-meta">Free during beta · Already set up in the app?</span>
+                <span className="hero-meta">Already set up in the app?</span>
                 <a className="hero-web-link" href={loginUrl}>
                   Open Web Scoreboard
                 </a>
               </div>
-
-              <form
-                id="invite-code-box"
-                className="invite-form"
-                onSubmit={handleInviteSubmit}
-                noValidate
-              >
-                <label htmlFor="invite-code-input" className="visually-hidden">
-                  Have an invite code?
-                </label>
-                <div className="invite-row">
-                  <input
-                    id="invite-code-input"
-                    name="inviteCode"
-                    type="text"
-                    inputMode="text"
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="Have an invite code?"
-                    value={inviteInput}
-                    aria-invalid={inviteError ? true : undefined}
-                    aria-describedby={inviteError ? "invite-error" : undefined}
-                    className="invite-input"
-                    onChange={(e) => {
-                      setInviteInput(e.target.value);
-                      if (inviteError) {
-                        setInviteError(null);
-                      }
-                    }}
-                  />
-                  <button type="submit" className="invite-submit">
-                    Join
-                  </button>
-                </div>
-                {inviteError ? (
-                  <p id="invite-error" className="invite-error" role="alert">
-                    {inviteError}
-                  </p>
-                ) : null}
-              </form>
             </div>
 
             <figure className="matchup-card" aria-labelledby="matchup-card-title">
