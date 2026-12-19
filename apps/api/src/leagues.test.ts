@@ -57,6 +57,18 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       createdAt: nowIso,
       lastUsedAt: nowIso,
     });
+    await store.upsertDailySnapshot({
+      idempotencyKey: `${userId}|apple_healthkit|2020-01-01`,
+      userId,
+      source: "apple_healthkit",
+      localDate: "2020-01-01",
+      steps: 8000,
+      sleepMinutes: 450,
+      zone2Minutes: 25,
+      activeMinutes: 40,
+      workoutCount: 1,
+      provenance: "watch",
+    });
   }
 
   async function startLeagueServer(
@@ -82,9 +94,37 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       server.listen(0, "127.0.0.1", () => resolveListen());
     });
     const addr = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const watchTokens = new Map<string, string>();
+    const ingestWatch = async (
+      userJwt: string,
+      payload: Record<string, unknown>,
+      source: "apple_healthkit" | "health_connect" = "apple_healthkit",
+    ) => {
+      let token = watchTokens.get(userJwt);
+      if (!token) {
+        const mint = await fetch(`${baseUrl}/api/tokens/ingest`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${userJwt}`, "content-type": "application/json" },
+          body: JSON.stringify({ label: `Watch ${userJwt}` }),
+        });
+        if (mint.status !== 201) {
+          throw new Error(`Failed to mint watch token for ${userJwt}: ${mint.status}`);
+        }
+        const json = (await mint.json()) as { token: string };
+        token = json.token;
+        watchTokens.set(userJwt, token);
+      }
+      return fetch(`${baseUrl}/api/ingest/metrics`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ source, ...payload }),
+      });
+    };
     return {
       store,
-      baseUrl: `http://127.0.0.1:${addr.port}`,
+      baseUrl,
+      ingestWatch,
       setNow: (iso: string) => {
         currentNow = new Date(iso);
       },
@@ -378,7 +418,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
 
   it("keeps historical Week 1 scores immutable when ruleset v2 applies from Week 2, evaluates Ally Flex points, enforces IR passes, respects standings flags, and hides teammates daily biometrics", async () => {
     // Season starts Mon 2026-04-06 UTC; currently Sunday night before Week 1 opens (2026-04-05T20:00Z)
-    const { baseUrl, setNow } = await startLeagueServer("2026-04-05T20:00:00.000Z");
+    const { baseUrl, setNow, ingestWatch } = await startLeagueServer("2026-04-05T20:00:00.000Z");
 
     const createRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
@@ -431,11 +471,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
 
     // Ingest identical 10,000 steps day for all 4 members in Week 1 (2026-04-07)
     for (const tok of ["tok-alice", "tok-bob", "tok-carol", "tok-dave"]) {
-      const ing = await fetch(`${baseUrl}/api/ingest/metrics`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
-        body: JSON.stringify({ localDate: "2026-04-07", steps: 10000 }),
-      });
+      const ing = await ingestWatch(tok, { localDate: "2026-04-07", steps: 10000 });
       expect(ing.status).toBe(200);
     }
 
@@ -491,11 +527,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
 
     // Ingest Week 2 steps for Alice AND her Ally Flex target (leaving irUserUid at 0 points in Week 2)
     for (const tok of ["tok-alice", allyTok]) {
-      const ing = await fetch(`${baseUrl}/api/ingest/metrics`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
-        body: JSON.stringify({ localDate: "2026-04-14", steps: 10000 }),
-      });
+      const ing = await ingestWatch(tok, { localDate: "2026-04-14", steps: 10000 });
       expect(ing.status).toBe(200);
     }
 
@@ -643,7 +675,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
   });
 
   it("enforces playoff length rules, out-of-order ruleset resolution (v2 Week 5 vs v3 Week 2), and playoff-week Ally Flex opponent blocking", async () => {
-    const { baseUrl, setNow } = await startLeagueServer("2026-04-07T12:00:00.000Z");
+    const { baseUrl, setNow, ingestWatch } = await startLeagueServer("2026-04-07T12:00:00.000Z");
 
     // 1-week playoff rejection (4 total - 3 reg = 1)
     const badPlayoffRes = await fetch(`${baseUrl}/api/leagues`, {
@@ -732,11 +764,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
 
     // Advance to Week 2 (2026-04-14) and ingest 10k steps; verify Week 2 uses v3 (20 pts)
     setNow("2026-04-14T12:00:00.000Z");
-    await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-14", steps: 10000 }),
-    });
+    await ingestWatch("tok-alice", { localDate: "2026-04-14", steps: 10000 });
     const w2Res = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/2/matchups`, {
       headers: { authorization: "Bearer tok-alice" },
     });
@@ -800,11 +828,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
 
     // Advance into Week 5 (2026-05-05) and ingest 10k steps; verify Week 5 uses v2 (30 pts)
     setNow("2026-05-05T12:00:00.000Z");
-    await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-05-05", steps: 10000 }),
-    });
+    await ingestWatch("tok-alice", { localDate: "2026-05-05", steps: 10000 });
     const w5Res = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/5/matchups`, {
       headers: { authorization: "Bearer tok-alice" },
     });
@@ -884,7 +908,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       },
       features: {
         demoMode: true,
-        appleWatchShortcuts: true,
+        appleWatchShortcuts: false,
         appleShortcutUrl: null,
         oauth: { strava: false, fitbit: false },
         mobileApps: { iosAppUrl: null, androidAppUrl: null },
@@ -910,7 +934,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       },
       features: {
         demoMode: true,
-        appleWatchShortcuts: true,
+        appleWatchShortcuts: false,
         appleShortcutUrl: null,
         oauth: { strava: false, fitbit: false },
         mobileApps: { iosAppUrl: null, androidAppUrl: null },
@@ -1905,7 +1929,9 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
   });
 
   it("enforces zero write-on-GET quota hardening, IR Sunday lock, own-points trailing avg, Week-1 median fallback, and /ir-preview", async () => {
-    const { store, baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+    const { store, baseUrl, setNow, ingestWatch } = await startLeagueServer(
+      "2026-04-04T12:00:00.000Z",
+    );
     let upsertCalls = 0;
     const origUpsert = store.upsertWeeklyMatchups.bind(store);
     store.upsertWeeklyMatchups = async (recs) => {
@@ -1974,11 +2000,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       "tok-dave": 4000, // 4 -> median of [10,10,13,4] = 10 -> fallback floor = 7
     };
     for (const [tok, steps] of Object.entries(stepsByTok)) {
-      await fetch(`${baseUrl}/api/ingest/metrics`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
-        body: JSON.stringify({ localDate: "2026-04-07", steps }),
-      });
+      await ingestWatch(tok, { localDate: "2026-04-07", steps });
     }
 
     // Repeat GET during "live" performs 0 writes
@@ -2279,7 +2301,9 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
   });
 
   it("wires 28d cardio baselines, Ally rollover, member shift TZ dayResetHour, and syncTrust privacy", async () => {
-    const { store, baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+    const { store, baseUrl, setNow, ingestWatch } = await startLeagueServer(
+      "2026-04-04T12:00:00.000Z",
+    );
 
     // 4-member league testing 28d cardio baseline, shift TZ dayResetHour, autoRolloverAllyFlex & syncTrust
     const testLgRes = await fetch(`${baseUrl}/api/leagues`, {
@@ -2421,12 +2445,19 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       provenance: "oauth",
     });
 
-    // Advance into Week 1 (2026-04-08): Bob fills manual sleep on top of Strava steps -> patched hybrid
+    // Advance into Week 1 (2026-04-08): simulate historical manual sleep layered on Strava steps -> patched hybrid
     setNow("2026-04-08T12:00:00.000Z");
-    await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-07", sleepMinutes: 430 }),
+    await store.upsertDailySnapshot({
+      idempotencyKey: "u-bob|manual|2026-04-07",
+      userId: "u-bob",
+      source: "manual",
+      localDate: "2026-04-07",
+      steps: 0,
+      sleepMinutes: 430,
+      zone2Minutes: 0,
+      activeMinutes: 0,
+      workoutCount: 0,
+      provenance: "manual",
     });
 
     const w1Check = (await (
@@ -2467,26 +2498,20 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     expect(bobSide?.ownBreakdown.dailyBreakdowns).toEqual([]); // Raw breakdowns stay redacted
     expect(bobSide?.ownBreakdown.syncTrust).toMatchObject({ tier: "hybrid", patchedDays: 1 });
 
-    // Night-shift lock check: Mon 04:30 AM LA (11:30Z) still allows Alice manual ingest for Week 1; 05:30 AM LA (12:30Z) blocks 409 MANUAL_WINDOW_CLOSED!
+    // Night-shift lock check: Mon 04:30 AM LA (11:30Z) still allows Alice watch ingest for Week 1; 05:30 AM LA (12:30Z) rejects manual with 403 MANUAL_LOGGING_DISABLED!
     setNow("2026-04-13T11:30:00.000Z");
-    expect(
-      (
-        await fetch(`${baseUrl}/api/ingest/metrics`, {
-          method: "POST",
-          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-          body: JSON.stringify({ localDate: "2026-04-10", steps: 7000 }),
-        })
-      ).status,
-    ).toBe(200);
+    expect((await ingestWatch("tok-alice", { localDate: "2026-04-10", steps: 7000 })).status).toBe(
+      200,
+    );
     setNow("2026-04-13T12:30:00.000Z");
     const closedShiftIngest = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
       body: JSON.stringify({ localDate: "2026-04-10", steps: 7500 }),
     });
-    expect(closedShiftIngest.status).toBe(409);
+    expect(closedShiftIngest.status).toBe(403);
     await expect(closedShiftIngest.json()).resolves.toMatchObject({
-      code: "MANUAL_WINDOW_CLOSED",
+      code: "MANUAL_LOGGING_DISABLED",
     });
 
     // Mid-season TZ/dayResetHour edits reject (409 SEASON_ALREADY_STARTED), while displayName updates succeed (200)
@@ -2521,11 +2546,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
 
     // Once league rawWindow hits "final" (2026-04-14 13:00Z > 12:00Z after 36h UTC correction), LA+5h memberWindow (< 2026-04-15 00:00Z) is STILL locked
     setNow("2026-04-14T13:00:00.000Z");
-    const rawFinalIngest = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-10", steps: 7600 }),
-    });
+    const rawFinalIngest = await ingestWatch("tok-alice", { localDate: "2026-04-10", steps: 7600 });
     expect(rawFinalIngest.status).toBe(409);
     await expect(rawFinalIngest.json()).resolves.toMatchObject({
       code: "FINALIZED_WEEK_LOCKED",
@@ -2587,7 +2608,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
   });
 
   it("supports mid-season commissioner drop preserving past box scores/standings and private Locker Room chat & reactions", async () => {
-    const { baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+    const { baseUrl, setNow, ingestWatch } = await startLeagueServer("2026-04-04T12:00:00.000Z");
 
     const createRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
@@ -2670,16 +2691,8 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
 
     // Week 1 ingest & social chat
     setNow("2026-04-08T12:00:00.000Z");
-    await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-07", steps: 10000 }),
-    });
-    await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ localDate: "2026-04-07", steps: 8000 }),
-    });
+    await ingestWatch("tok-bob", { localDate: "2026-04-07", steps: 10000 });
+    await ingestWatch("tok-alice", { localDate: "2026-04-07", steps: 8000 });
 
     // Validation & IDOR guards on Locker Room Chat
     expect(
@@ -2975,7 +2988,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
   });
 
   it("preserves Week 3 playoff bracket and scores when dropping a finalist mid-playoffs effective Week 4", async () => {
-    const { baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+    const { baseUrl, setNow, ingestWatch } = await startLeagueServer("2026-04-04T12:00:00.000Z");
 
     const createRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
@@ -3009,11 +3022,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
 
     // Seed regular season Week 1 & Week 2 so Alice (1) and Bob (2) win top-2 seeds
     const ingestSteps = async (tok: string, localDate: string, steps: number) => {
-      const r = await fetch(`${baseUrl}/api/ingest/metrics`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
-        body: JSON.stringify({ localDate, steps }),
-      });
+      const r = await ingestWatch(tok, { localDate, steps });
       expect(r.status).toBe(200);
     };
 
@@ -3208,7 +3217,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
   });
 
   it("handles 6-team playoff BYE drops while QF is live and LEAGUE_MEDIAN semifinal advancement without crashes", async () => {
-    const { baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+    const { baseUrl, setNow, ingestWatch } = await startLeagueServer("2026-04-04T12:00:00.000Z");
 
     const createRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
@@ -3247,11 +3256,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       localDate: string,
       metrics: { steps: number; sleepMinutes?: number; activeMinutes?: number },
     ) => {
-      const r = await fetch(`${baseUrl}/api/ingest/metrics`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
-        body: JSON.stringify({ localDate, ...metrics }),
-      });
+      const r = await ingestWatch(tok, { localDate, ...metrics });
       expect(r.status).toBe(200);
     };
 
@@ -3448,13 +3453,30 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       code: "SYNC_VERIFICATION_REQUIRED",
     });
 
-    // Alice syncs one real snapshot -> allowed to create a league
-    const aliceSnapRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ source: "manual", localDate: "2026-04-21", steps: 8100 }),
-    });
-    expect(aliceSnapRes.status).toBe(200);
+    const syncWatchSnapshot = async (
+      userJwt: string,
+      source: "apple_healthkit" | "health_connect",
+      localDate: string,
+      steps: number,
+      label = "Test Watch",
+    ) => {
+      const mint = await fetch(`${baseUrl}/api/tokens/ingest`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${userJwt}`, "content-type": "application/json" },
+        body: JSON.stringify({ label }),
+      });
+      expect(mint.status).toBe(201);
+      const { token } = (await mint.json()) as { token: string };
+      const res = await fetch(`${baseUrl}/api/ingest/metrics`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ source, localDate, steps }),
+      });
+      expect(res.status).toBe(200);
+    };
+
+    // Alice syncs one real watch snapshot -> allowed to create a league
+    await syncWatchSnapshot("tok-alice", "apple_healthkit", "2026-04-21", 8100, "Alice Watch");
 
     const createRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
@@ -3501,13 +3523,8 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     });
     expect(blockedSimBob.status).toBe(403);
 
-    // Bob syncs one real snapshot -> allowed to join
-    const snapRes = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ source: "manual", localDate: "2026-04-21", steps: 7200 }),
-    });
-    expect(snapRes.status).toBe(200);
+    // Bob syncs one real Health Connect watch snapshot -> allowed to join
+    await syncWatchSnapshot("tok-bob", "health_connect", "2026-04-21", 7200, "Bob Pixel Watch");
 
     const joinedBob = await fetch(`${baseUrl}/api/leagues/join`, {
       method: "POST",
@@ -3531,53 +3548,44 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     expect(repeatBob.status).toBe(200);
     await expect(repeatBob.json()).resolves.toMatchObject({ ok: true, alreadyMember: true });
 
-    // Carol: minted-but-unused watch token stays 403; verified token unlocks 200
+    // Carol: minted-but-empty watch token stays token_only_no_data (403 SYNC_VERIFICATION_REQUIRED)
     const mintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
       method: "POST",
       headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
       body: JSON.stringify({ label: "Carol Watch" }),
     });
-    const { token: carolSyncToken, tokenId: carolTokenId } = (await mintRes.json()) as {
+    const { token: carolSyncToken } = (await mintRes.json()) as {
       token: string;
       tokenId: string;
     };
+    const carolStatus = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-carol" },
+    });
+    expect(carolStatus.status).toBe(200);
+    await expect(carolStatus.json()).resolves.toMatchObject({
+      status: "token_only_no_data",
+      verified: false,
+      activeDeviceLabel: "Carol Watch",
+      latestPull: null,
+    });
+
     const blockedUnusedCarol = await fetch(`${baseUrl}/api/leagues/join`, {
       method: "POST",
       headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
       body: JSON.stringify({ inviteCode }),
     });
     expect(blockedUnusedCarol.status).toBe(403);
+    await expect(blockedUnusedCarol.json()).resolves.toMatchObject({
+      code: "SYNC_VERIFICATION_REQUIRED",
+    });
 
-    const testTokRes = await fetch(`${baseUrl}/api/ingest/test`, {
+    // Submitting a real watch snapshot via carolSyncToken unlocks joining (200)
+    const carolIngest = await fetch(`${baseUrl}/api/ingest/metrics`, {
       method: "POST",
-      headers: { authorization: `Bearer ${carolSyncToken}` },
+      headers: { authorization: `Bearer ${carolSyncToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ source: "apple_healthkit", localDate: "2026-04-21", steps: 6400 }),
     });
-    expect(testTokRes.status).toBe(200);
-
-    // Revoking Carol's only verified token re-locks joining (403)
-    const revokeCarol = await fetch(`${baseUrl}/api/tokens/ingest/${carolTokenId}`, {
-      method: "DELETE",
-      headers: { authorization: "Bearer tok-carol" },
-    });
-    expect(revokeCarol.status).toBe(200);
-    const blockedRevokedCarol = await fetch(`${baseUrl}/api/leagues/join`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
-      body: JSON.stringify({ inviteCode }),
-    });
-    expect(blockedRevokedCarol.status).toBe(403);
-
-    // Re-minting and testing unlocks Carol to join (200)
-    const mint2Res = await fetch(`${baseUrl}/api/tokens/ingest`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
-      body: JSON.stringify({ label: "Carol Watch 2" }),
-    });
-    const { token: carolSyncToken2 } = (await mint2Res.json()) as { token: string };
-    await fetch(`${baseUrl}/api/ingest/test`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${carolSyncToken2}` },
-    });
+    expect(carolIngest.status).toBe(200);
 
     const joinedCarol = await fetch(`${baseUrl}/api/leagues/join`, {
       method: "POST",
