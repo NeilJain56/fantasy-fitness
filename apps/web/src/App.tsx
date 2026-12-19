@@ -250,9 +250,28 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       return null;
     }
   })();
-  const isNative = isNativeOverride ?? (localhostPlatformParam !== null ? true : isNativeApp());
-  const activePlatform = platformOverride ?? localhostPlatformParam ?? getNativePlatform();
   const [serverConfig, setServerConfig] = useState<PublicServerConfig | null>(null);
+  // Staging (ENABLE_MOCK_WATCH) previews the mobile app UI in any browser, fed by
+  // sample watch data. `?platform=android` switches shells; `?platform=web` opts out.
+  const stagingPreviewPlatform: NativePlatformName | null = (() => {
+    if (typeof window === "undefined" || isNativeOverride !== undefined) return null;
+    if (serverConfig?.features.mockWatch !== true || isNativeApp()) return null;
+    try {
+      const p = new URLSearchParams(window.location.search).get("platform")?.trim().toLowerCase();
+      if (p === "web") return null;
+      return p === "android" ? "android" : "ios";
+    } catch {
+      return "ios";
+    }
+  })();
+  const previewPlatform = localhostPlatformParam ?? stagingPreviewPlatform;
+  const isNative = isNativeOverride ?? (previewPlatform !== null ? true : isNativeApp());
+  const activePlatform = platformOverride ?? previewPlatform ?? getNativePlatform();
+  /** True when showing the mobile UI in a browser (no native health plugin available). */
+  const isMockWatchPreview =
+    isNativeOverride === undefined &&
+    stagingPreviewPlatform !== null &&
+    serverConfig?.features.mockWatch === true;
   const isDemoHost = isDemoHostLocation(
     typeof window !== "undefined" ? window.location.hostname : "",
     typeof window !== "undefined" ? window.location.search : "",
@@ -1061,9 +1080,25 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     return () => setMockWatchHandler(null);
   }, [mockWatchEnabled]);
 
+  async function handlePreviewWatchSync(): Promise<void> {
+    await handleMockWatchSync();
+    setNativeWatchState((prev) => ({
+      ...prev,
+      connected: true,
+      permissionDenied: false,
+      availabilityReason: null,
+      syncing: false,
+      lastSyncedAt: new Date().toISOString(),
+    }));
+  }
+
   async function handleConnectNativeWatch(): Promise<void> {
     if (!session) {
       void handleSignIn();
+      return;
+    }
+    if (isMockWatchPreview) {
+      await handlePreviewWatchSync();
       return;
     }
     if (nativeSyncInFlightRef.current) return;
@@ -1165,6 +1200,10 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
 
   async function handleSyncNativeWatch(): Promise<void> {
     if (!session || nativeSyncInFlightRef.current) return;
+    if (isMockWatchPreview) {
+      await handlePreviewWatchSync();
+      return;
+    }
     const activeSession = session;
     const originalUid = activeSession.uid;
     const epoch = nativeSyncEpochRef.current;
@@ -2454,6 +2493,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             </div>
             <div className="header-actions">
               {isWebViewer ? <span className="stamp stamp-navy">WEB VIEWER</span> : null}
+              {isMockWatchPreview ? (
+                <span className="stamp stamp-navy">APP PREVIEW · SAMPLE DATA</span>
+              ) : null}
               <button
                 type="button"
                 className="btn btn-dark btn-sm"
@@ -2568,6 +2610,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             {session ? (
               <>
                 {isWebViewer ? <span className="stamp stamp-navy">WEB VIEWER</span> : null}
+                {isMockWatchPreview ? (
+                  <span className="stamp stamp-navy">APP PREVIEW · SAMPLE DATA</span>
+                ) : null}
                 <button
                   type="button"
                   className="btn btn-dark btn-sm"
