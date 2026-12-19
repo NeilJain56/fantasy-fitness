@@ -161,6 +161,13 @@ export function formatAuthErrorWithFallback(err: unknown): {
       ? (getCanonicalLocalhostUrl(window.location.href) ?? window.location.href)
       : null;
   const msg = err instanceof Error ? err.message : "Sign-in failed.";
+  // User dismissed the Google account chooser: not an error worth surfacing.
+  if (msg.includes("popup-closed-by-user") || msg.includes("cancelled-popup-request")) {
+    return { message: "", standaloneUrl: null };
+  }
+  if (msg.includes("network-request-failed")) {
+    return { message: "Network error. Check your connection and try again.", standaloneUrl: null };
+  }
   const isPopupBlockedOrUnauthorized =
     msg.includes("popup-blocked") ||
     msg.includes("popup-closed") ||
@@ -170,7 +177,7 @@ export function formatAuthErrorWithFallback(err: unknown): {
 
   if (isPopupBlockedOrUnauthorized) {
     return {
-      message: "Sign-in popup was blocked or the domain is not authorized yet.",
+      message: "Sign-in popup was blocked. Allow popups for this site or open it in your browser.",
       standaloneUrl,
     };
   }

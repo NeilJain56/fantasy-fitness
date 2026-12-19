@@ -738,14 +738,18 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       }
 
       if (isCanonicalDemoHost(requestHost)) {
-        if (
-          (method === "GET" || method === "HEAD") &&
-          pathname === "/" &&
-          parsedUrl.searchParams.has("join")
-        ) {
-          const joinCode = parsedUrl.searchParams.get("join") ?? "";
+        // The public demo sandbox is retired: every page on a demo host sends
+        // visitors to the real app's sign-in (preserving ?join= invite codes).
+        if (method === "GET" || method === "HEAD") {
+          const joinCode =
+            pathname === "/" && parsedUrl.searchParams.has("join")
+              ? (parsedUrl.searchParams.get("join") ?? "")
+              : null;
           res.writeHead(302, {
-            location: `https://${CANONICAL_APP_HOST}/?join=${encodeURIComponent(joinCode)}`,
+            location:
+              joinCode !== null
+                ? `https://${CANONICAL_APP_HOST}/?join=${encodeURIComponent(joinCode)}`
+                : `https://${CANONICAL_APP_HOST}/`,
             "cache-control": "no-store",
           });
           res.end();

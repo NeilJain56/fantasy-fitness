@@ -601,7 +601,7 @@ describe("createAppServer", () => {
     expect(fallbackRes.body).toContain("Real Workouts. Official Fantasy Matchups.");
     expect(fallbackRes.body).toContain("https://app.fantasyfitness.club");
 
-    // demo subdomain exposes hostMode: "demo", serves SPA on /, and redirects /?join= to app host
+    // demo subdomain exposes hostMode: "demo" for API callers but redirects every page (and /?join=) to the app host
     const demoConfigRes = await rawRequest("/api/config/public", {
       "x-forwarded-host": "demo.fantasyfitness.club",
     });
@@ -623,8 +623,16 @@ describe("createAppServer", () => {
     const demoRootRes = await rawRequest("/", {
       "x-forwarded-host": "demo.fantasyfitness.club",
     });
-    expect(demoRootRes.status).toBe(200);
-    expect(demoRootRes.body).toContain("APP_SPA");
+    // Demo sandbox is retired: demo host pages redirect to the real app sign-in
+    expect(demoRootRes.status).toBe(302);
+    expect(demoRootRes.headers.location).toBe("https://app.fantasyfitness.club/");
+    expect(demoRootRes.body).not.toContain("APP_SPA");
+
+    const demoDeepRes = await rawRequest("/matchup?tab=standings", {
+      "x-forwarded-host": "try-fantasy-fitness.cloud.run",
+    });
+    expect(demoDeepRes.status).toBe(302);
+    expect(demoDeepRes.headers.location).toBe("https://app.fantasyfitness.club/");
 
     const demoJoinRes = await rawRequest("/?join=ff_inv_999&utm=ignore", {
       "x-forwarded-host": "demo.fantasyfitness.club",
