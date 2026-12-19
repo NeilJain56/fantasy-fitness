@@ -3,6 +3,18 @@ import { Capacitor } from "@capacitor/core";
 import { Preferences } from "@capacitor/preferences";
 
 export type NativePlatformName = "ios" | "android" | "web";
+export type WatchBrandId = "apple_watch" | "garmin" | "pixel_watch" | "whoop";
+
+const VALID_WATCH_BRANDS: readonly WatchBrandId[] = [
+  "apple_watch",
+  "garmin",
+  "pixel_watch",
+  "whoop",
+];
+
+function isWatchBrandId(value: string | null | undefined): value is WatchBrandId {
+  return typeof value === "string" && (VALID_WATCH_BRANDS as readonly string[]).includes(value);
+}
 
 export const DEFAULT_PUBLIC_APP_ORIGIN = "https://app.fantasyfitness.club";
 
@@ -12,6 +24,8 @@ const PREF_LAST_SYNC_AT_KEY = "ff_native_last_sync_at_v1";
 const PREF_LAST_SYNC_UID_KEY = "ff_native_last_sync_uid_v1";
 const PREF_WATCH_CONNECTED_KEY = "ff_native_watch_connected_v1";
 const PREF_WATCH_CONNECTED_UID_KEY = "ff_native_watch_connected_uid_v1";
+const PREF_WATCH_BRAND_KEY = "ff_native_watch_brand_v1";
+const PREF_WATCH_BRAND_UID_KEY = "ff_native_watch_brand_uid_v1";
 
 function readViteEnv(name: string): string | undefined {
   const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
@@ -163,7 +177,54 @@ export async function clearAllNativeWatchPrefs(): Promise<void> {
     Preferences.remove({ key: PREF_LAST_SYNC_UID_KEY }),
     Preferences.remove({ key: PREF_WATCH_CONNECTED_KEY }),
     Preferences.remove({ key: PREF_WATCH_CONNECTED_UID_KEY }),
+    Preferences.remove({ key: PREF_WATCH_BRAND_KEY }),
+    Preferences.remove({ key: PREF_WATCH_BRAND_UID_KEY }),
   ]);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(PREF_WATCH_BRAND_KEY);
+      window.localStorage.removeItem(PREF_WATCH_BRAND_UID_KEY);
+    } catch {
+      // Ignore storage access errors in private browsing.
+    }
+  }
+}
+
+export async function getSelectedWatchBrand(expectedUid?: string): Promise<WatchBrandId | null> {
+  if (!isNativeApp() && typeof window !== "undefined") {
+    try {
+      const value = window.localStorage.getItem(PREF_WATCH_BRAND_KEY);
+      const storedUid = window.localStorage.getItem(PREF_WATCH_BRAND_UID_KEY);
+      if (isWatchBrandId(value)) {
+        if (expectedUid === undefined || storedUid === expectedUid) {
+          return value;
+        }
+        return null;
+      }
+    } catch {
+      // Fall through to Preferences helper
+    }
+  }
+  const value = await getUidScopedPref(PREF_WATCH_BRAND_KEY, PREF_WATCH_BRAND_UID_KEY, expectedUid);
+  return isWatchBrandId(value) ? value : null;
+}
+
+export async function setSelectedWatchBrand(brand: WatchBrandId, uid?: string): Promise<void> {
+  if (!isNativeApp() && typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(PREF_WATCH_BRAND_KEY);
+      if (uid !== undefined && uid.trim().length > 0) {
+        window.localStorage.setItem(PREF_WATCH_BRAND_UID_KEY, uid.trim());
+      } else {
+        window.localStorage.removeItem(PREF_WATCH_BRAND_UID_KEY);
+      }
+      window.localStorage.setItem(PREF_WATCH_BRAND_KEY, brand);
+    } catch {
+      // Ignore storage access errors in private browsing.
+    }
+    return;
+  }
+  await setUidScopedPref(PREF_WATCH_BRAND_KEY, PREF_WATCH_BRAND_UID_KEY, brand, uid);
 }
 
 export async function getLastNativeSyncAt(expectedUid?: string): Promise<string | null> {

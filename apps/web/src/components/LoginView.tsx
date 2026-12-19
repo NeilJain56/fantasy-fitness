@@ -1,8 +1,9 @@
 import { Check, Copy, Ticket } from "lucide-react";
 import { useState } from "react";
 import { formatCalendarDate, isInAppWebView } from "../lib/mvp-helpers.js";
-import { getNativePlatform, isNativeApp } from "../lib/native-platform.js";
+import { getNativePlatform, isNativeApp, type NativePlatformName } from "../lib/native-platform.js";
 import type { InvitePreviewResponse } from "../lib/types.js";
+import { MobileAppCallout } from "./MobileAppCallout.js";
 
 export interface LoginViewProps {
   busy: boolean;
@@ -12,10 +13,19 @@ export interface LoginViewProps {
   pendingJoinCode: string | null;
   invitePreview: InvitePreviewResponse | null;
   invitePreviewLoading: boolean;
+  mobileApps?:
+    | {
+        iosAppUrl: string | null;
+        androidAppUrl: string | null;
+      }
+    | undefined;
   onDismissPendingInvite: () => void;
   onSignInGoogle: () => void;
   onSignInApple: () => void;
   onOpenPrivacyModal: () => void;
+  /** Optional overrides used for deterministic SSR tests. */
+  isNativeOverride?: boolean | undefined;
+  platformOverride?: NativePlatformName | undefined;
 }
 
 function GoogleMark() {
@@ -57,15 +67,30 @@ export function LoginView({
   pendingJoinCode,
   invitePreview,
   invitePreviewLoading,
+  mobileApps,
   onDismissPendingInvite,
   onSignInGoogle,
   onSignInApple,
   onOpenPrivacyModal,
+  isNativeOverride,
+  platformOverride,
 }: LoginViewProps) {
   const [webViewCopied, setWebViewCopied] = useState(false);
-  const showIosApple = isNativeApp() && getNativePlatform() === "ios";
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const native = isNativeOverride ?? isNativeApp();
+  const platform = platformOverride ?? getNativePlatform();
+  const showIosApple = native && platform === "ios";
   const showWebViewHint =
-    typeof navigator !== "undefined" && isInAppWebView(navigator.userAgent, isNativeApp());
+    typeof navigator !== "undefined" && isInAppWebView(navigator.userAgent, native);
+
+  function handleCopyInviteCode() {
+    if (!pendingJoinCode) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(pendingJoinCode).catch(() => undefined);
+    }
+    setInviteCopied(true);
+    setTimeout(() => setInviteCopied(false), 2000);
+  }
 
   return (
     <div className="auth-gate-shell">
@@ -87,8 +112,13 @@ export function LoginView({
                 strokeLinejoin="round"
               />
             </svg>
+            {!native ? <span className="stamp stamp-navy">WEB SCOREBOARD</span> : null}
             <h1 className="auth-title">Sign in</h1>
-            <p className="auth-subtitle">to continue to Fantasy Fitness</p>
+            <p className="auth-subtitle">
+              {native
+                ? "to continue to Fantasy Fitness"
+                : "Already set up in the mobile app? Sign in to view your leagues and live matchups."}
+            </p>
           </div>
 
           {bannerError ? (
@@ -191,6 +221,31 @@ export function LoginView({
                     {invitePreview?.message ?? "This invite is invalid or has expired."}
                   </p>
                 )}
+                {!native ? (
+                  <div className="auth-invite-copy-wrap">
+                    <div className="mobile-app-invite-row">
+                      <span className="small">
+                        Code: <code className="tabular">{pendingJoinCode}</code>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm mobile-app-callout-btn"
+                        onClick={handleCopyInviteCode}
+                      >
+                        {inviteCopied ? (
+                          <Check size={13} aria-hidden="true" />
+                        ) : (
+                          <Copy size={13} aria-hidden="true" />
+                        )}
+                        {inviteCopied ? "Copied Code" : "Copy Invite Code"}
+                      </button>
+                    </div>
+                    <p className="small muted" style={{ margin: 0 }}>
+                      New player? Copy this invite code and download the mobile app below to connect
+                      your watch and join.
+                    </p>
+                  </div>
+                ) : null}
               </div>
             </section>
           ) : null}
@@ -218,8 +273,19 @@ export function LoginView({
             ) : null}
           </div>
 
+          {!native ? (
+            <MobileAppCallout
+              compact
+              heading="New to Fantasy Fitness? Get the mobile app"
+              body="Create your account, connect Apple Watch, Garmin, Pixel Watch, or WHOOP, and join or start leagues in our iOS and Android app."
+              mobileApps={mobileApps}
+            />
+          ) : null}
+
           <p className="auth-fineprint">
-            New to Fantasy Fitness? Continuing creates your account. By continuing, you agree to our{" "}
+            {native
+              ? "New to Fantasy Fitness? Continuing creates your account. By continuing, you agree to our "
+              : "By continuing, you agree to our "}
             <a href="/terms" target="_blank" rel="noopener noreferrer">
               Terms
             </a>{" "}

@@ -45,6 +45,7 @@ import type {
 } from "../lib/types.js";
 import { useAccessibleModal } from "../lib/useAccessibleModal.js";
 import { LeagueChatCard } from "./LeagueChatCard.js";
+import { MobileAppCallout } from "./MobileAppCallout.js";
 import { formatSleepDuration, LINEUP_SLOTS, TeamShield } from "./TeamShield.js";
 
 interface MatchupViewProps {
@@ -73,6 +74,13 @@ interface MatchupViewProps {
   onToggleChatReaction: (messageId: string, emoji: AllowedMessageReaction) => Promise<void>;
   onDeleteChatMessage: (messageId: string) => Promise<void>;
   busy: boolean;
+  readOnlyViewer?: boolean | undefined;
+  mobileApps?:
+    | {
+        iosAppUrl: string | null;
+        androidAppUrl: string | null;
+      }
+    | undefined;
 }
 
 const CATEGORY_SHORT: Record<MetricCategory, string> = {
@@ -165,6 +173,8 @@ export function MatchupView({
   onToggleChatReaction,
   onDeleteChatMessage,
   busy,
+  readOnlyViewer = false,
+  mobileApps,
 }: MatchupViewProps) {
   const profiles = matchupsData.memberProfiles ?? detail.league.memberProfiles;
   const isCommissioner = detail.league.commissionerUid === currentUserId;
@@ -490,6 +500,7 @@ export function MatchupView({
       onPostMessage={onPostChatMessage}
       onToggleReaction={onToggleChatReaction}
       onDeleteMessage={onDeleteChatMessage}
+      readOnlyViewer={readOnlyViewer}
     />
   );
 
@@ -565,45 +576,47 @@ export function MatchupView({
 
           <div className="module-body">
             <div className="lobby-section">
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "flex-end",
-                  justifyContent: "space-between",
-                  gap: "10px",
-                  flexWrap: "wrap",
-                  marginBottom: "10px",
-                }}
-              >
-                <div className="field-group" style={{ flex: "1 1 220px", maxWidth: "360px" }}>
-                  <label className="field-label" htmlFor="lobby-team-name">
-                    Your Team Name
-                  </label>
-                  <input
-                    id="lobby-team-name"
-                    type="text"
-                    className="input"
-                    maxLength={40}
-                    disabled={busy || isDemoSession}
-                    value={lobbyTeamName}
-                    onChange={(e) => setLobbyTeamName(e.target.value)}
-                    placeholder="Coach Display Name"
-                  />
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={
-                    busy ||
-                    isDemoSession ||
-                    lobbyTeamName.trim().length < 2 ||
-                    lobbyTeamName.trim() === myStoredName
-                  }
-                  onClick={() => void onUpdateMyTeamName(lobbyTeamName.trim())}
+              {!readOnlyViewer ? (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-end",
+                    justifyContent: "space-between",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                    marginBottom: "10px",
+                  }}
                 >
-                  Save Name
-                </button>
-              </div>
+                  <div className="field-group" style={{ flex: "1 1 220px", maxWidth: "360px" }}>
+                    <label className="field-label" htmlFor="lobby-team-name">
+                      Your Team Name
+                    </label>
+                    <input
+                      id="lobby-team-name"
+                      type="text"
+                      className="input"
+                      maxLength={40}
+                      disabled={busy || isDemoSession}
+                      value={lobbyTeamName}
+                      onChange={(e) => setLobbyTeamName(e.target.value)}
+                      placeholder="Coach Display Name"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={
+                      busy ||
+                      isDemoSession ||
+                      lobbyTeamName.trim().length < 2 ||
+                      lobbyTeamName.trim() === myStoredName
+                    }
+                    onClick={() => void onUpdateMyTeamName(lobbyTeamName.trim())}
+                  >
+                    Save Name
+                  </button>
+                </div>
+              ) : null}
 
               <div className="roster-grid">
                 {detail.league.memberUids.map((uid) => {
@@ -638,7 +651,18 @@ export function MatchupView({
               </div>
             </div>
 
-            {isCommissioner && !detail.league.isDemo ? (
+            {readOnlyViewer ? (
+              <div className="lobby-section">
+                <MobileAppCallout
+                  compact
+                  heading="Manage Pre-Season Lobby in the Mobile App"
+                  body="Edit your team name, invite friends, or lock the Week 1 schedule from the Fantasy Fitness iOS or Android app."
+                  mobileApps={mobileApps}
+                />
+              </div>
+            ) : null}
+
+            {!readOnlyViewer && isCommissioner && !detail.league.isDemo ? (
               <div className="lobby-section">
                 <div
                   style={{
@@ -712,7 +736,7 @@ export function MatchupView({
               </div>
             ) : null}
 
-            {isCommissioner && !detail.league.isDemo ? (
+            {!readOnlyViewer && isCommissioner && !detail.league.isDemo ? (
               <div className="lobby-section">
                 <div
                   style={{
@@ -764,7 +788,7 @@ export function MatchupView({
                   Rules
                 </button>
                 <button type="button" className="btn btn-dark btn-sm" onClick={onJumpToAllyTab}>
-                  Connect Gear &amp; Ally
+                  {readOnlyViewer ? "View Roster & Ledger" : "Connect Gear & Ally"}
                 </button>
               </div>
             </div>
@@ -967,14 +991,16 @@ export function MatchupView({
               return (
                 <>
                   <div className="matchup-actions-strip">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={onJumpToAllyTab}
-                    >
-                      Set Ally Flex
-                    </button>
-                    {canApplyIr ? (
+                    {!readOnlyViewer ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={onJumpToAllyTab}
+                      >
+                        Set Ally Flex
+                      </button>
+                    ) : null}
+                    {!readOnlyViewer && canApplyIr ? (
                       <button
                         type="button"
                         className="btn btn-turf btn-sm tabular"
@@ -1319,8 +1345,8 @@ export function MatchupView({
                   <>
                     <p className="small muted" style={{ marginTop: 0 }}>
                       Every lineup locks weekly on your league&apos;s {detail.league.timezone}{" "}
-                      Mon–Sun calendar. Verified wearable sync outranks manual entries field by
-                      field.
+                      Mon–Sun calendar. All scores sync automatically once a day from your watch via
+                      Apple Health or Health Connect.
                     </p>
                     <div className="table-scroll">
                       <table className="data-table">

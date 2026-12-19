@@ -31,7 +31,7 @@ import {
   setNativeWatchConnected,
 } from "./native-platform.js";
 
-export const NATIVE_SYNC_THROTTLE_MS = 15 * 60 * 1000;
+export const NATIVE_SYNC_THROTTLE_MS = 24 * 60 * 60 * 1000;
 const ROLLING_SYNC_DAYS = 7;
 const MAX_WORKOUT_PAGES = 5;
 
@@ -54,6 +54,14 @@ const ANDROID_READ_SCOPES: HealthDataType[] = [
   "heartRate",
   "restingHeartRate",
   "vo2Max",
+];
+
+const CORE_READ_SCOPES: HealthDataType[] = [
+  "steps",
+  "sleep",
+  "workouts",
+  "heartRate",
+  "restingHeartRate",
 ];
 
 export function getNativeReadScopes(platform: NativePlatformName): HealthDataType[] {
@@ -266,13 +274,9 @@ export async function requestNativeHealthPermissions(
     read: scopes,
   });
   const granted =
-    status.readAuthorized.includes("steps") ||
-    status.readAuthorized.includes("workouts") ||
-    status.readAuthorized.includes("sleep") ||
-    // iOS HealthKit does not expose read-authorization denial directly; treat no denied steps and workouts as allowed
-    (platform === "ios" &&
-      !status.readDenied.includes("steps") &&
-      !status.readDenied.includes("workouts"));
+    CORE_READ_SCOPES.some((s) => status.readAuthorized.includes(s)) ||
+    // iOS HealthKit does not expose read-authorization denial directly; treat any non-denied core scope as allowed (WHOOP-safe when steps is toggled off)
+    (platform === "ios" && CORE_READ_SCOPES.some((s) => !status.readDenied.includes(s)));
   return {
     granted,
     deniedScopes: status.readDenied,
@@ -485,21 +489,41 @@ export async function syncNativeWatchHealth(params: {
 
   const nowDate = deps.now();
   const nowMs = nowDate.getTime();
+  const resetHour = assertValidDayResetHour(params.dayResetHour ?? 0);
   if (!params.force) {
     const lastSyncIso = await deps.getLastSyncAt(params.userId);
     if (params.isStale?.()) return cancelledSummary(source);
     if (lastSyncIso) {
       const lastMs = Date.parse(lastSyncIso);
-      if (Number.isFinite(lastMs) && nowMs - lastMs < NATIVE_SYNC_THROTTLE_MS) {
-        return {
-          skipped: true,
-          skipReason: "throttled",
-          source,
-          daysSynced: 0,
-          workoutsSynced: 0,
-          skippedLockedCount: 0,
-          syncedAt: lastSyncIso,
-        };
+      if (Number.isFinite(lastMs)) {
+        if (lastMs > nowMs) {
+          return {
+            skipped: true,
+            skipReason: "throttled",
+            source,
+            daysSynced: 0,
+            workoutsSynced: 0,
+            skippedLockedCount: 0,
+            syncedAt: lastSyncIso,
+          };
+        }
+        const todayLocal = getShiftedLocalDateInTimeZone(
+          nowDate.toISOString(),
+          params.timeZone,
+          resetHour,
+        );
+        const lastLocal = getShiftedLocalDateInTimeZone(lastSyncIso, params.timeZone, resetHour);
+        if (lastLocal === todayLocal && nowMs - lastMs < NATIVE_SYNC_THROTTLE_MS) {
+          return {
+            skipped: true,
+            skipReason: "throttled",
+            source,
+            daysSynced: 0,
+            workoutsSynced: 0,
+            skippedLockedCount: 0,
+            syncedAt: lastSyncIso,
+          };
+        }
       }
     }
   }
@@ -528,9 +552,6 @@ export async function syncNativeWatchHealth(params: {
     if (hadReadError) {
       throw new Error("Unable to read watch health data. Check permissions and try again.");
     }
-    const syncedAt = nowDate.toISOString();
-    await deps.setLastSyncAt(syncedAt, params.userId);
-    await deps.setWatchConnected(true, params.userId);
     return {
       skipped: true,
       skipReason: "no_data",
@@ -538,7 +559,7 @@ export async function syncNativeWatchHealth(params: {
       daysSynced: 0,
       workoutsSynced: 0,
       skippedLockedCount: 0,
-      syncedAt,
+      syncedAt: null,
     };
   }
 
