@@ -425,7 +425,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   }, []);
 
   useEffect(() => {
-    if (isDemoHost && activeTab === "settings") {
+    if (isDemoHost && !isNative && activeTab === "settings") {
       setActiveTab("ally-sync");
       return;
     }
@@ -438,7 +438,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     ) {
       setActiveTab("matchup");
     }
-  }, [isDemoHost, serverConfig?.hostMode, activeTab, session]);
+  }, [isDemoHost, isNative, serverConfig?.hostMode, activeTab, session]);
 
   useEffect(() => {
     if (lastFocusedTabRef.current === activeTab) {
