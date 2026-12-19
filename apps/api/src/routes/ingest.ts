@@ -488,6 +488,135 @@ export async function handleIngestRoutes(
     return true;
   }
 
+  if (pathname === "/api/me/account" && method === "DELETE") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const body = await readJsonBody(req);
+    if (!isPlainRecord(body) || body.confirm !== "DELETE_MY_ACCOUNT") {
+      throw new HttpError(
+        400,
+        "CONFIRMATION_REQUIRED",
+        'Confirm permanent account deletion by passing { "confirm": "DELETE_MY_ACCOUNT" }.',
+      );
+    }
+
+    const nowIso = deps.now().toISOString();
+    const leagues = await deps.store.listLeaguesForUser(auth.uid);
+    let leaguesDeleted = 0;
+    let leaguesExited = 0;
+
+    for (const league of leagues) {
+      if (league.memberUids.length <= 1) {
+        await deps.store.deleteLeague(league.leagueId);
+        leaguesDeleted += 1;
+        continue;
+      }
+
+      let activeLeague = league;
+      if (activeLeague.commissionerUid === auth.uid) {
+        let transferred = false;
+        let attempts = 0;
+        while (!transferred && attempts < 5) {
+          attempts += 1;
+          if (activeLeague.memberUids.length <= 1) {
+            await deps.store.deleteLeague(activeLeague.leagueId);
+            leaguesDeleted += 1;
+            transferred = true;
+            activeLeague = { ...activeLeague, memberUids: [] };
+            break;
+          }
+          const nextCommissioner = activeLeague.memberUids.find((id) => id !== auth.uid);
+          if (!nextCommissioner) {
+            await deps.store.deleteLeague(activeLeague.leagueId);
+            leaguesDeleted += 1;
+            activeLeague = { ...activeLeague, memberUids: [] };
+            break;
+          }
+          const updated = await deps.store.transferLeagueCommissioner(
+            activeLeague.leagueId,
+            nextCommissioner,
+            nowIso,
+          );
+          if (updated) {
+            activeLeague = updated;
+            transferred = true;
+          } else {
+            const refreshed = await deps.store.getLeagueById(activeLeague.leagueId);
+            if (!refreshed || !refreshed.memberUids.includes(auth.uid)) {
+              activeLeague = { ...activeLeague, memberUids: [] };
+              break;
+            }
+            activeLeague = refreshed;
+          }
+        }
+        if (activeLeague.memberUids.length === 0) {
+          continue;
+        }
+      }
+
+      const windows = buildSeasonWeeks({
+        seasonStartDate: activeLeague.seasonStartDate,
+        totalWeeks: activeLeague.totalWeeks,
+        timeZone: activeLeague.timezone,
+        statCorrectionHours: activeLeague.statCorrectionHours,
+      });
+      const nowMs = Date.parse(nowIso);
+      let activeWeek = 0;
+      for (const w of windows) {
+        if (nowMs < Date.parse(w.windowStartUtc)) {
+          activeWeek = Math.max(0, w.weekNumber - 1);
+          break;
+        }
+        if (nowMs < Date.parse(w.windowEndUtc)) {
+          activeWeek = w.weekNumber;
+          break;
+        }
+        activeWeek = w.weekNumber;
+      }
+      const currentWeekNumber = Math.max(1, activeWeek);
+      const started =
+        Boolean(activeLeague.lockedSchedule?.length) || (activeWeek > 0 && !activeLeague.isDemo);
+
+      if (started) {
+        await deps.store.dropMemberMidSeason({
+          leagueId: activeLeague.leagueId,
+          userId: auth.uid,
+          departedFromWeek: currentWeekNumber,
+          reason: "Account deleted",
+          updatedAtIso: nowIso,
+        });
+      } else {
+        await deps.store.removeMemberFromLeague(activeLeague.leagueId, auth.uid, nowIso);
+      }
+      leaguesExited += 1;
+    }
+
+    const socialDeleted = await deps.store.deleteUserSocialData(auth.uid);
+    const dataDeleted = await deps.store.deleteAllUserData(auth.uid);
+
+    if (deps.authVerifier?.deleteUser) {
+      await deps.authVerifier.deleteUser(auth.uid);
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      deletedAt: nowIso,
+      result: {
+        dataDeleted,
+        leaguesDeleted,
+        leaguesExited,
+        messagesDeleted: socialDeleted.messagesDeleted,
+        blocksDeleted: socialDeleted.blocksDeleted,
+      },
+    });
+    return true;
+  }
+
   if (pathname === "/api/ingest/health-auto-export" && method === "POST") {
     throw new HttpError(
       410,

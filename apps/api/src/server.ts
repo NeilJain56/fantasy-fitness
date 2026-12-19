@@ -7,7 +7,7 @@ import type { AuthVerifier } from "./auth.js";
 import { type FirebaseAppConfig, loadFirebaseAppConfig } from "./firebase-config.js";
 import { FirebaseAuthVerifier, FirestoreAppStore } from "./firebase-store.js";
 import { HttpError, sendJson } from "./http.js";
-import { TERMS_HTML } from "./legal-pages.js";
+import { SUPPORT_HTML, TERMS_HTML } from "./legal-pages.js";
 import { InMemoryAppStore } from "./memory-store.js";
 import { handleIngestRoutes } from "./routes/ingest.js";
 import { handleLeagueRoutes } from "./routes/leagues.js";
@@ -598,6 +598,54 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       if ((method === "GET" || method === "HEAD") && pathname === "/terms") {
         sendHtmlDocument(res, method, TERMS_HTML, "public, max-age=300");
         return;
+      }
+
+      if ((method === "GET" || method === "HEAD") && pathname === "/support") {
+        sendHtmlDocument(res, method, SUPPORT_HTML, "public, max-age=300");
+        return;
+      }
+
+      if (
+        (method === "GET" || method === "HEAD") &&
+        pathname === "/.well-known/apple-app-site-association" &&
+        typeof serverEnv.APPLE_TEAM_ID === "string" &&
+        /^[A-Z0-9]{10}$/.test(serverEnv.APPLE_TEAM_ID.trim())
+      ) {
+        const teamId = serverEnv.APPLE_TEAM_ID.trim();
+        sendJsonOrHead(res, method, 200, {
+          applinks: {
+            details: [
+              {
+                appIDs: [`${teamId}.club.fantasyfitness.app`],
+                components: [{ "/": "/*" }],
+              },
+            ],
+          },
+        });
+        return;
+      }
+
+      if (
+        (method === "GET" || method === "HEAD") &&
+        pathname === "/.well-known/assetlinks.json" &&
+        typeof serverEnv.ANDROID_SHA256_CERT_FINGERPRINTS === "string"
+      ) {
+        const fingerprints = serverEnv.ANDROID_SHA256_CERT_FINGERPRINTS.split(",")
+          .map((fp) => fp.trim().toUpperCase())
+          .filter((fp) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fp));
+        if (fingerprints.length > 0) {
+          sendJsonOrHead(res, method, 200, [
+            {
+              relation: ["delegate_permission/common.handle_all_urls"],
+              target: {
+                namespace: "android_app",
+                package_name: "club.fantasyfitness.app",
+                sha256_cert_fingerprints: fingerprints,
+              },
+            },
+          ]);
+          return;
+        }
       }
 
       if (

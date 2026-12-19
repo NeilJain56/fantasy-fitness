@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { type AuthVerifier, type RequestAuth, resolveRequestAuth } from "../auth.js";
 import { HttpError, readJsonBody, sendJson } from "../http.js";
@@ -129,16 +129,22 @@ export async function handleSocialRoutes(
         limit = parsedLimit;
       }
 
-      const messages = await deps.store.listLeagueMessages(league.leagueId, {
-        ...(weekNumber !== undefined ? { weekNumber } : {}),
-        limit,
-      });
+      const [messages, blockedUsers] = await Promise.all([
+        deps.store.listLeagueMessages(league.leagueId, {
+          ...(weekNumber !== undefined ? { weekNumber } : {}),
+          limit,
+        }),
+        deps.store.listBlockedUsers(auth.uid),
+      ]);
+      const blockedSet = new Set(blockedUsers.map((b) => b.blockedUid));
+      const visibleMessages = messages.filter((m) => !blockedSet.has(m.authorUid));
 
       sendJson(res, 200, {
         leagueId: league.leagueId,
         weekNumber: weekNumber ?? null,
         allowedReactions: [...ALLOWED_MESSAGE_REACTIONS],
-        messages,
+        blockedUids: [...blockedSet],
+        messages: visibleMessages,
       });
       return true;
     }
@@ -277,6 +283,119 @@ export async function handleSocialRoutes(
     }
 
     sendJson(res, 200, { ok: true, deleted: true, messageId });
+    return true;
+  }
+
+  const reportMatch = /^\/api\/leagues\/([^/]+)\/messages\/([^/]+)\/report$/.exec(pathname);
+  if (reportMatch && method === "POST") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const leagueId = decodeSegment(reportMatch[1], "leagueId");
+    const messageId = decodeSegment(reportMatch[2], "messageId");
+    const league = await requireMember(deps.store, leagueId, auth.uid);
+
+    const msg = await deps.store.getLeagueMessageById(league.leagueId, messageId);
+    if (!msg) {
+      throw new HttpError(404, "MESSAGE_NOT_FOUND", "League message not found.");
+    }
+    if (msg.authorUid === auth.uid) {
+      throw new HttpError(400, "CANNOT_REPORT_OWN_MESSAGE", "You cannot report your own message.");
+    }
+
+    const rawContentLen = req.headers["content-length"];
+    const hasBody =
+      (typeof rawContentLen === "string" && Number(rawContentLen) > 0) ||
+      Boolean(req.headers["transfer-encoding"]);
+    const body = hasBody ? await readJsonBody(req) : {};
+    let reason: string | null = null;
+    if (isPlainRecord(body) && typeof body.reason === "string") {
+      if (hasUnsafeControlChars(body.reason)) {
+        throw new HttpError(
+          400,
+          "INVALID_PAYLOAD",
+          "Report reason cannot contain control characters.",
+        );
+      }
+      const trimmed = body.reason.trim().slice(0, 280);
+      reason = trimmed.length > 0 ? trimmed : null;
+    }
+
+    const reportId = createHash("sha256")
+      .update(`${league.leagueId}\0${messageId}\0${auth.uid}`)
+      .digest("hex");
+    await deps.store.createMessageReport({
+      reportId,
+      leagueId: league.leagueId,
+      messageId,
+      authorUid: msg.authorUid,
+      reporterUid: auth.uid,
+      reason,
+      createdAt: deps.now().toISOString(),
+    });
+
+    sendJson(res, 200, { ok: true, reported: true, messageId });
+    return true;
+  }
+
+  if (pathname === "/api/me/blocked-users" && (method === "GET" || method === "POST")) {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    if (method === "GET") {
+      const blockedUsers = await deps.store.listBlockedUsers(auth.uid);
+      sendJson(res, 200, { blockedUsers });
+      return true;
+    }
+
+    const body = await readJsonBody(req);
+    if (!isPlainRecord(body) || typeof body.blockedUid !== "string") {
+      throw new HttpError(400, "INVALID_PAYLOAD", "blockedUid must be a non-empty string.");
+    }
+    const blockedUid = body.blockedUid.trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(blockedUid)) {
+      throw new HttpError(400, "INVALID_PAYLOAD", "Invalid blockedUid.");
+    }
+    if (blockedUid === auth.uid) {
+      throw new HttpError(400, "CANNOT_BLOCK_SELF", "You cannot mute or block yourself.");
+    }
+    const rawName = typeof body.displayName === "string" ? body.displayName.trim() : "";
+    const displayName =
+      rawName.length > 0 && !hasUnsafeControlChars(rawName) ? rawName.slice(0, 60) : "Manager";
+
+    const blockedUser = await deps.store.blockUser({
+      blockerUid: auth.uid,
+      blockedUid,
+      displayName,
+      blockedAt: deps.now().toISOString(),
+    });
+    sendJson(res, 200, { ok: true, blockedUser });
+    return true;
+  }
+
+  const unblockMatch = /^\/api\/me\/blocked-users\/([^/]+)$/.exec(pathname);
+  if (unblockMatch && method === "DELETE") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const blockedUid = decodeSegment(unblockMatch[1], "blockedUid");
+    if (blockedUid.length > 128) {
+      throw new HttpError(400, "INVALID_PARAMETER", "Invalid blockedUid.");
+    }
+    const unblocked = await deps.store.unblockUser(auth.uid, blockedUid);
+    sendJson(res, 200, { ok: true, unblocked, blockedUid });
     return true;
   }
 
