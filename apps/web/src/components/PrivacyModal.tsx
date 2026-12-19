@@ -17,7 +17,6 @@ export function PrivacyModal({
   onClose,
   isSignedIn,
   onPurgeAllData,
-  onResetDemo,
   onRequireSignIn,
   busy,
 }: PrivacyModalProps) {
@@ -134,12 +133,12 @@ export function PrivacyModal({
             >
               <div>
                 <strong style={{ fontSize: "0.88rem", color: "var(--broadcast-red)" }}>
-                  {isSignedIn ? "Erase All Personal Health Data" : "Demo Sandbox Storage"}
+                  {isSignedIn ? "Erase All Personal Health Data" : "Your Health Data"}
                 </strong>
                 <div className="small muted">
                   {isSignedIn
                     ? "Permanently deletes all your synced snapshots, workouts, connected gear links, and sync tokens."
-                    : "In Interactive Demo Mode, all stats live locally in your browser session and reset anytime."}
+                    : "Nothing is stored until you sign in. Once signed in, you can permanently erase your data here at any time."}
                 </div>
               </div>
               {isSignedIn ? (
@@ -156,16 +155,6 @@ export function PrivacyModal({
                 ) : null
               ) : (
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      onResetDemo();
-                      handleClose();
-                    }}
-                  >
-                    Reset Demo Data
-                  </button>
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"

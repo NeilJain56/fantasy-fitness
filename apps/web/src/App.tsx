@@ -895,9 +895,7 @@ export function App() {
   async function handleSignIn() {
     clearAlerts();
     if (!serverConfig?.authEnabled || !serverConfig.firebase) {
-      setBannerError(
-        "Google Sign-In is waiting for live environment configuration. You can test every matchup, Ally Flex lock, and workout feature right now in Interactive Demo Mode.",
-      );
+      setBannerError("Sign-in is temporarily unavailable. Please try again in a moment.");
       return;
     }
     setBusy(true);
@@ -919,7 +917,7 @@ export function App() {
   async function handleSignInApple() {
     clearAlerts();
     if (!serverConfig?.authEnabled || !serverConfig.firebase) {
-      setBannerError("Sign in with Apple is waiting for live environment configuration.");
+      setBannerError("Sign-in is temporarily unavailable. Please try again in a moment.");
       return;
     }
     setBusy(true);
@@ -2237,7 +2235,6 @@ export function App() {
   }
 
   const appUrl = serverConfig?.urls?.appUrl ?? "https://app.fantasyfitness.club";
-  const demoUrl = serverConfig?.urls?.demoUrl ?? "https://demo.fantasyfitness.club";
   const browserTimeZone =
     typeof Intl !== "undefined"
       ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
@@ -2311,8 +2308,6 @@ export function App() {
     return (
       <>
         <LoginView
-          demoUrl={demoUrl}
-          authEnabled={Boolean(serverConfig?.authEnabled && serverConfig.firebase)}
           busy={busy}
           bannerError={bannerError}
           authFallbackUrl={authFallbackUrl}
