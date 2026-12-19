@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   buildMemberWeekWindow,
   buildSeasonWeeks,
@@ -25,6 +26,7 @@ import {
   type AllyPickRecord,
   type ApplyIrOutcome,
   type AppStore,
+  type BlockedUserRecord,
   type CreateNextRulesetParams,
   type CreateRulesetOutcome,
   type DeleteUserDataResult,
@@ -40,6 +42,7 @@ import {
   type LeagueRulesetRecord,
   type LeagueSettingsPatch,
   type MemberPreferencesPatch,
+  type MessageReportRecord,
   type OAuthConnectionRecord,
   type OAuthProvider,
   type OAuthStateNonceRecord,
@@ -92,6 +95,24 @@ export class FirebaseAuthVerifier implements AuthVerifier {
       ...(typeof decoded.email === "string" ? { email: decoded.email } : {}),
       ...(typeof decoded.name === "string" ? { displayName: decoded.name } : {}),
     };
+  }
+
+  async deleteUser(uid: string): Promise<void> {
+    try {
+      await this.auth.deleteUser(uid);
+    } catch (err: unknown) {
+      const code =
+        typeof err === "object" &&
+        err !== null &&
+        "code" in err &&
+        typeof (err as { code: unknown }).code === "string"
+          ? (err as { code: string }).code
+          : "";
+      if (code === "auth/user-not-found") {
+        return;
+      }
+      throw err;
+    }
   }
 }
 
@@ -1280,5 +1301,136 @@ export class FirestoreAppStore implements AppStore {
     }
 
     return result;
+  }
+
+  async getLeagueMessageById(
+    leagueId: string,
+    messageId: string,
+  ): Promise<LeagueMessageRecord | null> {
+    const snap = await this.db.collection("leagueMessages").doc(messageId).get();
+    if (!snap.exists) {
+      return null;
+    }
+    const data = snap.data() as LeagueMessageRecord;
+    return data.leagueId === leagueId ? data : null;
+  }
+
+  async transferLeagueCommissioner(
+    leagueId: string,
+    nextCommissionerUid: string,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null> {
+    const leagueRef = this.db.collection("leagues").doc(leagueId);
+    return this.db.runTransaction<LeagueRecord | null>(async (tx) => {
+      const snap = await tx.get(leagueRef);
+      if (!snap.exists) {
+        return null;
+      }
+      const league = snap.data() as LeagueRecord;
+      if (!league.memberUids.includes(nextCommissionerUid)) {
+        return null;
+      }
+      tx.update(leagueRef, {
+        commissionerUid: nextCommissionerUid,
+        updatedAt: updatedAtIso,
+      });
+      return {
+        ...league,
+        commissionerUid: nextCommissionerUid,
+        updatedAt: updatedAtIso,
+      };
+    });
+  }
+
+  async deleteUserSocialData(
+    userId: string,
+  ): Promise<{ messagesDeleted: number; blocksDeleted: number }> {
+    const [msgSnap, blockerSnap, blockedSnap] = await Promise.all([
+      this.db.collection("leagueMessages").where("authorUid", "==", userId).get(),
+      this.db.collection("userBlocks").where("blockerUid", "==", userId).get(),
+      this.db.collection("userBlocks").where("blockedUid", "==", userId).get(),
+    ]);
+    const uniqueRefs = new Map<string, FirebaseFirestore.DocumentReference>();
+    for (const doc of msgSnap.docs) {
+      uniqueRefs.set(doc.ref.path, doc.ref);
+    }
+    const blockRefs = new Map<string, FirebaseFirestore.DocumentReference>();
+    for (const doc of [...blockerSnap.docs, ...blockedSnap.docs]) {
+      blockRefs.set(doc.ref.path, doc.ref);
+      uniqueRefs.set(doc.ref.path, doc.ref);
+    }
+    const refsToDelete = [...uniqueRefs.values()];
+    for (let i = 0; i < refsToDelete.length; i += FIRESTORE_BATCH_SAFE_LIMIT) {
+      const chunk = refsToDelete.slice(i, i + FIRESTORE_BATCH_SAFE_LIMIT);
+      const batch = this.db.batch();
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+    return {
+      messagesDeleted: msgSnap.docs.length,
+      blocksDeleted: blockRefs.size,
+    };
+  }
+
+  async createMessageReport(report: MessageReportRecord): Promise<void> {
+    await this.db
+      .collection("messageReports")
+      .doc(report.reportId)
+      .set(stripUndefined({ ...report }));
+  }
+
+  private userBlockDocId(blockerUid: string, blockedUid: string): string {
+    return createHash("sha256").update(`${blockerUid}\0${blockedUid}`).digest("hex");
+  }
+
+  async blockUser(params: {
+    blockerUid: string;
+    blockedUid: string;
+    displayName: string;
+    blockedAt: string;
+  }): Promise<BlockedUserRecord> {
+    const docId = this.userBlockDocId(params.blockerUid, params.blockedUid);
+    await this.db.collection("userBlocks").doc(docId).set({
+      blockerUid: params.blockerUid,
+      blockedUid: params.blockedUid,
+      displayName: params.displayName,
+      blockedAt: params.blockedAt,
+    });
+    return {
+      blockedUid: params.blockedUid,
+      displayName: params.displayName,
+      blockedAt: params.blockedAt,
+    };
+  }
+
+  async unblockUser(blockerUid: string, blockedUid: string): Promise<boolean> {
+    const docId = this.userBlockDocId(blockerUid, blockedUid);
+    const ref = this.db.collection("userBlocks").doc(docId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return false;
+    }
+    await ref.delete();
+    return true;
+  }
+
+  async listBlockedUsers(blockerUid: string): Promise<BlockedUserRecord[]> {
+    const snap = await this.db.collection("userBlocks").where("blockerUid", "==", blockerUid).get();
+    return snap.docs
+      .map((doc) => {
+        const d = doc.data() as {
+          blockedUid: string;
+          displayName: string;
+          blockedAt: string;
+        };
+        return {
+          blockedUid: d.blockedUid,
+          displayName: d.displayName,
+          blockedAt: d.blockedAt,
+        };
+      })
+      .sort((a, b) => b.blockedAt.localeCompare(a.blockedAt));
   }
 }

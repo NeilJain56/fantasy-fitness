@@ -25,6 +25,7 @@ export type RequestAuth =
 
 export interface AuthVerifier {
   verifyUserToken(idToken: string): Promise<AuthenticatedUser | null>;
+  deleteUser?(uid: string): Promise<void>;
 }
 
 export function extractBearerToken(authHeader: string | string[] | undefined): string | null {

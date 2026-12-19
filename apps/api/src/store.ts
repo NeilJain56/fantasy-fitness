@@ -254,6 +254,30 @@ export function resolveRulesetForWeek(
   return ordered.find((rec) => rec.effectiveFromWeek <= weekNumber) ?? ordered[ordered.length - 1];
 }
 
+export interface MessageReportRecord {
+  reportId: string;
+  leagueId: string;
+  messageId: string;
+  authorUid: string;
+  reporterUid: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface BlockedUserRecord {
+  blockedUid: string;
+  displayName: string;
+  blockedAt: string;
+}
+
+export interface DeleteUserAccountResult {
+  dataDeleted: DeleteUserDataResult;
+  leaguesDeleted: number;
+  leaguesExited: number;
+  messagesDeleted: number;
+  blocksDeleted: number;
+}
+
 export interface AppStore {
   upsertDailySnapshot(snapshot: DailyMetricSnapshot): Promise<void>;
   upsertWorkout(workout: WorkoutEvent): Promise<void>;
@@ -381,4 +405,20 @@ export interface AppStore {
     messageId: string;
     actorUid: string;
   }): Promise<"deleted" | "not_found" | "forbidden">;
+  getLeagueMessageById(leagueId: string, messageId: string): Promise<LeagueMessageRecord | null>;
+  transferLeagueCommissioner(
+    leagueId: string,
+    nextCommissionerUid: string,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null>;
+  deleteUserSocialData(userId: string): Promise<{ messagesDeleted: number; blocksDeleted: number }>;
+  createMessageReport(report: MessageReportRecord): Promise<void>;
+  blockUser(params: {
+    blockerUid: string;
+    blockedUid: string;
+    displayName: string;
+    blockedAt: string;
+  }): Promise<BlockedUserRecord>;
+  unblockUser(blockerUid: string, blockedUid: string): Promise<boolean>;
+  listBlockedUsers(blockerUid: string): Promise<BlockedUserRecord[]>;
 }

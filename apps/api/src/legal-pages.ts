@@ -62,7 +62,7 @@ export const TERMS_HTML = `<!doctype html>
 
       <h2>3. Your account</h2>
       <ul>
-        <li>You sign in with Google. Keep your account secure; you are responsible for activity under it.</li>
+        <li>You sign in with Google or Sign in with Apple. Keep your account secure; you are responsible for activity under it.</li>
         <li>You must be at least 13 years old, or the minimum age required to use online services in your country, whichever is higher.</li>
         <li>Give accurate information and use only one account.</li>
       </ul>
@@ -94,7 +94,104 @@ export const TERMS_HTML = `<!doctype html>
       <p>We may update these terms as the product evolves. If we make significant changes, we'll update the effective date above and let you know in the app. Continuing to use Fantasy Fitness after changes take effect means you accept the updated terms.</p>
 
       <h2>Back to Fantasy Fitness</h2>
-      <p><a href="https://app.fantasyfitness.club">Open Fantasy Fitness App &rarr;</a> &middot; <a href="https://fantasyfitness.club/privacy">Privacy Policy</a> &middot; <a href="https://fantasyfitness.club">fantasyfitness.club</a></p>
+      <p><a href="https://app.fantasyfitness.club">Open Fantasy Fitness App &rarr;</a> &middot; <a href="https://fantasyfitness.club/privacy">Privacy Policy</a> &middot; <a href="https://fantasyfitness.club/support">Support</a> &middot; <a href="https://fantasyfitness.club">fantasyfitness.club</a></p>
+    </main>
+  </body>
+</html>`;
+
+export const SUPPORT_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Support &amp; Account Deletion — Fantasy Fitness</title>
+    <style>
+      :root { color-scheme: light; }
+      body {
+        margin: 0;
+        background: #f5f5f5;
+        color: #15171a;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.55;
+      }
+      header {
+        background: #15171a;
+        color: #ffffff;
+        padding: 16px 24px;
+        border-bottom: 3px solid #cc0000;
+      }
+      header strong { font-size: 16px; letter-spacing: 0.04em; text-transform: uppercase; }
+      main {
+        max-width: 760px;
+        margin: 24px auto;
+        background: #ffffff;
+        border: 1px solid #d9dce0;
+        border-radius: 6px;
+        padding: 28px;
+      }
+      h1 { margin: 0 0 8px; font-size: 26px; }
+      h2 { margin: 24px 0 8px; font-size: 18px; border-bottom: 1px solid #e6e8ec; padding-bottom: 4px; }
+      p, li { font-size: 15px; color: #2b2f36; }
+      .meta { font-size: 13px; color: #5c6370; margin-bottom: 20px; }
+      .callout {
+        background: #f8f9fb;
+        border: 1px solid #d9dce0;
+        border-left: 4px solid #cc0000;
+        border-radius: 4px;
+        padding: 14px 16px;
+        margin: 14px 0;
+      }
+      code {
+        background: #f1f3f6;
+        padding: 2px 5px;
+        border-radius: 3px;
+        font-size: 13px;
+      }
+      a { color: #cc0000; text-decoration: none; font-weight: 600; }
+      a:hover { text-decoration: underline; }
+      @media (max-width: 640px) { main { margin: 12px; padding: 20px; } }
+    </style>
+  </head>
+  <body>
+    <header><strong>Fantasy Fitness</strong></header>
+    <main>
+      <h1>Support &amp; Help Center</h1>
+      <p class="meta">Need help with watch syncing, leagues, or account deletion? Reach us anytime at <a href="mailto:support@fantasyfitness.club">support@fantasyfitness.club</a>.</p>
+
+      <h2>1. Connecting Your Watch (4 Supported Watches)</h2>
+      <p>Fantasy Fitness reads activity data once a day (and whenever you tap <strong>Check Data Pull</strong>) through <strong>Apple Health</strong> on iOS and <strong>Health Connect</strong> on Android. We never write to your health store and never allow manual entry or file uploads.</p>
+      <ul>
+        <li><strong>Apple Watch (iOS):</strong> Select Apple Watch, tap Connect, and allow read-only access in Apple Health.</li>
+        <li><strong>Garmin (iOS or Android):</strong> Open Garmin Connect once, turn on sharing to Apple Health or Health Connect, then tap Connect Garmin.</li>
+        <li><strong>Pixel Watch (Android):</strong> Ensure your Pixel Watch companion app syncs to Health Connect, then tap Connect Pixel Watch.</li>
+        <li><strong>WHOOP (iOS or Android):</strong> Open the WHOOP app, enable sharing to Apple Health or Health Connect (keep Steps enabled if you want step scoring alongside sleep and workouts), then tap Connect WHOOP.</li>
+      </ul>
+
+      <h2>2. Seeing &ldquo;0 Records Found&rdquo;?</h2>
+      <ul>
+        <li>Open your watch&rsquo;s companion app so today&rsquo;s metrics finish syncing into Apple Health or Health Connect.</li>
+        <li>Confirm read permissions are turned on in <strong>iOS Settings &rarr; Privacy &amp; Security &rarr; Health</strong> or <strong>Android Health Connect &rarr; App permissions</strong>.</li>
+        <li>Return to Fantasy Fitness and tap <strong>Check Data Pull</strong>.</li>
+      </ul>
+
+      <h2 id="delete-account">3. Delete Your Health Data or Account</h2>
+      <div class="callout">
+        <p style="margin: 0 0 8px;"><strong>Delete your account anytime (no email required):</strong></p>
+        <ol style="margin: 0; padding-left: 20px;">
+          <li>Open the Fantasy Fitness mobile app (or sign in on the web at <a href="https://app.fantasyfitness.club/?tab=settings">app.fantasyfitness.club/?tab=settings</a>).</li>
+          <li>Go to <strong>Settings &rarr; Account &amp; Privacy</strong>.</li>
+          <li>To erase only synced health metrics, tap <strong>Privacy &amp; Data Control &rarr; Delete All My Health Data</strong> (calls <code>DELETE /api/me/data</code>).</li>
+          <li>To permanently delete your account, leagues, messages, tokens, health data, and sign-in record, select <strong>Delete Account</strong>, type <code>DELETE ACCOUNT</code>, and confirm (calls <code>DELETE /api/me/account</code>).</li>
+        </ol>
+      </div>
+      <p>If you cannot access your account, email <a href="mailto:support@fantasyfitness.club">support@fantasyfitness.club</a> from your sign-in address and we will complete permanent deletion within 7 days.</p>
+
+      <h2>4. League Chat Moderation &amp; Safety</h2>
+      <p>You can <strong>Report</strong> an inappropriate message or <strong>Mute</strong> any manager directly inside Locker Room Chat. Manage or unmute blocked managers anytime under <strong>Settings &rarr; Account &amp; Privacy</strong>.</p>
+
+      <h2>Links</h2>
+      <p><a href="https://app.fantasyfitness.club">Open Web Scoreboard &rarr;</a> &middot; <a href="https://fantasyfitness.club/privacy">Privacy Policy</a> &middot; <a href="https://fantasyfitness.club/terms">Terms of Service</a> &middot; <a href="https://fantasyfitness.club">fantasyfitness.club</a></p>
     </main>
   </body>
 </html>`;

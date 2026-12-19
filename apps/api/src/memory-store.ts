@@ -20,6 +20,7 @@ import {
   type AllyPickRecord,
   type ApplyIrOutcome,
   type AppStore,
+  type BlockedUserRecord,
   type CreateNextRulesetParams,
   type CreateRulesetOutcome,
   type DeleteUserDataResult,
@@ -35,6 +36,7 @@ import {
   type LeagueRulesetRecord,
   type LeagueSettingsPatch,
   type MemberPreferencesPatch,
+  type MessageReportRecord,
   type OAuthConnectionRecord,
   type OAuthProvider,
   type OAuthStateNonceRecord,
@@ -107,6 +109,11 @@ export class InMemoryAppStore implements AppStore {
   private readonly allyPicksById = new Map<string, AllyPickRecord>();
   private readonly matchupsById = new Map<string, StoredMatchupRecord>();
   private readonly messagesById = new Map<string, LeagueMessageRecord>();
+  private readonly messageReportsById = new Map<string, MessageReportRecord>();
+  private readonly userBlocks = new Map<
+    string,
+    { blockerUid: string; blockedUid: string; displayName: string; blockedAt: string }
+  >();
   private readonly oauthConnectionsById = new Map<string, OAuthConnectionRecord>();
   private readonly oauthNoncesById = new Map<string, OAuthStateNonceRecord>();
 
@@ -1085,5 +1092,89 @@ export class InMemoryAppStore implements AppStore {
     }
     this.messagesById.delete(params.messageId);
     return "deleted";
+  }
+
+  async getLeagueMessageById(
+    leagueId: string,
+    messageId: string,
+  ): Promise<LeagueMessageRecord | null> {
+    const msg = this.messagesById.get(messageId);
+    if (!msg || msg.leagueId !== leagueId) {
+      return null;
+    }
+    return cloneMessage(msg);
+  }
+
+  async transferLeagueCommissioner(
+    leagueId: string,
+    nextCommissionerUid: string,
+    updatedAtIso: string,
+  ): Promise<LeagueRecord | null> {
+    const league = this.leagues.get(leagueId);
+    if (!league?.memberUids.includes(nextCommissionerUid)) {
+      return null;
+    }
+    league.commissionerUid = nextCommissionerUid;
+    league.updatedAt = updatedAtIso;
+    return cloneLeague(league);
+  }
+
+  async deleteUserSocialData(
+    userId: string,
+  ): Promise<{ messagesDeleted: number; blocksDeleted: number }> {
+    let messagesDeleted = 0;
+    for (const [messageId, msg] of this.messagesById.entries()) {
+      if (msg.authorUid === userId) {
+        this.messagesById.delete(messageId);
+        messagesDeleted += 1;
+      }
+    }
+    let blocksDeleted = 0;
+    for (const [key, rec] of this.userBlocks.entries()) {
+      if (rec.blockerUid === userId || rec.blockedUid === userId) {
+        this.userBlocks.delete(key);
+        blocksDeleted += 1;
+      }
+    }
+    return { messagesDeleted, blocksDeleted };
+  }
+
+  async createMessageReport(report: MessageReportRecord): Promise<void> {
+    this.messageReportsById.set(report.reportId, { ...report });
+  }
+
+  async blockUser(params: {
+    blockerUid: string;
+    blockedUid: string;
+    displayName: string;
+    blockedAt: string;
+  }): Promise<BlockedUserRecord> {
+    const key = `${params.blockerUid}\0${params.blockedUid}`;
+    this.userBlocks.set(key, { ...params });
+    return {
+      blockedUid: params.blockedUid,
+      displayName: params.displayName,
+      blockedAt: params.blockedAt,
+    };
+  }
+
+  async unblockUser(blockerUid: string, blockedUid: string): Promise<boolean> {
+    const key = `${blockerUid}\0${blockedUid}`;
+    return this.userBlocks.delete(key);
+  }
+
+  async listBlockedUsers(blockerUid: string): Promise<BlockedUserRecord[]> {
+    const rows: BlockedUserRecord[] = [];
+    for (const rec of this.userBlocks.values()) {
+      if (rec.blockerUid === blockerUid) {
+        rows.push({
+          blockedUid: rec.blockedUid,
+          displayName: rec.displayName,
+          blockedAt: rec.blockedAt,
+        });
+      }
+    }
+    rows.sort((a, b) => b.blockedAt.localeCompare(a.blockedAt));
+    return rows;
   }
 }
