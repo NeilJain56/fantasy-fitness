@@ -55,6 +55,7 @@ import {
   lockLeagueSchedule,
   mintInvite,
   postLeagueMessage,
+  postMockWatchSync,
   previewLeagueInvite,
   publishNextRuleset,
   purgeAllMyHealthData,
@@ -95,6 +96,7 @@ import {
   signInWithGoogle,
   signOutGoogle,
 } from "./lib/firebase.js";
+import { setMockWatchHandler } from "./lib/mock-watch.js";
 import {
   buildJoinShareUrl,
   extractJoinCodeFromSearch,
@@ -1010,6 +1012,54 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setBusy(false);
     }
   }
+
+  async function handleMockWatchSync(): Promise<void> {
+    if (!session) {
+      void handleSignIn();
+      return;
+    }
+    const activeSession = session;
+    clearAlerts();
+    setBusy(true);
+    try {
+      const tz =
+        typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
+          : "America/Los_Angeles";
+      const nextSync = await runWithFreshToken(activeSession, async (tok) => {
+        await postMockWatchSync(tok, { timeZone: tz });
+        const status = await fetchMySyncStatus(tok);
+        await loadPersonalMetricsWindow(tok, tz, () => false);
+        return status;
+      });
+      setSyncStatus(nextSync);
+      if (isLiveAuthenticated) {
+        await refreshLiveWorkspace(
+          activeSession,
+          activeLeagueId,
+          selectedWeek,
+          includeProvisionalRef.current,
+        );
+      }
+      setBannerSuccess("Sample watch data loaded (testing only).");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not load sample watch data.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const mockWatchHandlerRef = useRef(handleMockWatchSync);
+  mockWatchHandlerRef.current = handleMockWatchSync;
+  const mockWatchEnabled = Boolean(serverConfig?.features.mockWatch) && Boolean(session);
+  useEffect(() => {
+    if (!mockWatchEnabled) {
+      setMockWatchHandler(null);
+      return;
+    }
+    setMockWatchHandler(() => mockWatchHandlerRef.current());
+    return () => setMockWatchHandler(null);
+  }, [mockWatchEnabled]);
 
   async function handleConnectNativeWatch(): Promise<void> {
     if (!session) {

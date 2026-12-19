@@ -4,9 +4,12 @@ import {
   AppleHealthKitConnector,
   assertCleanObjectKeys,
   buildAppleShortcutTemplate,
+  buildDailySnapshotKey,
   buildHealthAutoExportGuide,
   buildWorkoutKey,
   ConnectorValidationError,
+  type DemoArchetype,
+  generateDeterministicDemoWeek,
   HealthConnectConnector,
   hashSecretToken,
   type NormalizedPayload,
@@ -44,6 +47,8 @@ const simulatorConnector = new SimulatorConnector();
 const USER_ALLOWED_CONNECTORS: Record<string, WearableConnector> = {
   simulator: simulatorConnector,
 };
+
+const MOCK_WATCH_ARCHETYPES = new Set(["runner", "sleeper", "balanced", "lifter"]);
 
 const WEARABLE_ONLY_SOURCES = new Set([
   "apple_healthkit",
@@ -301,6 +306,8 @@ export interface IngestRouteDeps {
   store: AppStore;
   authVerifier?: AuthVerifier | undefined;
   now: () => Date;
+  /** Staging/local only: enables POST /api/dev/mock-watch-sync (ENABLE_MOCK_WATCH=true). */
+  mockWatchEnabled?: boolean | undefined;
 }
 
 export async function handleIngestRoutes(
@@ -623,6 +630,82 @@ export async function handleIngestRoutes(
       "WEBHOOK_RETIRED",
       "Direct webhook and shortcut ingestion is retired. Sync via the Fantasy Fitness iOS or Android mobile app.",
     );
+  }
+
+  if (pathname === "/api/dev/mock-watch-sync" && method === "POST") {
+    if (deps.mockWatchEnabled !== true) {
+      throw new HttpError(404, "NOT_FOUND", "Not Found");
+    }
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+    const body = await readJsonBody(req);
+    const input = isPlainRecord(body) ? body : {};
+
+    const archetype = input.archetype ?? "balanced";
+    if (!MOCK_WATCH_ARCHETYPES.has(archetype as string)) {
+      throw new HttpError(
+        400,
+        "INVALID_PAYLOAD",
+        "archetype must be one of runner, sleeper, balanced, lifter.",
+      );
+    }
+    const timeZone = input.timeZone ?? "UTC";
+    if (typeof timeZone !== "string" || !isValidTimeZone(timeZone)) {
+      throw new HttpError(400, "INVALID_TIMEZONE", "Invalid IANA timezone.");
+    }
+    const source = input.source === "health_connect" ? "health_connect" : "apple_healthkit";
+
+    // Last 14 completed local days (ending yesterday) so nothing is in the future.
+    const today = getLocalDateInTimeZone(deps.now().toISOString(), timeZone);
+    const localDates: string[] = [];
+    for (let offset = 14; offset >= 1; offset -= 1) {
+      localDates.push(addCalendarDays(today, -offset));
+    }
+
+    const generated = generateDeterministicDemoWeek({
+      userId: auth.uid,
+      localDates,
+      timeZone,
+      archetype: archetype as DemoArchetype,
+    });
+    const normalized: NormalizedPayload = {
+      source,
+      provenance: "watch",
+      snapshots: generated.snapshots.map((snap) => ({
+        ...snap,
+        source,
+        provenance: "watch",
+        idempotencyKey: buildDailySnapshotKey(auth.uid, source, snap.localDate),
+      })),
+      workouts: generated.workouts.map((workout) => {
+        const externalId = workout.externalId.replace(/^sim-/, "mock-");
+        return {
+          ...workout,
+          source,
+          provenance: "watch",
+          externalId,
+          idempotencyKey: buildWorkoutKey(auth.uid, source, externalId),
+        };
+      }),
+    };
+    const result = await applyNormalizedIngest({
+      store: deps.store,
+      auth,
+      normalized,
+      now: deps.now,
+    });
+    sendJson(res, 200, {
+      ok: true,
+      mock: true,
+      source,
+      snapshotsUpserted: result.snapshotsUpserted,
+      workoutsUpserted: result.workoutsUpserted,
+    });
+    return true;
   }
 
   if (pathname === "/api/ingest/metrics" && method === "POST") {

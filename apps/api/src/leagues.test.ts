@@ -911,6 +911,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         appleWatchShortcuts: false,
         appleShortcutUrl: null,
         oauth: { strava: false, fitbit: false },
+        mockWatch: false,
         mobileApps: { iosAppUrl: null, androidAppUrl: null },
       },
     });
@@ -937,6 +938,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         appleWatchShortcuts: false,
         appleShortcutUrl: null,
         oauth: { strava: false, fitbit: false },
+        mockWatch: false,
         mobileApps: { iosAppUrl: null, androidAppUrl: null },
       },
     });
