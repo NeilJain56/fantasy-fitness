@@ -514,13 +514,15 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     try {
       const [res, blockedRes] = await Promise.all([
         listLeagueMessages(token, leagueId, { limit: 60 }),
-        listBlockedUsers(token).catch(() => ({ blockedUsers: [] as BlockedUserRecord[] })),
+        listBlockedUsers(token).catch(() => null),
       ]);
       const ordered = [...res.messages].sort((a, b) =>
         a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0,
       );
       setLiveChatMessages(ordered);
-      setBlockedUsers(blockedRes.blockedUsers);
+      if (blockedRes !== null) {
+        setBlockedUsers(blockedRes.blockedUsers);
+      }
     } catch {
       setLiveChatMessages([]);
     } finally {
@@ -1862,7 +1864,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
-  async function handleReportChatMessage(messageId: string): Promise<void> {
+  async function handleReportChatMessage(messageId: string): Promise<boolean> {
     clearAlerts();
     setBusy(true);
     try {
@@ -1872,8 +1874,10 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         setLiveChatMessages((prev) => prev.filter((m) => m.messageId !== messageId));
       }
       setBannerSuccess("Message reported and hidden from your feed.");
+      return true;
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Could not report message.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1912,8 +1916,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       if (isLiveAuthenticated && session) {
         const token = await session.getToken();
         await unblockUser(token, blockedUid);
-        const refreshed = await listLeagueMessages(token, activeLeagueId);
-        setLiveChatMessages(refreshed.messages);
+        await loadLeagueChat(token, activeLeagueId);
       }
       setBlockedUsers((prev) => prev.filter((u) => u.blockedUid !== blockedUid));
       setBannerSuccess("Manager unmuted.");
@@ -1935,13 +1938,25 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       const token = await session.getToken();
       await deleteMyAccount(token);
       await clearAllNativeWatchPrefs().catch(() => undefined);
+      setNativeWatchState((prev) => ({
+        ...prev,
+        connected: false,
+        lastSyncedAt: null,
+        permissionDenied: false,
+        syncing: false,
+      }));
       setBlockedUsers([]);
       setLiveLeagues([]);
       setLiveDetail(null);
       setLiveMatchups(null);
       setLiveStandings(null);
+      setLiveInvites([]);
+      setLiveAllyPicks({});
       setLiveChatMessages([]);
       setSyncStatus(null);
+      setWorkspaceError(null);
+      setActiveLeagueId("lg_demo");
+      setSelectedWeek(3);
       if (serverConfig?.firebase) {
         await signOutGoogle(serverConfig.firebase).catch(() => undefined);
       }

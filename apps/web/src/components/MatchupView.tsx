@@ -73,7 +73,7 @@ interface MatchupViewProps {
   onPostChatMessage: (body: string, weekNumber?: number) => Promise<boolean>;
   onToggleChatReaction: (messageId: string, emoji: AllowedMessageReaction) => Promise<void>;
   onDeleteChatMessage: (messageId: string) => Promise<void>;
-  onReportChatMessage?: ((messageId: string) => Promise<void>) | undefined;
+  onReportChatMessage?: ((messageId: string) => Promise<boolean>) | undefined;
   onMuteChatAuthor?: ((authorUid: string, authorName: string) => Promise<void>) | undefined;
   busy: boolean;
   readOnlyViewer?: boolean | undefined;

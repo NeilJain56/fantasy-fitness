@@ -285,6 +285,7 @@ export function SettingsView({
                       type="text"
                       className="input"
                       style={{ flex: "1 1 200px" }}
+                      disabled={busy}
                       value={deleteConfirmText}
                       onChange={(e) => setDeleteConfirmText(e.target.value)}
                       placeholder="DELETE ACCOUNT"
@@ -308,6 +309,7 @@ export function SettingsView({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
+                      disabled={busy}
                       onClick={() => {
                         setDeleteStepOpen(false);
                         setDeleteConfirmText("");

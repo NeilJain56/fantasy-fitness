@@ -22,7 +22,7 @@ interface LeagueChatCardProps {
   onPostMessage: (body: string, weekNumber?: number) => Promise<boolean>;
   onToggleReaction: (messageId: string, emoji: AllowedMessageReaction) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
-  onReportMessage?: ((messageId: string) => Promise<void>) | undefined;
+  onReportMessage?: ((messageId: string) => Promise<boolean>) | undefined;
   onMuteAuthor?: ((authorUid: string, authorName: string) => Promise<void>) | undefined;
   readOnlyViewer?: boolean | undefined;
 }
@@ -226,7 +226,8 @@ export function LeagueChatCard({
                         title="Report message"
                         disabled={busy}
                         onClick={() => {
-                          void onReportMessage(msg.messageId).then(() => {
+                          void onReportMessage(msg.messageId).then((ok) => {
+                            if (!ok) return;
                             setReportedIds((prev) => {
                               const next = new Set(prev);
                               next.add(msg.messageId);
