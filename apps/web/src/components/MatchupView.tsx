@@ -73,6 +73,8 @@ interface MatchupViewProps {
   onPostChatMessage: (body: string, weekNumber?: number) => Promise<boolean>;
   onToggleChatReaction: (messageId: string, emoji: AllowedMessageReaction) => Promise<void>;
   onDeleteChatMessage: (messageId: string) => Promise<void>;
+  onReportChatMessage?: ((messageId: string) => Promise<void>) | undefined;
+  onMuteChatAuthor?: ((authorUid: string, authorName: string) => Promise<void>) | undefined;
   busy: boolean;
   readOnlyViewer?: boolean | undefined;
   mobileApps?:
@@ -172,6 +174,8 @@ export function MatchupView({
   onPostChatMessage,
   onToggleChatReaction,
   onDeleteChatMessage,
+  onReportChatMessage,
+  onMuteChatAuthor,
   busy,
   readOnlyViewer = false,
   mobileApps,
@@ -500,6 +504,8 @@ export function MatchupView({
       onPostMessage={onPostChatMessage}
       onToggleReaction={onToggleChatReaction}
       onDeleteMessage={onDeleteChatMessage}
+      onReportMessage={onReportChatMessage}
+      onMuteAuthor={onMuteChatAuthor}
       readOnlyViewer={readOnlyViewer}
     />
   );

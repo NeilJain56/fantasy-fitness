@@ -32,9 +32,11 @@ import { StandingsView } from "./components/StandingsView.js";
 import { SyncOnboardingView } from "./components/SyncOnboardingView.js";
 import {
   ApiClientError,
+  blockUser,
   createPrivateLeague,
   deleteLeague,
   deleteLeagueMessage,
+  deleteMyAccount,
   dropLeagueMember,
   fetchIrPreview,
   fetchLeagueDetail,
@@ -45,6 +47,7 @@ import {
   getMyMetrics,
   joinPrivateLeague,
   leaveLeague,
+  listBlockedUsers,
   listInvites,
   listLeagueMessages,
   listMyLeagues,
@@ -55,11 +58,13 @@ import {
   previewLeagueInvite,
   publishNextRuleset,
   purgeAllMyHealthData,
+  reportLeagueMessage,
   revokeInvite,
   revokeSyncToken,
   saveAllyPick,
   toggleLeagueMessageReaction,
   triggerIrPass,
+  unblockUser,
   updateLeagueSettings,
   updateMemberSelfPreferences,
   updateMyTeamName,
@@ -122,6 +127,7 @@ import {
 import type {
   AllowedMessageReaction,
   AppTab,
+  BlockedUserRecord,
   InvitePreviewResponse,
   InviteSummary,
   IrPreviewResponse,
@@ -222,15 +228,34 @@ export interface AppProps {
   platformOverride?: NativePlatformName | undefined;
 }
 
+const DEMO_MOBILE_TABS: { id: AppTab; label: string; mobileLabel: string }[] = [
+  { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
+  { id: "ally-sync", label: "Roster & Sync", mobileLabel: "Roster" },
+  { id: "standings", label: "Standings", mobileLabel: "Standings" },
+  { id: "leagues", label: "League", mobileLabel: "League" },
+  { id: "settings", label: "Settings", mobileLabel: "Settings" },
+];
+
 export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
-  const isNative = isNativeOverride ?? isNativeApp();
-  const activePlatform = platformOverride ?? getNativePlatform();
+  const localhostPlatformParam: NativePlatformName | null = (() => {
+    if (typeof window === "undefined" || isNativeOverride !== undefined) return null;
+    const host = window.location.hostname.trim().toLowerCase();
+    if (host !== "localhost" && host !== "127.0.0.1") return null;
+    try {
+      const p = new URLSearchParams(window.location.search).get("platform")?.trim().toLowerCase();
+      return p === "ios" || p === "android" ? p : null;
+    } catch {
+      return null;
+    }
+  })();
+  const isNative = isNativeOverride ?? (localhostPlatformParam !== null ? true : isNativeApp());
+  const activePlatform = platformOverride ?? localhostPlatformParam ?? getNativePlatform();
   const [serverConfig, setServerConfig] = useState<PublicServerConfig | null>(null);
   const isDemoHost = isDemoHostLocation(
     typeof window !== "undefined" ? window.location.hostname : "",
     typeof window !== "undefined" ? window.location.search : "",
     serverConfig?.hostMode,
-    { isNative },
+    { isNative: isNativeOverride ?? isNativeApp() },
   );
   const isWebViewer = !isNative && !isDemoHost;
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
@@ -244,7 +269,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     if (
       !isNative ||
       isDemoHostLocation(window.location.hostname, window.location.search, undefined, {
-        isNative,
+        isNative: isNativeOverride ?? isNativeApp(),
       })
     ) {
       return "matchup";
@@ -259,7 +284,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncVerificationStatus | null>(null);
   const [selectedWatchBrand, setSelectedWatchBrandState] = useState<WatchBrandId>(() =>
-    getNativePlatform() === "android" ? "pixel_watch" : "apple_watch",
+    activePlatform === "android" ? "pixel_watch" : "apple_watch",
   );
   const [awaitingOnboardingContinue, setAwaitingOnboardingContinue] = useState<boolean>(false);
   const [pullCheckResult, setPullCheckResult] = useState<{
@@ -277,6 +302,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [liveStandings, setLiveStandings] = useState<StandingsResponse | null>(null);
   const [liveInvites, setLiveInvites] = useState<InviteSummary[]>([]);
   const [liveChatMessages, setLiveChatMessages] = useState<LeagueMessageRecord[]>([]);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUserRecord[]>([]);
   const [chatLoading, setChatLoading] = useState<boolean>(false);
   const [chatWeekFilter, setChatWeekFilter] = useState<"week" | "all">("week");
   const [liveAllyPicks, setLiveAllyPicks] = useState<
@@ -486,11 +512,15 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const loadLeagueChat = useCallback(async (token: string, leagueId: string) => {
     setChatLoading(true);
     try {
-      const res = await listLeagueMessages(token, leagueId, { limit: 60 });
+      const [res, blockedRes] = await Promise.all([
+        listLeagueMessages(token, leagueId, { limit: 60 }),
+        listBlockedUsers(token).catch(() => ({ blockedUsers: [] as BlockedUserRecord[] })),
+      ]);
       const ordered = [...res.messages].sort((a, b) =>
         a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0,
       );
       setLiveChatMessages(ordered);
+      setBlockedUsers(blockedRes.blockedUsers);
     } catch {
       setLiveChatMessages([]);
     } finally {
@@ -1250,6 +1280,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setSession(null);
       setDemoOptIn(false);
       setSyncStatus(null);
+      setBlockedUsers([]);
       setWorkspaceError(null);
       setActiveLeagueId("lg_demo");
       setSelectedWeek(3);
@@ -1831,6 +1862,100 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
+  async function handleReportChatMessage(messageId: string): Promise<void> {
+    clearAlerts();
+    setBusy(true);
+    try {
+      if (isLiveAuthenticated && session) {
+        const token = await session.getToken();
+        await reportLeagueMessage(token, activeLeagueId, messageId);
+        setLiveChatMessages((prev) => prev.filter((m) => m.messageId !== messageId));
+      }
+      setBannerSuccess("Message reported and hidden from your feed.");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not report message.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleMuteChatAuthor(authorUid: string, authorName: string): Promise<void> {
+    clearAlerts();
+    setBusy(true);
+    try {
+      if (isLiveAuthenticated && session) {
+        const token = await session.getToken();
+        const res = await blockUser(token, authorUid, authorName);
+        setBlockedUsers((prev) => [
+          res.blockedUser,
+          ...prev.filter((u) => u.blockedUid !== authorUid),
+        ]);
+        setLiveChatMessages((prev) => prev.filter((m) => m.authorUid !== authorUid));
+      } else {
+        setBlockedUsers((prev) => [
+          { blockedUid: authorUid, displayName: authorName, blockedAt: new Date().toISOString() },
+          ...prev.filter((u) => u.blockedUid !== authorUid),
+        ]);
+      }
+      setBannerSuccess(`Muted ${authorName}. Manage muted managers in Settings.`);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not mute manager.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUnmuteUser(blockedUid: string): Promise<void> {
+    clearAlerts();
+    setBusy(true);
+    try {
+      if (isLiveAuthenticated && session) {
+        const token = await session.getToken();
+        await unblockUser(token, blockedUid);
+        const refreshed = await listLeagueMessages(token, activeLeagueId);
+        setLiveChatMessages(refreshed.messages);
+      }
+      setBlockedUsers((prev) => prev.filter((u) => u.blockedUid !== blockedUid));
+      setBannerSuccess("Manager unmuted.");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not unmute manager.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteAccount(): Promise<boolean> {
+    if (!session) {
+      setBannerError("Sign in on your account to delete it.");
+      return false;
+    }
+    clearAlerts();
+    setBusy(true);
+    try {
+      const token = await session.getToken();
+      await deleteMyAccount(token);
+      await clearAllNativeWatchPrefs().catch(() => undefined);
+      setBlockedUsers([]);
+      setLiveLeagues([]);
+      setLiveDetail(null);
+      setLiveMatchups(null);
+      setLiveStandings(null);
+      setLiveChatMessages([]);
+      setSyncStatus(null);
+      if (serverConfig?.firebase) {
+        await signOutGoogle(serverConfig.firebase).catch(() => undefined);
+      }
+      setSession(null);
+      setBannerSuccess("Your account and all personal data have been permanently deleted.");
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not delete account.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleCheckDataPull(): Promise<void> {
     if (!session) {
       return;
@@ -2086,7 +2211,13 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const isProdApp = !isDemoHost;
   const hasProdLeague =
     isProdApp && session !== null && liveDetail !== null && liveLeagues.length > 0;
-  const visibleTabs = isDemoHost ? DEMO_TABS : isWebViewer ? WEB_VIEWER_TABS : PROD_TABS;
+  const visibleTabs = isDemoHost
+    ? isNative
+      ? DEMO_MOBILE_TABS
+      : DEMO_TABS
+    : isWebViewer
+      ? WEB_VIEWER_TABS
+      : PROD_TABS;
 
   const brandSubText = !authSettled
     ? "Loading..."
@@ -2968,7 +3099,13 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onUpdateMyTeamName={handleUpdateMyTeamName}
             onMintAndCopyInvite={handleMintAndCopyInvite}
             onLockSchedule={handleLockSchedule}
-            chatMessages={isLiveAuthenticated ? liveChatMessages : getDemoMessages(demoState)}
+            chatMessages={
+              isLiveAuthenticated
+                ? liveChatMessages
+                : getDemoMessages(demoState).filter(
+                    (m) => !blockedUsers.some((b) => b.blockedUid === m.authorUid),
+                  )
+            }
             chatLoading={chatLoading}
             chatWeekFilter={chatWeekFilter}
             onChangeChatWeekFilter={setChatWeekFilter}
@@ -2976,6 +3113,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onPostChatMessage={handlePostChatMessage}
             onToggleChatReaction={handleToggleChatReaction}
             onDeleteChatMessage={handleDeleteChatMessage}
+            onReportChatMessage={handleReportChatMessage}
+            onMuteChatAuthor={handleMuteChatAuthor}
             busy={busy}
             readOnlyViewer={isWebViewer}
             mobileApps={serverConfig?.features.mobileApps}
@@ -3068,9 +3207,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           />
         ) : null}
 
-        {activeTab === "settings" && isProdApp && session ? (
+        {activeTab === "settings" && ((isProdApp && session) || (isDemoHost && isNative)) ? (
           <SettingsView
-            displayName={session.displayName}
+            displayName={session?.displayName ?? "Demo Manager"}
             timezone={activeSyncTimeZone}
             syncStatus={syncStatus}
             selectedBrand={selectedWatchBrand}
@@ -3086,6 +3225,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
             onCheckDataPull={handleCheckDataPull}
             onSignOut={() => void handleSignOut()}
+            blockedUsers={blockedUsers}
+            onUnmuteUser={handleUnmuteUser}
+            onDeleteAccount={session ? handleDeleteAccount : undefined}
             busy={busy}
             isNativeOverride={isNative}
             platformOverride={activePlatform}

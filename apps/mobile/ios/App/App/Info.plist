@@ -57,12 +57,18 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>UISupportedInterfaceOrientations~ipad</key>
+	<key>CFBundleURLTypes</key>
 	<array>
-		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>club.fantasyfitness.app.deeplink</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>fantasyfitness</string>
+			</array>
+		</dict>
 	</array>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Fantasy Fitness reads your steps, sleep, workouts, heart rate, resting heart rate, exercise minutes, and VO2 Max to score your private league matchups automatically. We never write to Apple Health.</string>

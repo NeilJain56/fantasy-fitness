@@ -1,23 +1,39 @@
-# Mobile Release Guide (iOS TestFlight & Android Play Closed Testing)
+# Mobile Release Guide (iOS TestFlight / App Store & Android Play Store)
 
-Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capacitor 8** shell under `apps/mobile/` so Apple Watch (HealthKit), Pixel Watch (Health Connect), and Garmin (1-time bridge through Apple Health or Health Connect) sync automatically whenever users open the app.
+Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capacitor 8** shell under `apps/mobile/` so **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP** sync automatically once a day (plus anytime **Check Data Pull**) through **Apple Health** on iOS and **Health Connect** on Android.
 
 ## 1. Shell Architecture & Isolation
 
 - **App ID / Package Name:** `club.fantasyfitness.app`
+- **Target Device Family:** iPhone-only (`TARGETED_DEVICE_FAMILY = "1"`) on iOS; Android `minSdkVersion = 26`, `compileSdkVersion = 36`, `targetSdkVersion = 36`, `android:allowBackup="false"`, `rgcfaIncludeGoogle = true`.
+- **Deep Links:** `fantasyfitness://` registered in `Info.plist` (`CFBundleURLTypes`) and `AndroidManifest.xml` (`<intent-filter>`). Optional Universal Links / App Links served automatically by `apps/api` when `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` are configured.
+- **Branded Assets:** Generated via `python3 scripts/generate-mobile-assets.py` (opaque `1024×1024` RGB `AppIcon-512@2x.png`, obsidian `#121316` splashes, Android adaptive vectors/mipmaps, plus `apps/mobile/store-assets/play-store-icon-512x512.png` and `play-feature-graphic-1024x500.png`).
 - **Web Bundle:** `webDir: "../web/dist"` (run `bun run build` at the repo root before syncing)
-- **Workspace Isolation:** `apps/mobile/` is excluded from root `package.json` `"workspaces"` and `.gcloudignore` so Cloud Run container builds and Linux `ci.yml` stay lean and fast; `biome.json` excludes `apps/mobile/ios`, `apps/mobile/android`, and `apps/mobile/node_modules` while continuing to lint `apps/mobile/package.json` and `apps/mobile/capacitor.config.ts`.
-- **iOS Dependency Manager:** Swift Package Manager (`Package.swift` under `apps/mobile/ios/App/CapApp-SPM/` — no CocoaPods required; uses `swiftToolsVersion: "6.1"`, `symlink: true`, and `packageTraits: ["Google"]` to exclude the unused Facebook SDK — requires **Xcode 16.3+**).
-- **Android SDK Baseline:** `minSdkVersion = 26` (Health Connect requirement), `compileSdkVersion = 36`, `targetSdkVersion = 36`, `android:allowBackup="false"`, `rgcfaIncludeGoogle = true` (bundles Credential Manager & Google Sign-In runtime deps). Requires **Java 21**.
-- **Auth Ownership:** `skipNativeAuth: true` — the Capacitor plugin provides native Google/Apple credentials while the Firebase JS SDK (`apps/web/src/lib/firebase.ts`) owns the session via `signInWithCredential()`.
+- **Workspace Isolation:** `apps/mobile/` is excluded from root `package.json` `"workspaces"` and `.gcloudignore` so Cloud Run container builds and Linux `ci.yml` stay lean and fast.
+- **iOS Dependency Manager:** Swift Package Manager (`Package.swift` under `apps/mobile/ios/App/CapApp-SPM/` — `swiftToolsVersion: "6.1"`, `packageTraits: ["Google"]` excluding Facebook SDK — requires **Xcode 16.3+**).
+- **Auth Ownership:** `skipNativeAuth: true` — Capacitor provides native Google/Apple credentials while Firebase JS SDK (`apps/web/src/lib/firebase.ts`) owns the session via `signInWithCredential()`.
 - **Health Sync Permissions (Strictly Read-Only):**
   - **iOS (`App.entitlements` & `Info.plist`):** `com.apple.developer.healthkit = true`, `com.apple.developer.applesignin = ["Default"]`, `NSHealthShareUsageDescription` only (no write key, no clinical records).
-  - **Android (`AndroidManifest.xml`):** Only 6 Health Connect read permissions remain after merging (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`, `READ_VO2_MAX`). All 41 unused read/write permissions declared by `@capgo/capacitor-health` are stripped via `tools:node="remove"`.
-  - **Privacy Policy Rationale:** `@capgo/capacitor-health` provides `.PermissionsRationaleActivity` and `.ViewPermissionUsageActivity`, configured via `res/values/strings.xml` (`health_connect_privacy_policy_url = https://fantasyfitness.club/privacy`).
+  - **Android (`AndroidManifest.xml`):** Only 6 Health Connect read permissions remain after merging (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`, `READ_VO2_MAX`). All 41 unused read/write permissions are stripped via `tools:node="remove"`.
+  - **Privacy Policy Rationale:** `health_connect_privacy_policy_url = https://fantasyfitness.club/privacy`.
 
-## 2. Local Sync Workflow
+## 2. Store Submission Metadata & Required URLs (Ready to Paste)
 
-Prerequisites: Node 22+, Bun, **Java 21** (for Android Gradle builds), and **Xcode 16.3+** on macOS (for iOS Swift 6.1 SPM traits).
+| Field | Apple App Store / TestFlight | Google Play Store |
+| :--- | :--- | :--- |
+| **App Name** | `Fantasy Fitness` | `Fantasy Fitness` |
+| **Subtitle / Short Desc** | `Weekly Watch Fitness Leagues` | `Compete with friends in weekly head-to-head leagues powered by your watch.` |
+| **Category / Age Rating** | Health & Fitness (Secondary: Sports) · `12+` (private chat UGC; no real-money wagering) | Health & Fitness · IARC Teen / 13+ (Users Interact; no wagering) |
+| **Privacy Policy URL** | `https://fantasyfitness.club/privacy` | `https://fantasyfitness.club/privacy` |
+| **Support URL** | `https://fantasyfitness.club/support` | `https://fantasyfitness.club/support` |
+| **Terms URL** | `https://fantasyfitness.club/terms` | `https://fantasyfitness.club/terms` |
+| **Account Deletion URL** | In-app (`Settings → Account & Privacy → Delete Account`) | `https://fantasyfitness.club/support#delete-account` (links to web self-serve deletion) |
+| **Privacy Manifest / Data Safety** | `PrivacyInfo.xcprivacy`: `NSPrivacyTracking = false`; Health & Fitness, User ID, Name, Email = App Functionality (not tracking) | Encrypted in transit; not shared with third parties; self-serve Health Data Purge + Account Deletion |
+| **Reviewer Notes** | *"Free private friend-league game (no wagering, prizes, or IAP). Requests read-only Apple HealthKit access strictly for capped weekly matchup points (once-a-day pull + anytime Check Data Pull). Never writes to Apple Health. Includes Locker Room Chat Report/Mute controls and in-app Delete Health Data + Delete Account in Settings."* | Complete **Health Connect Console Declaration** for the 6 read scopes (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`, `READ_VO2_MAX`) + attach a short walkthrough video showing Connect Watch → Check Data Pull → Delete Account. |
+
+## 3. Local Sync Workflow
+
+Prerequisites: Node 22+, Bun, **Java 21** (Android), and **Xcode 16.3+** on macOS (iOS).
 
 ```bash
 # 1. Build the shared workspace and web bundle
@@ -30,49 +46,27 @@ npm ci
 npx cap sync
 ```
 
-## 3. iOS App Store Connect & TestFlight Setup (One-Time)
+## 4. iOS App Store Connect & TestFlight Setup (One-Time)
 
-1. **Apple Developer Portal:**
-   - Register App ID `club.fantasyfitness.app`.
-   - Enable **HealthKit** (read-only usage; do not enable Clinical Health Records) and **Sign in with Apple**.
-2. **Firebase iOS App:**
-   - Register an iOS app with bundle ID `club.fantasyfitness.app` in the Firebase Console (`dynamic-arcade-d5zxv`).
-   - Download `GoogleService-Info.plist` and place it at `apps/mobile/ios/App/App/GoogleService-Info.plist` (gitignored; provides `CLIENT_ID` required by `GoogleAuthProviderHandler`).
-   - Add `CFBundleURLTypes` with the `REVERSED_CLIENT_ID` scheme from `GoogleService-Info.plist` to `apps/mobile/ios/App/App/Info.plist` for native Google Sign-In callback handling.
-   - Enable **Apple** as a sign-in provider under Firebase Authentication using your Services ID / Key ID / Team ID.
-3. **Privacy Manifest (`PrivacyInfo.xcprivacy`):**
-   - Already included and declares `NSPrivacyTracking = false`, Health & Fitness + User ID + Name + Email Address (App Functionality, not tracking), and `UserDefaults` (`CA92.1`).
-4. **Build & Upload to TestFlight:**
-   - Open `apps/mobile/ios/App/App.xcodeproj` in **Xcode 16.3+** (after the first SPM resolution, consider committing `apps/mobile/ios/App/CapApp-SPM/Package.resolved` for deterministic CI builds).
-   - Select your Apple Developer Team under Signing & Capabilities (`CODE_SIGN_ENTITLEMENTS` already points to `App/App.entitlements`).
-   - Archive (`Product > Archive`) and upload to TestFlight.
-5. **App Store Review Notes:**
-   - Explain clearly that Fantasy Fitness reads watch metrics once per app open (15-minute throttle) strictly for private league scoring and never writes to Apple Health, sells data, or runs ad tracking.
-   - Reference the public privacy policy at `https://fantasyfitness.club/privacy`.
+1. **Apple Developer Portal:** Register App ID `club.fantasyfitness.app`, enable **HealthKit** (read-only) and **Sign in with Apple**.
+2. **Firebase iOS App:** Register `club.fantasyfitness.app` in Firebase Console (`dynamic-arcade-d5zxv`), download `GoogleService-Info.plist` into `apps/mobile/ios/App/App/` (gitignored), add its `REVERSED_CLIENT_ID` URL scheme to `Info.plist`, and enable **Apple** Sign-In.
+3. **Build & Upload:** Open `apps/mobile/ios/App/App.xcodeproj` in **Xcode 16.3+**, select your Team under Signing & Capabilities, archive (`Product > Archive`), and upload to **TestFlight**.
 
-## 4. Google Play Closed Testing & Health Connect Setup (One-Time)
+## 5. Google Play Closed Testing & Health Connect Setup (One-Time)
 
-1. **Signing Keystore:**
-   - Generate an upload keystore (never commit `*.keystore` / `*.jks` / `keystore.properties`) and enable Play App Signing in Google Play Console.
-2. **Firebase Android App:**
-   - Register an Android app with package name `club.fantasyfitness.app` in Firebase Console (`dynamic-arcade-d5zxv`).
-   - Add both your debug/upload SHA-1 & SHA-256 and Play App Signing SHA-1 & SHA-256 fingerprints.
-   - Download `google-services.json` and place it at `apps/mobile/android/app/google-services.json` (gitignored).
-3. **Health Connect Data Access Declaration (Play Console > App content):**
-   - Declare **only** the 6 read-only types retained after `tools:node="remove"`: Steps, Sleep, Exercise sessions, Heart rate, Resting heart rate, and VO2 Max.
-   - Link privacy policy: `https://fantasyfitness.club/privacy`.
-   - Record a short screen walkthrough showing the user tapping Connect Watch, granting read permissions, and viewing synced daily stats plus the Delete All Data control.
-4. **Build Signed AAB:**
-   - Run `./gradlew bundleRelease` in `apps/mobile/android` (configured with your upload keystore via environment variables or untracked `keystore.properties`).
-   - Upload to the **Closed Testing** track first so testers install cleanly without sideload warnings.
+1. **Signing Keystore:** Generate an upload keystore (never commit `*.keystore` / `*.jks` / `keystore.properties`). `apps/mobile/android/app/build.gradle` automatically reads `apps/mobile/android/keystore.properties` or `ANDROID_KEYSTORE_FILE` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`.
+2. **Firebase Android App:** Register `club.fantasyfitness.app` in Firebase Console (`dynamic-arcade-d5zxv`), add upload + Play App Signing SHA-1/SHA-256 fingerprints, and download `google-services.json` into `apps/mobile/android/app/` (gitignored).
+3. **Build Signed AAB:** Run `./gradlew bundleRelease` in `apps/mobile/android` and upload to **Closed Testing**.
 
-## 5. End-User 3-Watch Setup Flow
+## 6. End-User 4-Watch Setup Flow
 
-- **Apple Watch (iPhone app):** Sign in → tap **Connect Apple Watch** → allow read-only Apple Health access. Auto-syncs on app open (15-minute throttle).
-- **Pixel Watch (Android app):** Sign in → tap **Connect Pixel Watch** → allow read-only Health Connect access. (On iPhone, users link **Fitbit** via 1-click cloud sync.)
-- **Garmin (iPhone or Android):** Open **Garmin Connect** once → enable sharing to **Apple Health** (iPhone) or **Health Connect** (Android), then tap **Connect Garmin** in Fantasy Fitness.
+- **Apple Watch (iPhone):** Select Apple Watch → Connect → allow read-only Apple Health access.
+- **Garmin (iOS or Android):** Open Garmin Connect once → enable sharing to Apple Health or Health Connect → tap Connect Garmin.
+- **Pixel Watch (Android):** Ensure the Pixel Watch companion app syncs to Health Connect → tap Connect Pixel Watch.
+- **WHOOP (iOS or Android):** Open WHOOP → enable sharing to Apple Health or Health Connect (keep Steps enabled if you want step scoring) → tap Connect WHOOP.
+- Auto-pulls **once a day**, plus anytime **Check Data Pull** verification.
 
-## 6. Known Pre-GA Security & Compatibility Follow-Ups
+## 7. Known Pre-GA Security & Compatibility Follow-Ups
 
 Before promoting from beta/TestFlight/Closed Testing to public GA, address these tracked items:
 

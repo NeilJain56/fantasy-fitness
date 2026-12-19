@@ -1,4 +1,4 @@
-import { MessageSquare, RefreshCw, Send, Trash2 } from "lucide-react";
+import { Flag, MessageSquare, RefreshCw, Send, Trash2, VolumeX } from "lucide-react";
 import { useState } from "react";
 import { formatShortLocalDate } from "../lib/mvp-helpers.js";
 import {
@@ -22,6 +22,8 @@ interface LeagueChatCardProps {
   onPostMessage: (body: string, weekNumber?: number) => Promise<boolean>;
   onToggleReaction: (messageId: string, emoji: AllowedMessageReaction) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
+  onReportMessage?: ((messageId: string) => Promise<void>) | undefined;
+  onMuteAuthor?: ((authorUid: string, authorName: string) => Promise<void>) | undefined;
   readOnlyViewer?: boolean | undefined;
 }
 
@@ -41,13 +43,17 @@ export function LeagueChatCard({
   onPostMessage,
   onToggleReaction,
   onDeleteMessage,
+  onReportMessage,
+  onMuteAuthor,
   readOnlyViewer = false,
 }: LeagueChatCardProps) {
   const [draft, setDraft] = useState<string>("");
   const [tagCurrentWeek, setTagCurrentWeek] = useState<boolean>(true);
+  const [reportedIds, setReportedIds] = useState<Set<string>>(() => new Set());
 
-  const visibleMessages =
-    weekFilter === "week" ? messages.filter((m) => m.weekNumber === selectedWeek) : messages;
+  const visibleMessages = (
+    weekFilter === "week" ? messages.filter((m) => m.weekNumber === selectedWeek) : messages
+  ).filter((m) => !reportedIds.has(m.messageId));
   const remainingChars = MAX_MSG_LENGTH - draft.length;
 
   return (
@@ -211,17 +217,51 @@ export function LeagueChatCard({
                       {formatShortLocalDate(msg.createdAt, timeZone)}
                     </span>
                   </div>
-                  {canDelete ? (
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm chat-delete-btn"
-                      aria-label={`Delete message from ${msg.authorName}`}
-                      disabled={busy}
-                      onClick={() => void onDeleteMessage(msg.messageId)}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </button>
-                  ) : null}
+                  <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                    {!readOnlyViewer && msg.authorUid !== currentUserId && onReportMessage ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-label={`Report message from ${msg.authorName}`}
+                        title="Report message"
+                        disabled={busy}
+                        onClick={() => {
+                          void onReportMessage(msg.messageId).then(() => {
+                            setReportedIds((prev) => {
+                              const next = new Set(prev);
+                              next.add(msg.messageId);
+                              return next;
+                            });
+                          });
+                        }}
+                      >
+                        <Flag size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                    {!readOnlyViewer && msg.authorUid !== currentUserId && onMuteAuthor ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-label={`Mute ${msg.authorName}`}
+                        title={`Mute ${msg.authorName}`}
+                        disabled={busy}
+                        onClick={() => void onMuteAuthor(msg.authorUid, msg.authorName)}
+                      >
+                        <VolumeX size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                    {canDelete ? (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm chat-delete-btn"
+                        aria-label={`Delete message from ${msg.authorName}`}
+                        disabled={busy}
+                        onClick={() => void onDeleteMessage(msg.messageId)}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
 
                 <p className="chat-msg-body">{msg.body}</p>

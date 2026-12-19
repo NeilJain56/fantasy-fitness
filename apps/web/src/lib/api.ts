@@ -7,6 +7,7 @@ import { getApiBaseUrl } from "./native-platform.js";
 import type {
   AllowedMessageReaction,
   AllyPickRecord,
+  BlockedUserRecord,
   CreateLeagueResponse,
   IngestTokenSummary,
   InvitePreviewResponse,
@@ -474,6 +475,65 @@ export function simulateDemoLeague(
 ): Promise<{ ok: boolean; recordsWritten: number }> {
   return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/demo/simulate`, {
     method: "POST",
+    token,
+  });
+}
+
+export function deleteMyAccount(token: string): Promise<{
+  ok: boolean;
+  deletedAt: string;
+  result: {
+    leaguesDeleted: number;
+    leaguesExited: number;
+    messagesDeleted: number;
+    blocksDeleted: number;
+  };
+}> {
+  return requestJson("/api/me/account", {
+    method: "DELETE",
+    token,
+    body: { confirm: "DELETE_MY_ACCOUNT" },
+  });
+}
+
+export function reportLeagueMessage(
+  token: string,
+  leagueId: string,
+  messageId: string,
+  reason?: string,
+): Promise<{ ok: boolean; reported: boolean; messageId: string }> {
+  return requestJson(
+    `/api/leagues/${encodeURIComponent(leagueId)}/messages/${encodeURIComponent(messageId)}/report`,
+    {
+      method: "POST",
+      token,
+      ...(reason ? { body: { reason } } : {}),
+    },
+  );
+}
+
+export function listBlockedUsers(token: string): Promise<{ blockedUsers: BlockedUserRecord[] }> {
+  return requestJson("/api/me/blocked-users", { token });
+}
+
+export function blockUser(
+  token: string,
+  blockedUid: string,
+  displayName?: string,
+): Promise<{ ok: boolean; blockedUser: BlockedUserRecord }> {
+  return requestJson("/api/me/blocked-users", {
+    method: "POST",
+    token,
+    body: { blockedUid, ...(displayName ? { displayName } : {}) },
+  });
+}
+
+export function unblockUser(
+  token: string,
+  blockedUid: string,
+): Promise<{ ok: boolean; unblocked: boolean; blockedUid: string }> {
+  return requestJson(`/api/me/blocked-users/${encodeURIComponent(blockedUid)}`, {
+    method: "DELETE",
     token,
   });
 }
