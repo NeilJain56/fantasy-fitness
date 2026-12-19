@@ -349,3 +349,9 @@ export interface PersonalMetricsResponse {
 
 export type SideScore = MatchupSideScore;
 export type { SyncTrustSummary };
+
+export interface BlockedUserRecord {
+  blockedUid: string;
+  displayName: string;
+  blockedAt: string;
+}

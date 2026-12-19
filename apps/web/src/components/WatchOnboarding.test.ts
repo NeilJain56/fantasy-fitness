@@ -371,4 +371,105 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     expect(chatHtml).not.toContain('id="locker-room-input"');
     expect(chatHtml).not.toContain("chat-delete-btn");
   });
+
+  it("renders store compliance controls (Delete Account, Muted Managers, Support links, and chat Report/Mute)", () => {
+    const settingsHtml = renderToStaticMarkup(
+      createElement(SettingsView, {
+        displayName: "Neil",
+        timezone: "America/Los_Angeles",
+        syncStatus: verifiedWhoopStatus,
+        selectedBrand: "whoop",
+        onSelectBrand: vi.fn(),
+        onOpenPrivacyModal: vi.fn(),
+        onCheckDataPull: vi.fn(async () => undefined),
+        onSignOut: vi.fn(),
+        blockedUsers: [
+          {
+            blockedUid: "uid_spam",
+            displayName: "Noisy Manager",
+            blockedAt: "2026-10-12T00:00:00.000Z",
+          },
+        ],
+        onUnmuteUser: vi.fn(async () => undefined),
+        onDeleteAccount: vi.fn(async () => true),
+        busy: false,
+        isNativeOverride: true,
+        platformOverride: "ios",
+      }),
+    );
+    const settingsText = stripTags(settingsHtml);
+    expect(settingsText).toContain("Muted Managers");
+    expect(settingsText).toContain("Noisy Manager");
+    expect(settingsText).toContain("Unmute");
+    expect(settingsText).toContain("Delete Account");
+    expect(settingsHtml).toContain("https://fantasyfitness.club/support");
+    expect(settingsHtml).toContain("https://fantasyfitness.club/privacy");
+    expect(settingsHtml).toContain("https://fantasyfitness.club/terms");
+
+    const demoState = loadDemoState();
+    const detail = getDemoLeagueDetail(demoState);
+    const activeChatHtml = renderToStaticMarkup(
+      createElement(LeagueChatCard, {
+        messages: getDemoMessages(demoState),
+        selectedWeek: 3,
+        timeZone: detail.league.timezone,
+        currentUserId: "u_you",
+        isCommissioner: false,
+        loading: false,
+        busy: false,
+        weekFilter: "all",
+        onChangeWeekFilter: vi.fn(),
+        onRefresh: vi.fn(),
+        onPostMessage: vi.fn(async () => true),
+        onToggleReaction: vi.fn(async () => undefined),
+        onDeleteMessage: vi.fn(async () => undefined),
+        onReportMessage: vi.fn(async () => true),
+        onMuteAuthor: vi.fn(async () => undefined),
+      }),
+    );
+    expect(activeChatHtml).toContain("Report message");
+    expect(activeChatHtml).toContain("Mute ");
+
+    const emptySettingsHtml = renderToStaticMarkup(
+      createElement(SettingsView, {
+        displayName: "Neil",
+        timezone: "America/Los_Angeles",
+        syncStatus: verifiedWhoopStatus,
+        selectedBrand: "whoop",
+        onSelectBrand: vi.fn(),
+        onOpenPrivacyModal: vi.fn(),
+        onCheckDataPull: vi.fn(async () => undefined),
+        onSignOut: vi.fn(),
+        blockedUsers: [],
+        busy: false,
+        isNativeOverride: true,
+        platformOverride: "ios",
+      }),
+    );
+    expect(stripTags(emptySettingsHtml)).not.toContain("Muted Managers");
+    expect(stripTags(emptySettingsHtml)).not.toContain("Delete Account");
+
+    const readonlyChatHtml = renderToStaticMarkup(
+      createElement(LeagueChatCard, {
+        messages: getDemoMessages(demoState),
+        selectedWeek: 3,
+        timeZone: detail.league.timezone,
+        currentUserId: "u_you",
+        isCommissioner: false,
+        loading: false,
+        busy: false,
+        weekFilter: "all",
+        onChangeWeekFilter: vi.fn(),
+        onRefresh: vi.fn(),
+        onPostMessage: vi.fn(async () => true),
+        onToggleReaction: vi.fn(async () => undefined),
+        onDeleteMessage: vi.fn(async () => undefined),
+        onReportMessage: vi.fn(async () => true),
+        onMuteAuthor: vi.fn(async () => undefined),
+        readOnlyViewer: true,
+      }),
+    );
+    expect(readonlyChatHtml).not.toContain("Report message");
+    expect(readonlyChatHtml).not.toContain("Mute ");
+  });
 });
