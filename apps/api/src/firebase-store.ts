@@ -1451,7 +1451,10 @@ export class FirestoreAppStore implements AppStore {
   }
 
   async upsertUserProfile(profile: UserProfileRecord): Promise<void> {
-    await this.db.collection("userProfiles").doc(profile.uid).set({ ...profile });
+    await this.db
+      .collection("userProfiles")
+      .doc(profile.uid)
+      .set({ ...profile });
   }
 
   async deleteUserProfile(uid: string): Promise<boolean> {
