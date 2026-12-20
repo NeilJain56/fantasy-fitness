@@ -3,9 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   AppleHealthKitConnector,
   assertCleanObjectKeys,
-  buildAppleShortcutTemplate,
   buildDailySnapshotKey,
-  buildHealthAutoExportGuide,
   buildWorkoutKey,
   ConnectorValidationError,
   generateDeterministicMockWeek,
@@ -30,6 +28,7 @@ import {
 } from "@fantasy-fitness/scoring-engine";
 import {
   type AuthVerifier,
+  assertUserSession,
   INGEST_TOKEN_PREFIX,
   type RequestAuth,
   resolveRequestAuth,
@@ -72,35 +71,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   }
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
-}
-
-function getBaseUrl(req: IncomingMessage): string {
-  const configuredBase = process.env.PUBLIC_BASE_URL?.trim();
-  if (configuredBase) {
-    return configuredBase.replace(/\/+$/, "");
-  }
-  const rawHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
-  const host = /^[a-zA-Z0-9._:-]+$/.test(rawHost) ? rawHost : "localhost:8080";
-  const forwardedProtoRaw = req.headers["x-forwarded-proto"];
-  const firstProto =
-    (Array.isArray(forwardedProtoRaw) ? forwardedProtoRaw[0] : forwardedProtoRaw)
-      ?.split(",")[0]
-      ?.trim()
-      .toLowerCase() ?? "";
-  const proto = firstProto === "https" ? "https" : "http";
-  return `${proto}://${host}`;
-}
-
-function assertUserSession(
-  auth: RequestAuth,
-): asserts auth is Extract<RequestAuth, { kind: "user" }> {
-  if (auth.kind !== "user") {
-    throw new HttpError(
-      403,
-      "FORBIDDEN_TOKEN_SCOPE",
-      "Personal sync tokens are restricted to metric ingestion.",
-    );
-  }
 }
 
 function parseClearManualWorkoutDates(raw: unknown): string[] {
@@ -179,19 +149,6 @@ async function applyNormalizedIngest(params: {
         "FUTURE_DATE_NOT_ALLOWED",
         `Cannot ingest future workout timestamp "${workout.startedAt}".`,
       );
-    }
-    if (params.normalized?.source === "manual") {
-      const manualMatch = /^manual-(\d{4}-\d{2}-\d{2})$/.exec(workout.externalId);
-      if (manualMatch?.[1]) {
-        const expectedNoonMs = Date.parse(`${manualMatch[1]}T12:00:00.000Z`);
-        if (Math.abs(startedMs - expectedNoonMs) > 36 * 3_600_000) {
-          throw new HttpError(
-            400,
-            "INVALID_WORKOUT",
-            `Manual workout externalId "${workout.externalId}" must match startedAt date window.`,
-          );
-        }
-      }
     }
   }
 
@@ -397,7 +354,6 @@ export async function handleIngestRoutes(
         createdAt,
       });
 
-      const baseUrl = getBaseUrl(req);
       sendJson(res, 201, {
         tokenId,
         token: rawToken,
@@ -406,8 +362,6 @@ export async function handleIngestRoutes(
         ...(matchingActiveTokens.length > 0
           ? { rotatedTokenIds: matchingActiveTokens.map((t) => t.tokenId) }
           : {}),
-        shortcutGuide: buildAppleShortcutTemplate(baseUrl),
-        healthAutoExportGuide: buildHealthAutoExportGuide(baseUrl),
       });
       return true;
     }
@@ -560,7 +514,7 @@ export async function handleIngestRoutes(
             transferred = true;
           } else {
             const refreshed = await deps.store.getLeagueById(activeLeague.leagueId);
-            if (!refreshed || !refreshed.memberUids.includes(auth.uid)) {
+            if (!refreshed?.memberUids.includes(auth.uid)) {
               activeLeague = { ...activeLeague, memberUids: [] };
               break;
             }

@@ -4,15 +4,7 @@ import type {
   WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
 
-export type WearableSource =
-  | "apple_healthkit"
-  | "health_connect"
-  | "apple_shortcut"
-  | "health_auto_export"
-  | "manual"
-  | "simulator"
-  | "fitbit"
-  | "strava";
+export type WearableSource = "apple_healthkit" | "health_connect" | "simulator";
 
 export interface ConnectorContext {
   userId: string;
@@ -32,29 +24,8 @@ export interface WearableConnector {
   normalize(rawPayload: unknown, context: ConnectorContext): NormalizedPayload;
 }
 
-export {
-  AppleShortcutConnector,
-  type AppleShortcutTemplate,
-  buildAppleShortcutTemplate,
-} from "./apple-shortcut.js";
 export { type ConnectorErrorCode, ConnectorValidationError } from "./errors.js";
-export { FitbitConnector } from "./fitbit.js";
-export {
-  buildHealthAutoExportGuide,
-  HealthAutoExportConnector,
-  type HealthAutoExportGuide,
-} from "./health-auto-export.js";
-export {
-  isHealthAutoExportPayload,
-  type ParsedHealthDay,
-  type ParsedHealthImportBatch,
-  type ParsedHealthImportResult,
-  type ParsedHealthWorkout,
-  parseHealthAutoExportToDailyPayload,
-  parseHealthImportText,
-} from "./import-parser.js";
 export { buildDailySnapshotKey, buildWorkoutKey, hashSecretToken } from "./keys.js";
-export { ManualConnector } from "./manual.js";
 export { AppleHealthKitConnector, HealthConnectConnector } from "./native-connectors.js";
 export {
   type NativeHealthDayPayload,
@@ -78,7 +49,6 @@ export {
   type MockArchetype,
   SimulatorConnector,
 } from "./simulator.js";
-export { StravaConnector } from "./strava.js";
 export {
   assertCleanObjectKeys,
   MAX_DAYS_PER_PAYLOAD,

@@ -1,16 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AuthVerifier } from "./auth.js";
 import { InMemoryAppStore } from "./memory-store.js";
-import {
-  decryptSecret,
-  encryptSecret,
-  generatePkcePair,
-  parseEncryptionKey,
-  signOAuthState,
-  verifyOAuthState,
-} from "./oauth-crypto.js";
 import { createAppServer } from "./server.js";
 
 const TEST_USERS: Record<string, { uid: string; email: string }> = {
@@ -26,15 +18,7 @@ const fakeAuthVerifier: AuthVerifier = {
 
 const TEST_HEX_KEY = randomBytes(32).toString("hex");
 
-// Flip index -3 rather than the last char so base64url trailing padding bits cannot absorb the mutation.
-function flipCipherChar(input: string): string {
-  const idx = Math.max(0, input.length - 3);
-  const ch = input[idx] ?? "A";
-  const replacement = ch === "A" ? "B" : "A";
-  return `${input.slice(0, idx)}${replacement}${input.slice(idx + 1)}`;
-}
-
-describe("OAuth Crypto & Retired Wearable OAuth API", () => {
+describe("Retired Wearable OAuth API", () => {
   const servers: ReturnType<typeof createAppServer>[] = [];
 
   afterEach(async () => {
@@ -68,50 +52,6 @@ describe("OAuth Crypto & Retired Wearable OAuth API", () => {
       baseUrl: `http://127.0.0.1:${addr.port}`,
     };
   }
-
-  it("encrypts/decrypts AES-256-GCM secrets deterministically, rejects malformed base64 keys, and verifies PKCE & signed state", () => {
-    expect(parseEncryptionKey("not a valid base64 key with @@@ padding!!!")).toBeNull();
-    const b64Key = randomBytes(32).toString("base64");
-    expect(parseEncryptionKey(b64Key)?.length).toBe(32);
-
-    const key = parseEncryptionKey(TEST_HEX_KEY);
-    expect(key).not.toBeNull();
-    if (!key) return;
-
-    const wrongKey = randomBytes(32);
-    const enc = encryptSecret("strava-secret-token-xyz", key);
-    expect(enc.startsWith("v1:")).toBe(true);
-    expect(enc).not.toContain("strava-secret-token-xyz");
-    expect(decryptSecret(enc, key)).toBe("strava-secret-token-xyz");
-    expect(() => decryptSecret(enc, wrongKey)).toThrow();
-
-    expect(() => decryptSecret(flipCipherChar(enc), key)).toThrow();
-    const parts = enc.slice(3).split(".");
-    expect(() =>
-      decryptSecret(`v1:${parts[0]}.${flipCipherChar(parts[1] ?? "")}.${parts[2]}`, key),
-    ).toThrow();
-
-    const pkce = generatePkcePair();
-    expect(pkce.codeVerifier.length).toBeGreaterThanOrEqual(40);
-    const expectedChallenge = createHash("sha256").update(pkce.codeVerifier).digest("base64url");
-    expect(pkce.codeChallenge).toBe(expectedChallenge);
-
-    const signed = signOAuthState(
-      {
-        nonce: "0123456789abcdef0123456789abcdef",
-        uid: "u-alice",
-        provider: "strava",
-        codeVerifier: pkce.codeVerifier,
-        redirectUri: "https://fantasy-fitness.cloud.run/oauth/callback",
-        expMs: 1_800_000_000_000,
-      },
-      key,
-    );
-    expect(verifyOAuthState(signed, key, 1_799_999_000_000)?.uid).toBe("u-alice");
-    expect(verifyOAuthState(flipCipherChar(signed), key, 1_799_999_000_000)).toBeNull();
-    expect(verifyOAuthState(signed, key, 1_800_000_000_000)).toBeNull();
-    expect(verifyOAuthState(signed, wrongKey, 1_799_999_000_000)).toBeNull();
-  });
 
   it("reports oauth and shortcuts disabled in /api/config/public even when legacy env vars are present", async () => {
     const { baseUrl } = await startOAuthServer({

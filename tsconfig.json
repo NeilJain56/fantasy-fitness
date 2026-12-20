@@ -6,7 +6,6 @@
     "paths": {
       "@fantasy-fitness/scoring-engine": ["./packages/scoring-engine/src/index.ts"],
       "@fantasy-fitness/connectors": ["./packages/connectors/src/index.ts"],
-      "@fantasy-fitness/connectors/import-parser": ["./packages/connectors/src/import-parser.ts"],
       "@fantasy-fitness/connectors/native-health": ["./packages/connectors/src/native-health.ts"]
     }
   },
