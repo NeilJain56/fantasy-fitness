@@ -49,6 +49,7 @@ import {
   resolveRulesetForWeek,
   type SnapshotQueryRange,
   type StoredMatchupRecord,
+  type UserProfileRecord,
   type WorkoutQueryRange,
 } from "./store.js";
 
@@ -1432,5 +1433,34 @@ export class FirestoreAppStore implements AppStore {
         };
       })
       .sort((a, b) => b.blockedAt.localeCompare(a.blockedAt));
+  }
+
+  async getUserProfile(uid: string): Promise<UserProfileRecord | null> {
+    const snap = await this.db.collection("userProfiles").doc(uid).get();
+    if (!snap.exists) {
+      return null;
+    }
+    const d = snap.data() as Partial<UserProfileRecord>;
+    return {
+      uid,
+      teamName: typeof d.teamName === "string" ? d.teamName : null,
+      timeZone: typeof d.timeZone === "string" ? d.timeZone : null,
+      dayResetHour: typeof d.dayResetHour === "number" ? d.dayResetHour : null,
+      updatedAt: typeof d.updatedAt === "string" ? d.updatedAt : "",
+    };
+  }
+
+  async upsertUserProfile(profile: UserProfileRecord): Promise<void> {
+    await this.db.collection("userProfiles").doc(profile.uid).set({ ...profile });
+  }
+
+  async deleteUserProfile(uid: string): Promise<boolean> {
+    const ref = this.db.collection("userProfiles").doc(uid);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return false;
+    }
+    await ref.delete();
+    return true;
   }
 }

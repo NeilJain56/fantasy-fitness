@@ -604,6 +604,7 @@ export async function handleIngestRoutes(
     }
 
     const socialDeleted = await deps.store.deleteUserSocialData(auth.uid);
+    await deps.store.deleteUserProfile(auth.uid);
     const dataDeleted = await deps.store.deleteAllUserData(auth.uid);
 
     if (deps.authVerifier?.deleteUser) {

@@ -270,6 +270,18 @@ export interface BlockedUserRecord {
   blockedAt: string;
 }
 
+/**
+ * Account-wide manager profile. Set once in Settings and applied to every league the user is in
+ * (team name always; timezone/day reset only where the season has not started yet).
+ */
+export interface UserProfileRecord {
+  uid: string;
+  teamName: string | null;
+  timeZone: string | null;
+  dayResetHour: number | null;
+  updatedAt: string;
+}
+
 export interface DeleteUserAccountResult {
   dataDeleted: DeleteUserDataResult;
   leaguesDeleted: number;
@@ -421,4 +433,7 @@ export interface AppStore {
   }): Promise<BlockedUserRecord>;
   unblockUser(blockerUid: string, blockedUid: string): Promise<boolean>;
   listBlockedUsers(blockerUid: string): Promise<BlockedUserRecord[]>;
+  getUserProfile(uid: string): Promise<UserProfileRecord | null>;
+  upsertUserProfile(profile: UserProfileRecord): Promise<void>;
+  deleteUserProfile(uid: string): Promise<boolean>;
 }
