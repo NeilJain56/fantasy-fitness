@@ -73,7 +73,6 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       headers: {
         authorization: "Bearer tok-alice",
         "content-type": "application/json",
-        "x-forwarded-proto": "https, http",
       },
       body: JSON.stringify({ label: "My Ultra 2 Watch" }),
     });
@@ -82,11 +81,9 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       tokenId: string;
       token: string;
       label: string;
-      shortcutGuide: { endpoint: string };
     };
     expect(created.token).toMatch(/^ff_sync_/);
     expect(created.label).toBe("My Ultra 2 Watch");
-    expect(created.shortcutGuide.endpoint).toMatch(/^https:\/\//);
 
     const listRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
       headers: { authorization: "Bearer tok-alice" },

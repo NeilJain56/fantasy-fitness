@@ -307,7 +307,6 @@ export interface AppServerOptions {
   staticDir?: string | null | undefined;
   marketingStaticDir?: string | null | undefined;
   now?: (() => Date) | undefined;
-  oauthFetch?: typeof fetch | undefined;
   env?: NodeJS.ProcessEnv | undefined;
 }
 
@@ -704,7 +703,6 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         store,
         authVerifier: options.authVerifier,
         now,
-        oauthFetch: options.oauthFetch,
         env: serverEnv,
       });
       if (oauthHandled) {

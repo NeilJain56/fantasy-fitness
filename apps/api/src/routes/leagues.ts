@@ -37,7 +37,7 @@ import {
   type WeeklyUserScoreBreakdown,
   type WeekWindow,
 } from "@fantasy-fitness/scoring-engine";
-import { type AuthVerifier, type RequestAuth, resolveRequestAuth } from "../auth.js";
+import { type AuthVerifier, assertUserSession, resolveRequestAuth } from "../auth.js";
 import { HttpError, readJsonBody, sendJson } from "../http.js";
 import {
   type AllyPickRecord,
@@ -223,18 +223,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   }
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
-}
-
-function assertUserSession(
-  auth: RequestAuth,
-): asserts auth is Extract<RequestAuth, { kind: "user" }> {
-  if (auth.kind !== "user") {
-    throw new HttpError(
-      403,
-      "FORBIDDEN_TOKEN_SCOPE",
-      "Personal sync tokens are restricted to metric ingestion.",
-    );
-  }
 }
 
 function decodeSegment(raw: string | undefined, label: string): string {
