@@ -327,8 +327,6 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
         onMintInvite: vi.fn(async () => undefined),
         onRevokeInvite: vi.fn(async () => undefined),
         onPublishRuleset: vi.fn(async () => undefined),
-        onUpdateMyTeamName: vi.fn(async () => true),
-        onUpdateMemberPrefs: vi.fn(async () => true),
         onUpdateLeagueSettings: vi.fn(async () => true),
         onDropMember: vi.fn(async () => true),
         onLockSchedule: vi.fn(async () => undefined),
@@ -342,7 +340,7 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     );
     const leaguesText = stripTags(leaguesHtml);
     expect(leaguesText).toContain("Create or Join Leagues in the Mobile App");
-    expect(leaguesText).toContain("Scoring Ruleset Versions");
+    expect(leaguesText).toContain("Scoring rules");
     expect(leaguesText).toContain("League Roster");
     expect(leaguesHtml).not.toContain('id="new-lg-name"');
     expect(leaguesHtml).not.toContain('id="join-invite-code"');

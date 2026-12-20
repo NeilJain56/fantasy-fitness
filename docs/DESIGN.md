@@ -99,10 +99,16 @@ All views in Fantasy Fitness MUST enforce these architectural UI patterns:
    - Uppercase `11px` letter-spaced column headers (`#F1F3F6` fill), right-aligned tabular numeric columns, `3px` Turf Green `#157347` left border stripe on playoff-qualifying rows, explicit `PLAYOFF CUTOFF` horizontal divider row, and side-by-side **Championship Bracket** + **Redemption Cup (Consolation Bracket)** tournament tree cards with seed tags and `FIRST-ROUND BYE` stamps.
 7. **Discreet Demo / Sample Strip:**
    - Whenever viewing Demo Mode (`!isLiveAuthenticated`), display a single compact non-interactive `32px` neutral strip explaining Demo sandbox mode (or ensure `>= 44px` mobile height if an interactive button sits inside) — never a loud gradient sandbox banner.
-8. **League Context Bar & Switcher Sheet (`LeagueSwitcher`):**
-   - Shown when signed in with `>= 1` league in production/app or web-viewer modes (hidden on `Settings`, `0` leagues, and `demo-host`), replacing any raw `<select>` league dropdown.
-   - Displays a crisp `>= 44px` tappable league chip with deterministic `TeamShield`, active league name, optional `COMMISH` stamp, and when `>= 2` leagues exist, a count badge + caret (`▾`).
-   - Tapping the chip opens an accessible bottom sheet (`useAccessibleModal`) listing each league with `>= 44px` rows, an active check indicator, and a `"Join or create a league"` footer action routing to the `leagues` tab.
+8. **League Tab (`LeaguesView`) — the only league switcher:**
+   - No league toggle in the top header. The bottom-bar `Leagues` tab holds exactly three things: **Your Leagues** (one `>= 56px` row per league with `TeamShield`, name, `COMMISSIONER`/`MANAGER` stamp, navy left stripe + `ACTIVE` stamp on the current league; tapping a row makes it active and opens its Matchup), **Join a League**, and **Create a League**.
+   - Commissioner tools for the active league (invites, league settings, scoring rules, roster, delete) sit in a collapsed **Manage League** module; managers get a collapsed **League Details** module (roster + Leave League). Personal settings (team name, time zone, day reset) live in Settings → Profile, never in the League tab.
+9. **Collapsible Sections (native `<details>/<summary>`):**
+   - `details.module.module-disclosure > summary.module-bar`: a whole module that collapses; dark bar summary with a CSS chevron (rotates when open), `>= 44px` tall, white `:focus-visible` outline.
+   - `details.disclosure-group > summary.disclosure-summary` (+ `.disclosure-title`, `.disclosure-meta`, `.disclosure-body`): flat, full-bleed row groups stacked inside a module with `1px` hairlines (never card-in-card). `>= 48px` summary rows, uppercase `0.8rem` labels, `--bg-col-header` fill when open. `.is-danger` turns the label Broadcast Red; `.is-inset` is the single bordered variant used inside a padded module body (e.g. Create → Advanced options).
+   - Sections are collapsed by default unless the section is the obvious next step (e.g. Join/Create with zero leagues).
+10. **Settings — Profile & one Privacy/Legal area:**
+   - Settings opens with a **Profile** module (team name, time zone with "Use league default", day reset hour; one Save) that applies to all leagues. Sign Out lives only in Settings → Account (pre-app screens without a Settings tab keep their own).
+   - Privacy & Data Control, Privacy Policy, Terms of Service, and Support appear once in the signed-in app, in `.settings-legal` directly above Delete Account. No footer or per-panel privacy links.
 
 ---
 

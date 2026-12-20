@@ -26,6 +26,9 @@ import type {
   StandingsResponse,
   SyncVerificationStatus,
   UpdateLeagueSettingsPayload,
+  UpdateUserProfileResponse,
+  UserProfilePatch,
+  UserProfileRecord,
 } from "./types.js";
 
 export class ApiClientError extends Error {
@@ -86,6 +89,21 @@ export function postMockWatchSync(
 
 export function fetchMySyncStatus(token: string): Promise<SyncVerificationStatus> {
   return requestJson<SyncVerificationStatus>("/api/me/sync-status", { token });
+}
+
+export function fetchMyProfile(token: string): Promise<{ profile: UserProfileRecord }> {
+  return requestJson<{ profile: UserProfileRecord }>("/api/me/profile", { token });
+}
+
+export function updateMyProfile(
+  token: string,
+  body: UserProfilePatch,
+): Promise<UpdateUserProfileResponse> {
+  return requestJson<UpdateUserProfileResponse>("/api/me/profile", {
+    method: "PATCH",
+    token,
+    body,
+  });
 }
 
 export function listMyLeagues(token: string): Promise<{ leagues: LeagueRecord[] }> {

@@ -21,14 +21,13 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllyAndSyncView } from "./components/AllyAndSyncView.js";
-import { LeagueSwitcher } from "./components/LeagueSwitcher.js";
 import { LeaguesView } from "./components/LeaguesView.js";
 import { LoginView } from "./components/LoginView.js";
 import { MatchupView } from "./components/MatchupView.js";
 import { MobileAppCallout } from "./components/MobileAppCallout.js";
 import { PrivacyModal } from "./components/PrivacyModal.js";
 import { ScoreboardTicker } from "./components/ScoreboardTicker.js";
-import { SettingsView } from "./components/SettingsView.js";
+import { type ProfileSaveResult, SettingsView } from "./components/SettingsView.js";
 import { StandingsView } from "./components/StandingsView.js";
 import { SyncOnboardingView } from "./components/SyncOnboardingView.js";
 import {
@@ -41,6 +40,7 @@ import {
   dropLeagueMember,
   fetchIrPreview,
   fetchLeagueDetail,
+  fetchMyProfile,
   fetchMySyncStatus,
   fetchPublicConfig,
   fetchStandings,
@@ -68,7 +68,7 @@ import {
   triggerIrPass,
   unblockUser,
   updateLeagueSettings,
-  updateMemberSelfPreferences,
+  updateMyProfile,
   updateMyTeamName,
 } from "./lib/api.js";
 import {
@@ -139,7 +139,6 @@ import {
   landingTab,
   type NavInput,
   type NavMode,
-  shouldShowLeagueSwitcher,
 } from "./lib/navigation.js";
 import type {
   AllowedMessageReaction,
@@ -152,13 +151,14 @@ import type {
   LeagueMessageRecord,
   LeagueRecord,
   MatchupsResponse,
-  MemberPreferencesPatch,
   PersonalSnapshotEntry,
   PersonalWorkoutEntry,
   PublicServerConfig,
   StandingsResponse,
   SyncVerificationStatus,
   UpdateLeagueSettingsPayload,
+  UserProfilePatch,
+  UserProfileRecord,
 } from "./lib/types.js";
 
 const PENDING_JOIN_STORAGE_KEY = "ff_pending_join_code";
@@ -308,6 +308,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [liveInvites, setLiveInvites] = useState<InviteSummary[]>([]);
   const [liveChatMessages, setLiveChatMessages] = useState<LeagueMessageRecord[]>([]);
   const [blockedUsers, setBlockedUsers] = useState<BlockedUserRecord[]>([]);
+  const [myProfile, setMyProfile] = useState<UserProfileRecord | null>(null);
   const [chatLoading, setChatLoading] = useState<boolean>(false);
   const [chatWeekFilter, setChatWeekFilter] = useState<"week" | "all">("week");
   const [liveAllyPicks, setLiveAllyPicks] = useState<
@@ -732,6 +733,26 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         setWorkspaceLoading(false);
       });
   }, [sessionUid, refreshLiveWorkspace]);
+
+  // Account-wide profile (team name, time zone, day reset) is loaded alongside the workspace.
+  useEffect(() => {
+    setMyProfile(null);
+    const currentSession = sessionRef.current;
+    if (!sessionUid || !currentSession) {
+      return;
+    }
+    let active = true;
+    void runWithFreshToken(currentSession, (tok) => fetchMyProfile(tok))
+      .then((res) => {
+        if (active && sessionRef.current?.uid === sessionUid) {
+          setMyProfile(res.profile);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [sessionUid]);
 
   const demoDetail = getDemoLeagueDetail(demoState);
   const effectiveDetail = isLiveAuthenticated && liveDetail ? liveDetail : demoDetail;
@@ -1653,23 +1674,35 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
-  async function handleUpdateMemberPrefs(patch: MemberPreferencesPatch): Promise<boolean> {
-    if (!session || !isLiveAuthenticated) {
-      return false;
+  async function handleSaveProfile(patch: UserProfilePatch): Promise<ProfileSaveResult> {
+    if (!session) {
+      return { ok: false, lockedLeagueNames: [] };
     }
     clearAlerts();
     setBusy(true);
     try {
-      const token = await session.getToken();
-      await updateMemberSelfPreferences(token, activeLeagueId, patch);
-      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
-      setBannerSuccess("Saved personal timezone and shift cutoff.");
-      return true;
-    } catch (err) {
-      setBannerError(
-        err instanceof Error ? err.message : "Failed to update personal schedule preferences.",
+      const res = await runWithFreshToken(session, (tok) => updateMyProfile(tok, patch));
+      setMyProfile(res.profile);
+      if (isLiveAuthenticated || liveLeagues.length > 0) {
+        await refreshLiveWorkspace(
+          session,
+          activeLeagueId !== "lg_demo" ? activeLeagueId : undefined,
+          selectedWeek,
+          includeProvisional,
+        );
+      }
+      const lockedLeagueNames = res.lockedLeagueIds.map(
+        (id) => liveLeagues.find((lg) => lg.leagueId === id)?.name ?? id,
       );
-      return false;
+      setBannerSuccess(
+        res.leaguesUpdated > 0
+          ? `Saved your profile across ${res.leaguesUpdated} ${res.leaguesUpdated === 1 ? "league" : "leagues"}.`
+          : "Saved your profile.",
+      );
+      return { ok: true, lockedLeagueNames };
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to save your profile.");
+      return { ok: false, lockedLeagueNames: [] };
     } finally {
       setBusy(false);
     }
@@ -2345,7 +2378,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     workspaceLoading: navLoading,
   };
   const visibleTabs = computeVisibleTabs(navInput);
-  const showLeagueSwitcher = shouldShowLeagueSwitcher(navInput) && activeTab !== "settings";
+  // Sign Out lives in Settings; only surfaces without a Settings tab (demo web) keep it in the header.
+  const showHeaderSignOut = !visibleTabs.some((t) => t.id === "settings");
 
   const brandSubText = !authSettled
     ? "Loading..."
@@ -2637,14 +2671,16 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                 {isMockWatchPreview ? (
                   <span className="stamp stamp-navy">APP PREVIEW · SAMPLE DATA</span>
                 ) : null}
-                <button
-                  type="button"
-                  className="btn btn-dark btn-sm"
-                  onClick={() => void handleSignOut()}
-                >
-                  <LogOut size={14} aria-hidden="true" />
-                  Sign Out
-                </button>
+                {showHeaderSignOut ? (
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-sm"
+                    onClick={() => void handleSignOut()}
+                  >
+                    <LogOut size={14} aria-hidden="true" />
+                    Sign Out
+                  </button>
+                ) : null}
               </>
             ) : (
               <>
@@ -2671,16 +2707,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             )}
           </div>
         </div>
-        {showLeagueSwitcher ? (
-          <LeagueSwitcher
-            leagues={liveLeagues}
-            activeLeagueId={activeLeagueId}
-            currentUserId={currentUserId}
-            disabled={busy || workspaceLoading}
-            onSelect={(id) => void handleSelectLeague(id)}
-            onJoinOrCreate={() => setActiveTab("leagues")}
-          />
-        ) : null}
       </header>
 
       {isDemoHost && !isLiveAuthenticated && !showZeroLeagueLaunchpad ? (
@@ -3310,8 +3336,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onMintInvite={handleMintInvite}
             onRevokeInvite={handleRevokeInvite}
             onPublishRuleset={handlePublishRuleset}
-            onUpdateMyTeamName={handleUpdateMyTeamName}
-            onUpdateMemberPrefs={handleUpdateMemberPrefs}
             onUpdateLeagueSettings={handleUpdateLeagueSettings}
             onDropMember={handleDropMember}
             onLockSchedule={handleLockSchedule}
@@ -3327,6 +3351,13 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         {activeTab === "settings" && ((isProdApp && session) || (isDemoHost && isNative)) ? (
           <SettingsView
             displayName={session?.displayName ?? "Demo Manager"}
+            profile={myProfile}
+            defaultTeamName={
+              (liveDetail?.league.memberProfiles[currentUserId]?.displayName ||
+                session?.displayName) ??
+              undefined
+            }
+            onSaveProfile={session ? handleSaveProfile : undefined}
             timezone={activeSyncTimeZone}
             syncStatus={syncStatus}
             selectedBrand={selectedWatchBrand}
@@ -3357,14 +3388,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           <span className="small muted">
             Fantasy Fitness · Private wearable matchups · Only aggregated weekly points are shared
           </span>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setPrivacyModalOpen(true)}
-          >
-            <Shield size={14} aria-hidden="true" />
-            Privacy &amp; Data Control
-          </button>
         </div>
       </footer>
 

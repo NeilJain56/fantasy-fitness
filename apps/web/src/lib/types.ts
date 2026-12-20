@@ -228,6 +228,29 @@ export interface UpdateLeagueSettingsPayload {
   autoRolloverAllyFlex?: boolean | undefined;
 }
 
+/** Account-wide manager profile (`/api/me/profile`); applies to every league the user is in. */
+export interface UserProfileRecord {
+  uid: string;
+  teamName: string | null;
+  timeZone: string | null;
+  dayResetHour: number | null;
+  /** ISO timestamp, or "" when the profile has never been saved. */
+  updatedAt: string;
+}
+
+export interface UserProfilePatch {
+  teamName?: string | undefined;
+  timeZone?: string | null | undefined;
+  dayResetHour?: number | null | undefined;
+}
+
+export interface UpdateUserProfileResponse {
+  profile: UserProfileRecord;
+  leaguesUpdated: number;
+  /** Leagues whose season already started; time zone / reset hour were not applied there. */
+  lockedLeagueIds: string[];
+}
+
 export interface MemberPreferencesPatch {
   displayName?: string | undefined;
   timeZone?: string | null | undefined;
