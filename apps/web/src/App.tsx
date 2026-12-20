@@ -69,7 +69,6 @@ import {
   unblockUser,
   updateLeagueSettings,
   updateMyProfile,
-  updateMyTeamName,
 } from "./lib/api.js";
 import {
   applyDemoIrPass,
@@ -1654,26 +1653,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     await handleJoinByCode(pendingJoinCode, pendingJoinTeamName);
   }
 
-  async function handleUpdateMyTeamName(displayName: string): Promise<boolean> {
-    if (!session || !isLiveAuthenticated) {
-      return false;
-    }
-    clearAlerts();
-    setBusy(true);
-    try {
-      const token = await session.getToken();
-      await updateMyTeamName(token, activeLeagueId, displayName);
-      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
-      setBannerSuccess(`Updated team display name to "${displayName}".`);
-      return true;
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Failed to update team name.");
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleSaveProfile(patch: UserProfilePatch): Promise<ProfileSaveResult> {
     if (!session) {
       return { ok: false, lockedLeagueNames: [] };
@@ -3238,7 +3217,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onTriggerIrPass={handleTriggerIrPass}
             onJumpToAllyTab={() => setActiveTab("ally-sync")}
             onJumpToLeaguesTab={() => setActiveTab("leagues")}
-            onUpdateMyTeamName={handleUpdateMyTeamName}
+            onJumpToSettingsTab={() => setActiveTab("settings")}
             onMintAndCopyInvite={handleMintAndCopyInvite}
             onLockSchedule={handleLockSchedule}
             chatMessages={

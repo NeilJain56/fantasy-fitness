@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { downloadLeagueReminderIcs } from "../lib/calendar-ics.js";
 import {
   buildAllyHypeMessage,
@@ -62,7 +62,7 @@ interface MatchupViewProps {
   onTriggerIrPass: (weekNumber: number) => Promise<boolean>;
   onJumpToAllyTab: () => void;
   onJumpToLeaguesTab: () => void;
-  onUpdateMyTeamName: (displayName: string) => Promise<boolean>;
+  onJumpToSettingsTab?: (() => void) | undefined;
   onMintAndCopyInvite: () => Promise<string | null>;
   onLockSchedule: () => Promise<void>;
   chatMessages: LeagueMessageRecord[];
@@ -163,7 +163,7 @@ export function MatchupView({
   onTriggerIrPass,
   onJumpToAllyTab,
   onJumpToLeaguesTab,
-  onUpdateMyTeamName,
+  onJumpToSettingsTab,
   onMintAndCopyInvite,
   onLockSchedule,
   chatMessages,
@@ -182,10 +182,8 @@ export function MatchupView({
 }: MatchupViewProps) {
   const profiles = matchupsData.memberProfiles ?? detail.league.memberProfiles;
   const isCommissioner = detail.league.commissionerUid === currentUserId;
-  const myStoredName = profiles[currentUserId]?.displayName ?? "";
   const maxMembers = detail.league.maxMembers ?? 12;
 
-  const [lobbyTeamName, setLobbyTeamName] = useState<string>(myStoredName);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [shareStatusLabel, setShareStatusLabel] = useState<string | null>(null);
   const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
@@ -199,10 +197,6 @@ export function MatchupView({
 
   useAccessibleModal(showRulesModal, rulesModalRef, () => setShowRulesModal(false));
   useAccessibleModal(irModalOpen, irModalRef, () => setIrModalOpen(false));
-
-  useEffect(() => {
-    setLobbyTeamName(myStoredName);
-  }, [myStoredName]);
 
   async function handleCopyText(key: string, text: string) {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -582,46 +576,14 @@ export function MatchupView({
 
           <div className="module-body">
             <div className="lobby-section">
-              {!readOnlyViewer ? (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-end",
-                    justifyContent: "space-between",
-                    gap: "10px",
-                    flexWrap: "wrap",
-                    marginBottom: "10px",
-                  }}
-                >
-                  <div className="field-group" style={{ flex: "1 1 220px", maxWidth: "360px" }}>
-                    <label className="field-label" htmlFor="lobby-team-name">
-                      Your Team Name
-                    </label>
-                    <input
-                      id="lobby-team-name"
-                      type="text"
-                      className="input"
-                      maxLength={40}
-                      disabled={busy || isDemoSession}
-                      value={lobbyTeamName}
-                      onChange={(e) => setLobbyTeamName(e.target.value)}
-                      placeholder="Coach Display Name"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    disabled={
-                      busy ||
-                      isDemoSession ||
-                      lobbyTeamName.trim().length < 2 ||
-                      lobbyTeamName.trim() === myStoredName
-                    }
-                    onClick={() => void onUpdateMyTeamName(lobbyTeamName.trim())}
-                  >
-                    Save Name
+              {!readOnlyViewer && !isDemoSession && onJumpToSettingsTab ? (
+                <p className="small muted" style={{ margin: "0 0 10px" }}>
+                  Your team name is set once for all your leagues in{" "}
+                  <button type="button" className="link-inline" onClick={onJumpToSettingsTab}>
+                    Settings
                   </button>
-                </div>
+                  .
+                </p>
               ) : null}
 
               <div className="roster-grid">
