@@ -43,6 +43,7 @@ import {
   resolveRulesetForWeek,
   type SnapshotQueryRange,
   type StoredMatchupRecord,
+  type UserProfileRecord,
   type WorkoutQueryRange,
 } from "./store.js";
 
@@ -114,6 +115,7 @@ export class InMemoryAppStore implements AppStore {
     string,
     { blockerUid: string; blockedUid: string; displayName: string; blockedAt: string }
   >();
+  private readonly userProfiles = new Map<string, UserProfileRecord>();
   private readonly oauthConnectionsById = new Map<string, OAuthConnectionRecord>();
   private readonly oauthNoncesById = new Map<string, OAuthStateNonceRecord>();
 
@@ -1176,5 +1178,18 @@ export class InMemoryAppStore implements AppStore {
     }
     rows.sort((a, b) => b.blockedAt.localeCompare(a.blockedAt));
     return rows;
+  }
+
+  async getUserProfile(uid: string): Promise<UserProfileRecord | null> {
+    const rec = this.userProfiles.get(uid);
+    return rec ? { ...rec } : null;
+  }
+
+  async upsertUserProfile(profile: UserProfileRecord): Promise<void> {
+    this.userProfiles.set(profile.uid, { ...profile });
+  }
+
+  async deleteUserProfile(uid: string): Promise<boolean> {
+    return this.userProfiles.delete(uid);
   }
 }

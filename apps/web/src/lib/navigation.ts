@@ -45,12 +45,15 @@ export const DEMO_MOBILE_TABS: readonly NavTab[] = [
   { id: "settings", label: "Settings", mobileLabel: "Settings" },
 ];
 
-/** Production app order when in a league: Matchup · Standings · Ally · Leagues · Settings. */
+/**
+ * Production app order when in a league: Matchup · Standings · Ally · Leagues · Settings.
+ * The Leagues tab is the only league switcher (no header toggle): list, join, create, manage.
+ */
 export const PROD_TABS: readonly NavTab[] = [
   { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
   { id: "standings", label: "Standings", mobileLabel: "Standings" },
   { id: "ally-sync", label: "Roster & Ally", mobileLabel: "Ally" },
-  { id: "leagues", label: "My Leagues", mobileLabel: "Leagues" },
+  { id: "leagues", label: "Leagues", mobileLabel: "Leagues" },
   { id: "settings", label: "Settings", mobileLabel: "Settings" },
 ];
 
@@ -58,7 +61,7 @@ export const WEB_VIEWER_TABS: readonly NavTab[] = [
   { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
   { id: "standings", label: "Standings", mobileLabel: "Standings" },
   { id: "ally-sync", label: "Roster & Ledger", mobileLabel: "Ledger" },
-  { id: "leagues", label: "My Leagues", mobileLabel: "Leagues" },
+  { id: "leagues", label: "Leagues", mobileLabel: "Leagues" },
   { id: "settings", label: "Watch & Account", mobileLabel: "Account" },
 ];
 
@@ -108,8 +111,4 @@ export function landingTab(urlTab: AppTab | null | undefined, input: NavInput): 
     return "matchup";
   }
   return input.leagueCount > 0 ? "matchup" : "leagues";
-}
-
-export function shouldShowLeagueSwitcher(input: NavInput): boolean {
-  return input.mode !== "demo-host" && input.signedIn && input.leagueCount >= 1;
 }

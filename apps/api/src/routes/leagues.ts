@@ -48,6 +48,7 @@ import {
   type LeagueSettingsPatch,
   resolveRulesetForWeek,
   type StoredMatchupRecord,
+  type UserProfileRecord,
 } from "../store.js";
 import { computeUserSyncVerification } from "../sync-verification.js";
 
@@ -885,6 +886,44 @@ function buildLeagueMatchupsAndStandings(params: {
   };
 }
 
+/**
+ * Personal timezone / day-reset changes are frozen once a real league's schedule is locked or
+ * Week 1 has started, so a member cannot re-window already-scored days.
+ */
+function arePersonalPrefsLocked(league: LeagueRecord, nowUtcIso: string): boolean {
+  if (league.isDemo) {
+    return false;
+  }
+  if (league.lockedSchedule && league.lockedSchedule.length > 0) {
+    return true;
+  }
+  const windows = buildSeasonWeeks({
+    seasonStartDate: league.seasonStartDate,
+    totalWeeks: league.totalWeeks,
+    timeZone: league.timezone,
+    statCorrectionHours: league.statCorrectionHours,
+  });
+  return resolveCurrentWeekNumber(windows, nowUtcIso) > 0;
+}
+
+function profilePrefsPatch(profile: UserProfileRecord | null): {
+  timeZone?: string;
+  dayResetHour?: number;
+} {
+  const patch: { timeZone?: string; dayResetHour?: number } = {};
+  if (profile?.timeZone) {
+    patch.timeZone = profile.timeZone;
+  }
+  if (typeof profile?.dayResetHour === "number" && profile.dayResetHour > 0) {
+    patch.dayResetHour = profile.dayResetHour;
+  }
+  return patch;
+}
+
+function emptyProfile(uid: string): UserProfileRecord {
+  return { uid, teamName: null, timeZone: null, dayResetHour: null, updatedAt: "" };
+}
+
 export interface LeagueRouteDeps {
   store: AppStore;
   authVerifier?: AuthVerifier | undefined;
@@ -1024,8 +1063,9 @@ export async function handleLeagueRoutes(
       throw new HttpError(400, "INVALID_PAYLOAD", "useLeagueMedian must be a boolean.");
     }
     const useLeagueMedian = body.useLeagueMedian !== false;
+    const creatorProfile = await deps.store.getUserProfile(auth.uid);
     const rawDisplayName = sanitizeDisplayName(body.displayName, {
-      fallback: auth.displayName ?? "Commissioner",
+      fallback: creatorProfile?.teamName ?? auth.displayName ?? "Commissioner",
     });
 
     const scoringPreset: ScoringPresetId =
@@ -1115,12 +1155,16 @@ export async function handleLeagueRoutes(
       }
     }
 
+    const creatorPrefs = profilePrefsPatch(creatorProfile);
     const league: LeagueRecord = {
       leagueId,
       name: rawName.trim(),
       commissionerUid: auth.uid,
       memberUids,
       memberProfiles,
+      ...(Object.keys(creatorPrefs).length > 0
+        ? { memberPreferences: { [auth.uid]: creatorPrefs } }
+        : {}),
       isDemo,
       timezone,
       seasonStartDate,
@@ -1270,8 +1314,9 @@ export async function handleLeagueRoutes(
     if (!isPlainRecord(body) || typeof body.inviteCode !== "string" || !body.inviteCode.trim()) {
       throw new HttpError(400, "INVALID_PAYLOAD", "inviteCode is required.");
     }
+    const joinerProfile = await deps.store.getUserProfile(auth.uid);
     const displayName = sanitizeDisplayName(body.displayName, {
-      fallback: auth.displayName ?? "Manager",
+      fallback: joinerProfile?.teamName ?? auth.displayName ?? "Manager",
     });
 
     const tokenHash = hashSecretToken(body.inviteCode.trim());
@@ -1312,10 +1357,131 @@ export async function handleLeagueRoutes(
       throw new HttpError(status, outcome.code, outcome.message);
     }
 
+    let joinedLeague = outcome.league;
+    const joinerPrefs = profilePrefsPatch(joinerProfile);
+    const joinNowIso = deps.now().toISOString();
+    if (
+      !outcome.alreadyMember &&
+      Object.keys(joinerPrefs).length > 0 &&
+      !arePersonalPrefsLocked(joinedLeague, joinNowIso)
+    ) {
+      joinedLeague =
+        (await deps.store.updateMemberPreferences(
+          joinedLeague.leagueId,
+          auth.uid,
+          joinerPrefs,
+          joinNowIso,
+        )) ?? joinedLeague;
+    }
+
     sendJson(res, 200, {
       ok: true,
       alreadyMember: outcome.alreadyMember,
-      league: outcome.league,
+      league: joinedLeague,
+    });
+    return true;
+  }
+
+  if (pathname === "/api/me/profile" && (method === "GET" || method === "PATCH")) {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const stored = await deps.store.getUserProfile(auth.uid);
+    if (method === "GET") {
+      sendJson(res, 200, { profile: stored ?? emptyProfile(auth.uid) });
+      return true;
+    }
+
+    const body = await readJsonBody(req);
+    if (!isPlainRecord(body)) {
+      throw new HttpError(400, "INVALID_PAYLOAD", "Request body must be a JSON object.");
+    }
+
+    const next: UserProfileRecord = { ...(stored ?? emptyProfile(auth.uid)) };
+    let teamNameChanged = false;
+    let prefsChanged = false;
+
+    if (body.teamName !== undefined) {
+      next.teamName = sanitizeDisplayName(body.teamName, { required: true });
+      teamNameChanged = true;
+    }
+    if (body.timeZone !== undefined) {
+      if (body.timeZone === null || body.timeZone === "") {
+        next.timeZone = null;
+      } else if (typeof body.timeZone !== "string" || !isValidTimeZone(body.timeZone.trim())) {
+        throw new HttpError(
+          400,
+          "INVALID_TIMEZONE",
+          "timeZone must be a valid IANA timezone or null.",
+        );
+      } else {
+        next.timeZone = body.timeZone.trim();
+      }
+      prefsChanged = true;
+    }
+    if (body.dayResetHour !== undefined) {
+      if (body.dayResetHour === null) {
+        next.dayResetHour = null;
+      } else if (
+        typeof body.dayResetHour !== "number" ||
+        !Number.isInteger(body.dayResetHour) ||
+        body.dayResetHour < 0 ||
+        body.dayResetHour > 12
+      ) {
+        throw new HttpError(
+          400,
+          "INVALID_PAYLOAD",
+          "dayResetHour must be an integer between 0 and 12 (or null to clear).",
+        );
+      } else {
+        next.dayResetHour = body.dayResetHour;
+      }
+      prefsChanged = true;
+    }
+    if (!teamNameChanged && !prefsChanged) {
+      throw new HttpError(
+        400,
+        "INVALID_PAYLOAD",
+        "Provide teamName, timeZone, or dayResetHour to update.",
+      );
+    }
+
+    const nowUtcIso = deps.now().toISOString();
+    next.updatedAt = nowUtcIso;
+    await deps.store.upsertUserProfile(next);
+
+    const leagues = await deps.store.listLeaguesForUser(auth.uid);
+    const lockedLeagueIds: string[] = [];
+    for (const league of leagues) {
+      const patch: {
+        displayName?: string;
+        timeZone?: string | null;
+        dayResetHour?: number | null;
+      } = {};
+      if (teamNameChanged && next.teamName) {
+        patch.displayName = next.teamName;
+      }
+      if (prefsChanged) {
+        if (arePersonalPrefsLocked(league, nowUtcIso)) {
+          lockedLeagueIds.push(league.leagueId);
+        } else {
+          patch.timeZone = next.timeZone;
+          patch.dayResetHour = next.dayResetHour;
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        await deps.store.updateMemberPreferences(league.leagueId, auth.uid, patch, nowUtcIso);
+      }
+    }
+
+    sendJson(res, 200, {
+      profile: next,
+      leaguesUpdated: leagues.length,
+      lockedLeagueIds,
     });
     return true;
   }

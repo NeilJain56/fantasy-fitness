@@ -1586,4 +1586,48 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       ),
     ).toBe("FINALIZED_WEEK_LOCKED");
   });
+  it("round-trips userProfiles via get/upsert/delete and normalizes malformed fields", async () => {
+    const fake = createFakeFirestore();
+    const store = new FirestoreAppStore(
+      { projectId: "proj-test", firestoreDatabaseId: "ff-db" },
+      fake.db,
+    );
+
+    expect(await store.getUserProfile("u-alice")).toBeNull();
+    expect(await store.deleteUserProfile("u-alice")).toBe(false);
+
+    const profile = {
+      uid: "u-alice",
+      teamName: "Alice Aces",
+      timeZone: "America/Chicago",
+      dayResetHour: 4,
+      updatedAt: "2026-04-04T12:00:00.000Z",
+    };
+    await store.upsertUserProfile(profile);
+    expect(fake.collections.get("userProfiles")?.get("u-alice")).toEqual(profile);
+    expect(await store.getUserProfile("u-alice")).toEqual(profile);
+
+    // Upsert overwrites, including clearing fields to null
+    await store.upsertUserProfile({ ...profile, timeZone: null, dayResetHour: null });
+    expect(await store.getUserProfile("u-alice")).toEqual({
+      ...profile,
+      timeZone: null,
+      dayResetHour: null,
+    });
+
+    // Malformed stored data normalizes to nulls / empty updatedAt
+    fake.collections.get("userProfiles")?.set("u-bob", { teamName: 7, dayResetHour: "5" });
+    expect(await store.getUserProfile("u-bob")).toEqual({
+      uid: "u-bob",
+      teamName: null,
+      timeZone: null,
+      dayResetHour: null,
+      updatedAt: "",
+    });
+
+    expect(await store.deleteUserProfile("u-alice")).toBe(true);
+    expect(await store.getUserProfile("u-alice")).toBeNull();
+    expect(fake.collections.get("userProfiles")?.has("u-alice")).toBe(false);
+    expect(await store.getUserProfile("u-bob")).not.toBeNull();
+  });
 });

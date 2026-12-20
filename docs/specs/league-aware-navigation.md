@@ -6,6 +6,11 @@
 - **PR Strategy:** `Single PR` (`feat/league-aware-navigation`)
 - **Owner / PR(s):** `feat/league-aware-navigation`
 
+> **Update (`feat/league-settings-simplify`):** the header league toggle (`LeagueSwitcher`,
+> `shouldShowLeagueSwitcher`) has been removed. The bottom-bar **Leagues** tab is now the only place to
+> switch leagues. See [`simplified-league-and-settings.md`](./simplified-league-and-settings.md).
+> Switcher sections below are kept for history.
+
 ## 1. Problem & Goal
 
 The production app (native Capacitor shell + staging mobile preview + web viewer) always shows

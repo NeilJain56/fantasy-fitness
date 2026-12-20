@@ -3161,183 +3161,6 @@ table.data-table tbody tr.row-clickable:hover td {
   flex-wrap: wrap;
 }
 
-/* League context bar (inside .top-header, last child) */
-.league-context-bar {
-  background: var(--bg-charcoal);
-  border-top: 1px solid var(--border-dark);
-}
-
-.league-context-inner {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 6px max(14px, env(safe-area-inset-right, 0px)) 6px
-    max(14px, env(safe-area-inset-left, 0px));
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.league-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 4px 12px 4px 8px;
-  border: 1px solid var(--border-dark);
-  border-radius: var(--radius-sm);
-  background: var(--bg-obsidian);
-  color: var(--ink-on-dark);
-  font-family: var(--font-display);
-  font-size: 1.05rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  cursor: pointer;
-}
-
-.league-chip:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.league-chip:hover:not(:disabled) {
-  border-color: var(--ink-muted);
-}
-
-.league-chip-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.league-chip-count {
-  flex: 0 0 auto;
-  min-width: 20px;
-  padding: 0 5px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-dark-control);
-  color: var(--ink-on-dark-muted);
-  font-family: var(--font-sans);
-  font-size: 0.72rem;
-  font-weight: 700;
-  line-height: 18px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.league-chip-caret {
-  flex: 0 0 auto;
-  color: var(--ink-on-dark-muted);
-  font-size: 0.9rem;
-  line-height: 1;
-}
-
-/* League bottom sheet (reuses .modal-backdrop + .modal-sheet) */
-.modal-backdrop.league-sheet-backdrop {
-  align-items: flex-end;
-  padding: 0;
-}
-
-.modal-sheet.league-sheet {
-  width: 100%;
-  max-height: 80vh;
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
-  border-bottom: none;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
-.league-sheet-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-}
-
-.league-sheet-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 16px;
-  border: none;
-  border-bottom: 1px solid var(--border-subtle);
-  border-left: 3px solid transparent;
-  background: var(--bg-surface);
-  color: var(--ink-primary);
-  text-align: left;
-  cursor: pointer;
-}
-
-.league-sheet-row:hover {
-  background: var(--bg-zebra);
-}
-
-.league-sheet-row:focus-visible {
-  outline: 2px solid var(--navy);
-  outline-offset: -2px;
-}
-
-.league-sheet-row[aria-current="true"] {
-  border-left-color: var(--navy);
-  background: var(--navy-tint);
-}
-
-.league-sheet-row-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.league-sheet-row-name {
-  font-weight: 700;
-  font-size: 0.94rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.league-sheet-row-meta {
-  font-size: 0.78rem;
-  color: var(--ink-secondary);
-}
-
-.league-sheet-row-check {
-  flex: 0 0 auto;
-  color: var(--navy);
-}
-
-.league-sheet-footer {
-  padding: 12px 16px;
-  background: var(--bg-zebra);
-  border-top: 1px solid var(--border-subtle);
-}
-
-.league-sheet-join {
-  width: 100%;
-  min-height: 44px;
-  justify-content: center;
-}
-
-@media (min-width: 768px) {
-  .modal-backdrop.league-sheet-backdrop {
-    align-items: center;
-    padding: 14px;
-  }
-  .modal-sheet.league-sheet {
-    width: min(440px, 100%);
-    border-radius: var(--radius-md);
-    border-bottom: 1px solid var(--border-dark);
-    padding-bottom: 0;
-  }
-}
-
 /* Zero-league "Your Sync" strip on the Leagues home */
 .sync-strip {
   display: flex;
@@ -3377,38 +3200,246 @@ table.data-table tbody tr.row-clickable:hover td {
   margin-left: auto;
 }
 
-.league-hub-card {
+/* League tab: Your leagues list */
+.leagues-home {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
+}
+
+.league-list {
+  list-style: none;
+  margin: -16px;
   padding: 0;
+}
+
+.league-list > li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.league-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 16px;
+  border: none;
+  border-left: 3px solid transparent;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.league-list-row:hover {
+  background: var(--bg-zebra);
+}
+
+.league-list-row:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+.league-list-row.is-active {
+  border-left-color: var(--navy);
+  background: var(--navy-tint);
+}
+
+.league-list-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.league-list-name {
+  font-weight: 700;
+  font-size: 0.94rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.league-list-meta {
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.league-list-stamps {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.league-list-chevron {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+}
+
+/* Collapsible sections (native <details>/<summary>), collapsed by default */
+.module-disclosure > summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 44px;
+  border-bottom: none;
+}
+
+.module-disclosure[open] > summary {
+  border-bottom: 1px solid var(--border-dark);
+}
+
+.module-disclosure > summary::-webkit-details-marker,
+.disclosure-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.module-disclosure > summary::after,
+.disclosure-summary::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 3px 0;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+.module-disclosure > summary::after {
+  color: var(--ink-on-dark-muted);
+}
+
+.module-disclosure[open] > summary::after,
+.disclosure-group[open] > .disclosure-summary::after {
+  transform: rotate(-135deg);
+  margin-bottom: -3px;
+}
+
+.module-disclosure > summary .module-bar-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.module-disclosure > summary:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: -4px;
+}
+
+.disclosure-group + .disclosure-group {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.disclosure-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 16px;
+  cursor: pointer;
+  color: var(--ink-primary);
+  background: var(--bg-surface);
+}
+
+.disclosure-summary:hover {
+  background: var(--bg-zebra);
+}
+
+.disclosure-summary:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+.disclosure-group[open] > .disclosure-summary {
+  background: var(--bg-col-header);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.disclosure-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.disclosure-meta {
+  flex: 0 0 auto;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.disclosure-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+
+/* Inset variant: a single bordered group inside a padded module body (e.g. Advanced options) */
+.disclosure-group.is-inset {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
-.league-hub-card.is-selected {
-  border-color: var(--navy);
-  box-shadow: inset 0 0 0 1px var(--navy);
+.disclosure-group.is-inset > .disclosure-summary {
+  padding: 8px 12px;
 }
 
-.league-hub-select {
-  border: none;
-  background: transparent;
+.disclosure-group.is-inset > .disclosure-body {
   padding: 12px;
-  text-align: left;
+}
+
+.disclosure-group.is-danger > .disclosure-summary {
+  color: var(--broadcast-red);
+}
+
+.disclosure-group.is-danger[open] > .disclosure-summary {
+  background: var(--broadcast-red-tint);
+}
+
+.inset-row {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-zebra);
+  border: 1px solid var(--border-subtle);
+}
+
+.grid-2.form-grid {
+  gap: 12px;
+}
+
+/* Settings: one Privacy & legal area next to Delete Account */
+.settings-legal {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  cursor: pointer;
-  width: 100%;
-  color: inherit;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
 }
 
-.league-hub-actions {
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-zebra);
-  padding: 8px 12px;
+.settings-legal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+}
+
+.settings-legal-links {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .demo-strip-link {

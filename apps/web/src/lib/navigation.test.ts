@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as navigation from "./navigation.js";
 import {
   coerceTab,
   computeVisibleTabs,
@@ -6,7 +7,6 @@ import {
   DEMO_TABS,
   landingTab,
   type NavInput,
-  shouldShowLeagueSwitcher,
 } from "./navigation.js";
 import type { AppTab } from "./types.js";
 
@@ -164,15 +164,22 @@ describe("landingTab", () => {
   });
 });
 
-describe("shouldShowLeagueSwitcher", () => {
-  it("is false at zero leagues, true at 1 and 3, false on the demo host", () => {
-    expect(shouldShowLeagueSwitcher(input({ leagueCount: 0 }))).toBe(false);
-    expect(shouldShowLeagueSwitcher(input({ leagueCount: 1 }))).toBe(true);
-    expect(shouldShowLeagueSwitcher(input({ leagueCount: 3 }))).toBe(true);
-    expect(
-      shouldShowLeagueSwitcher(input({ mode: "web-viewer", isNative: false, leagueCount: 2 })),
-    ).toBe(true);
-    expect(shouldShowLeagueSwitcher(input({ mode: "demo-host", leagueCount: 3 }))).toBe(false);
-    expect(shouldShowLeagueSwitcher(input({ signedIn: false, leagueCount: 3 }))).toBe(false);
+describe("League tab is the only league switcher", () => {
+  it("exports no header league-toggle helper", () => {
+    expect("shouldShowLeagueSwitcher" in navigation).toBe(false);
+  });
+
+  it("keeps a Leagues tab in every signed-in mode, including with zero leagues", () => {
+    for (const leagueCount of [0, 1, 3]) {
+      const app = computeVisibleTabs(input({ leagueCount }));
+      expect(app.find((t) => t.id === "leagues")).toMatchObject({
+        label: "Leagues",
+        mobileLabel: "Leagues",
+      });
+      const viewer = computeVisibleTabs(
+        input({ mode: "web-viewer", isNative: false, leagueCount }),
+      );
+      expect(viewer.some((t) => t.id === "leagues")).toBe(true);
+    }
   });
 });
