@@ -1,6 +1,10 @@
 import { AlertCircle, CheckCircle2, RefreshCw, ShieldAlert } from "lucide-react";
 import { formatCalendarDate, formatLocalDateTime } from "../lib/mvp-helpers.js";
-import type { NativeHealthReadReportEntry, NativeHealthReadType } from "../lib/native-health.js";
+import type {
+  NativeHealthDayTotals,
+  NativeHealthReadReportEntry,
+  NativeHealthReadType,
+} from "../lib/native-health.js";
 import type { WatchBrandId } from "../lib/native-platform.js";
 import type { SyncVerificationStatus } from "../lib/types.js";
 import { formatSleepDuration } from "./TeamShield.js";
@@ -22,6 +26,8 @@ export interface DataPullCheckCardProps {
   idleHint?: string | undefined;
   /** Per-type counts from the last on-device read, so an empty type is visible instead of silent. */
   readReport?: NativeHealthReadReportEntry[] | undefined;
+  /** Daily totals from the last on-device sync, so days other than today are visible. */
+  days?: NativeHealthDayTotals[] | undefined;
 }
 
 const READ_TYPE_LABELS: Record<NativeHealthReadType, string> = {
@@ -42,10 +48,34 @@ function formatReadCount(entry: NativeHealthReadReportEntry): string {
   return `${entry.count.toLocaleString()} record${entry.count === 1 ? "" : "s"}`;
 }
 
-function getEmptyTypeHint(source: SyncVerificationStatus["activeSource"]): string {
-  return source === "health_connect"
-    ? "Nothing came back for the types marked 0. Check Health Connect → App permissions → Fantasy Fitness, and that your watch app shares those types with Health Connect."
-    : "Nothing came back for the types marked 0. On iPhone open Settings → Health → Data Access & Devices → Fantasy Fitness and turn those on, and check your watch app shares them with Apple Health.";
+/** True when every step record came from a phone, i.e. the watch app is not writing steps. */
+export function isPhoneOnlySteps(entry: NativeHealthReadReportEntry | undefined): boolean {
+  if (!entry || entry.count === 0 || entry.sources.length === 0) return false;
+  return entry.sources.every((name) => /\b(iphone|phone|pixel|galaxy)\b/i.test(name));
+}
+
+export function getEmptyTypeHint(
+  source: SyncVerificationStatus["activeSource"],
+  brand: WatchBrandId,
+): string {
+  if (source === "health_connect") {
+    return "Nothing came back for the types marked 0. Check Health Connect → App permissions → Fantasy Fitness, and that your watch app shares those types with Health Connect.";
+  }
+  const permissions =
+    "Check Settings → Health → Data Access & Devices → Fantasy Fitness has those types on.";
+  switch (brand) {
+    case "garmin":
+      return `Nothing came back for the types marked 0. If other types did come through, permissions are fine and Garmin Connect is not writing these to Apple Health: in the Health app, Browse → Heart → Heart Rate → Data Sources & Access should list Connect. If it doesn't, in Garmin Connect open More → Settings → Connected Apps → Apple Health, turn it off and back on, allow every type, then sync your watch. ${permissions}`;
+    case "whoop":
+      return `Nothing came back for the types marked 0. Check WHOOP → More → App Settings → Integrations → Apple Health shares them. ${permissions}`;
+    default:
+      return `Nothing came back for the types marked 0. ${permissions} Also check your watch app shares them with Apple Health.`;
+  }
+}
+
+function formatLatest(iso: string | undefined, timezone: string): string {
+  if (!iso) return "";
+  return ` · newest ${formatLocalDateTime(iso, timezone)}`;
 }
 
 function getZeroDataTroubleshooting(brand: WatchBrandId): { step1: string; step2: string } {
@@ -99,6 +129,7 @@ export function DataPullCheckCard({
   title = "Data Pull Check",
   idleHint,
   readReport,
+  days,
 }: DataPullCheckCardProps) {
   const isErrorState = Boolean(permissionDenied || lastPullError);
   const isNoDataState =
@@ -317,6 +348,7 @@ export function DataPullCheckCard({
                       {!entry.error && entry.sources.length > 0
                         ? ` · ${entry.sources.join(", ")}`
                         : ""}
+                      {!entry.error ? formatLatest(entry.latestAt, timezone) : ""}
                     </span>
                   </li>
                 );
@@ -326,9 +358,46 @@ export function DataPullCheckCard({
               (e) => (e.count === 0 && !OPTIONAL_READ_TYPES.has(e.type)) || e.error !== undefined,
             ) ? (
               <p className="small muted" style={{ margin: "6px 0 0" }}>
-                {getEmptyTypeHint(syncStatus?.activeSource ?? null)}
+                {getEmptyTypeHint(syncStatus?.activeSource ?? null, selectedBrand)}
               </p>
             ) : null}
+            {isPhoneOnlySteps(readReport.find((e) => e.type === "steps")) ? (
+              <p className="small muted" style={{ margin: "6px 0 0" }}>
+                Steps came only from your phone, so steps taken without it aren't counted. Make sure
+                your watch app is allowed to write Steps to{" "}
+                {syncStatus?.activeSource === "health_connect" ? "Health Connect" : "Apple Health"}.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {days && days.length > 0 ? (
+          <div className="pull-read-report">
+            <div className="pull-kpi-caption tabular">Synced days · last 7 days</div>
+            <table className="small tabular" style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr className="muted" style={{ textAlign: "right" }}>
+                  <th style={{ textAlign: "left", fontWeight: 600 }}>Day</th>
+                  <th style={{ fontWeight: 600 }}>Steps</th>
+                  <th style={{ fontWeight: 600 }}>Sleep</th>
+                  <th style={{ fontWeight: 600 }}>Active</th>
+                  <th style={{ fontWeight: 600 }}>Zone 2</th>
+                  <th style={{ fontWeight: 600 }}>Workouts</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...days].reverse().map((day) => (
+                  <tr key={day.localDate} style={{ textAlign: "right" }}>
+                    <td style={{ textAlign: "left" }}>{formatCalendarDate(day.localDate)}</td>
+                    <td>{day.steps.toLocaleString()}</td>
+                    <td>{formatSleepDuration(day.sleepMinutes)}</td>
+                    <td>{day.activeMinutes}m</td>
+                    <td>{day.zone2Minutes}m</td>
+                    <td>{day.workoutCount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : null}
 
