@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { generateDeterministicDemoWeek, hashSecretToken } from "@fantasy-fitness/connectors";
+import { hashSecretToken } from "@fantasy-fitness/connectors";
 import {
   type AllyFlexPick,
   addCalendarDays,
@@ -71,14 +71,6 @@ const RESERVED_DISPLAY_NAMES = new Set([
   "admin",
   "administrator",
 ]);
-const DEMO_TEAMMATES = [
-  { uid: "demo-maya", displayName: "Maya Lin", archetype: "runner" as const, seed: 11 },
-  { uid: "demo-liam", displayName: "Liam Brooks", archetype: "sleeper" as const, seed: 22 },
-  { uid: "demo-zoe", displayName: "Zoe Carter", archetype: "balanced" as const, seed: 33 },
-  { uid: "demo-noah", displayName: "Noah Patel", archetype: "lifter" as const, seed: 44 },
-  { uid: "demo-kai", displayName: "Kai Rivera", archetype: "runner" as const, seed: 55 },
-];
-
 function getEffectiveMaxMembers(league: LeagueRecord): number {
   const raw = league.maxMembers ?? DEFAULT_MAX_LEAGUE_MEMBERS;
   return Math.max(MIN_LEAGUE_MEMBERS, Math.min(HARD_MAX_LEAGUE_MEMBERS, raw));
@@ -328,91 +320,6 @@ function resolveCurrentWeekNumber(windows: readonly WeekWindow[], nowUtcIso: str
   return windows[windows.length - 1]?.weekNumber ?? 0;
 }
 
-async function seedDemoWeekDataForLeague(params: {
-  store: AppStore;
-  league: LeagueRecord;
-  windows: readonly WeekWindow[];
-  nowUtcIso: string;
-}): Promise<number> {
-  let recordsWritten = 0;
-  const currentWeek = Math.max(1, resolveCurrentWeekNumber(params.windows, params.nowUtcIso));
-  const targetWeeks = params.windows.filter((w) => w.weekNumber <= currentWeek).slice(-2);
-
-  for (const week of targetWeeks) {
-    for (const teammate of DEMO_TEAMMATES) {
-      if (!params.league.memberUids.includes(teammate.uid)) continue;
-      const generated = generateDeterministicDemoWeek({
-        userId: teammate.uid,
-        localDates: week.localDates,
-        timeZone: params.league.timezone,
-        seed: teammate.seed + week.weekNumber * 7,
-        archetype: teammate.archetype,
-      });
-      for (const snap of generated.snapshots) {
-        await params.store.upsertDailySnapshot(snap);
-        recordsWritten += 1;
-      }
-      for (const workout of generated.workouts) {
-        await params.store.upsertWorkout(workout);
-        recordsWritten += 1;
-      }
-    }
-
-    // Seed demo metrics for the caller too so an instant Demo League looks alive out of the box.
-    const ownerWeek = generateDeterministicDemoWeek({
-      userId: params.league.commissionerUid,
-      localDates: week.localDates,
-      timeZone: params.league.timezone,
-      seed: 99 + week.weekNumber * 5,
-      archetype: "balanced",
-    });
-    for (const snap of ownerWeek.snapshots) {
-      await params.store.upsertDailySnapshot(snap);
-      recordsWritten += 1;
-    }
-    for (const workout of ownerWeek.workouts) {
-      await params.store.upsertWorkout(workout);
-      recordsWritten += 1;
-    }
-
-    // Seed realistic Ally Flex pick for the commissioner from a guaranteed non-opponent teammate.
-    const schedule = getEffectiveRegularSchedule(params.league);
-    const weekSchedule = schedule.find((s) => s.weekNumber === week.weekNumber);
-    const ownerMatchup = weekSchedule?.matchups.find(
-      (m) =>
-        m.homeUserId === params.league.commissionerUid ||
-        m.awayUserId === params.league.commissionerUid,
-    );
-    const opponentUid = ownerMatchup
-      ? ownerMatchup.homeUserId === params.league.commissionerUid
-        ? ownerMatchup.awayUserId === LEAGUE_MEDIAN_OPPONENT_ID
-          ? null
-          : ownerMatchup.awayUserId
-        : ownerMatchup.homeUserId
-      : null;
-
-    const ally = params.league.memberUids.find(
-      (uid) => uid !== params.league.commissionerUid && uid !== opponentUid,
-    );
-    if (ally) {
-      await params.store.upsertAllyPick({
-        pickId: `${params.league.leagueId}_w${week.weekNumber}_${params.league.commissionerUid}`,
-        leagueId: params.league.leagueId,
-        weekNumber: week.weekNumber,
-        pickerId: params.league.commissionerUid,
-        targetUserId: ally,
-        opponentUserId: opponentUid,
-        metricCategory: "sleep",
-        memberUids: [...params.league.memberUids],
-        lockedAt: week.allyPickLockUtc,
-        updatedAt: params.nowUtcIso,
-      });
-    }
-  }
-
-  return recordsWritten;
-}
-
 interface LeagueEvaluationContext {
   league: LeagueRecord;
   windows: WeekWindow[];
@@ -483,7 +390,6 @@ function evaluateWeekMatchups(params: {
       currentWeekStartLocalDate: window.startLocalDate,
       snapshots: params.ctx.snapshots,
       lookbackDays: 28,
-      isDemoLeague: params.ctx.league.isDemo,
     });
     const breakdown = scoreUserWeek({
       userId: uid,
@@ -495,7 +401,6 @@ function evaluateWeekMatchups(params: {
       workouts: params.ctx.workouts,
       baseline,
       ruleset,
-      isDemoLeague: params.ctx.league.isDemo,
     });
     memberBreakdowns.set(uid, breakdown);
   }
@@ -893,9 +798,6 @@ function buildLeagueMatchupsAndStandings(params: {
  * Week 1 has started, so a member cannot re-window already-scored days.
  */
 function arePersonalPrefsLocked(league: LeagueRecord, nowUtcIso: string): boolean {
-  if (league.isDemo) {
-    return false;
-  }
   if (league.lockedSchedule && league.lockedSchedule.length > 0) {
     return true;
   }
@@ -1013,15 +915,9 @@ export async function handleLeagueRoutes(
       throw new HttpError(400, "INVALID_TIMEZONE", `Invalid IANA timezone "${timezone}".`);
     }
 
-    if (body.isDemo !== undefined && typeof body.isDemo !== "boolean") {
-      throw new HttpError(400, "INVALID_PAYLOAD", "isDemo must be a boolean.");
-    }
-    const isDemo = body.isDemo === true;
     const nowUtcIso = deps.now().toISOString();
     const todayLocal = getLocalDateInTimeZone(nowUtcIso, timezone);
-    const defaultStart = isDemo
-      ? addCalendarDays(getMondayOnOrBefore(todayLocal), -7)
-      : getMondayOnOrBefore(todayLocal);
+    const defaultStart = getMondayOnOrBefore(todayLocal);
 
     const rawStart = body.seasonStartDate ?? defaultStart;
     if (typeof rawStart !== "string" || !isValidLocalDate(rawStart)) {
@@ -1119,14 +1015,6 @@ export async function handleLeagueRoutes(
       );
     }
     const maxMembers = maxMembersRaw;
-    if (isDemo && maxMembers < 1 + DEMO_TEAMMATES.length) {
-      throw new HttpError(
-        400,
-        "INVALID_PAYLOAD",
-        `Demo leagues require maxMembers >= ${1 + DEMO_TEAMMATES.length}.`,
-      );
-    }
-
     const consolationBracketName =
       body.consolationBracketName !== undefined
         ? sanitizeConsolationBracketName(body.consolationBracketName)
@@ -1159,15 +1047,13 @@ export async function handleLeagueRoutes(
       }
     }
 
-    if (!isDemo) {
-      const syncVerification = await computeUserSyncVerification(deps.store, auth.uid);
-      if (!syncVerification.verified) {
-        throw new HttpError(
-          403,
-          "SYNC_VERIFICATION_REQUIRED",
-          "Verify your fitness data sync before creating a league.",
-        );
-      }
+    const syncVerification = await computeUserSyncVerification(deps.store, auth.uid);
+    if (!syncVerification.verified) {
+      throw new HttpError(
+        403,
+        "SYNC_VERIFICATION_REQUIRED",
+        "Verify your fitness data sync before creating a league.",
+      );
     }
 
     const leagueId = `lg_${randomUUID()}`;
@@ -1175,18 +1061,6 @@ export async function handleLeagueRoutes(
     const memberProfiles: Record<string, { uid: string; displayName: string }> = {
       [auth.uid]: { uid: auth.uid, displayName: rawDisplayName },
     };
-
-    if (isDemo) {
-      for (const teammate of DEMO_TEAMMATES) {
-        if (!memberUids.includes(teammate.uid)) {
-          memberUids.push(teammate.uid);
-          memberProfiles[teammate.uid] = {
-            uid: teammate.uid,
-            displayName: teammate.displayName,
-          };
-        }
-      }
-    }
 
     const creatorPrefs = profilePrefsPatch(creatorProfile);
     const league: LeagueRecord = {
@@ -1198,7 +1072,6 @@ export async function handleLeagueRoutes(
       ...(Object.keys(creatorPrefs).length > 0
         ? { memberPreferences: { [auth.uid]: creatorPrefs } }
         : {}),
-      isDemo,
       timezone,
       seasonStartDate,
       totalWeeks,
@@ -1236,15 +1109,6 @@ export async function handleLeagueRoutes(
       timeZone: timezone,
       statCorrectionHours,
     });
-
-    if (isDemo) {
-      await seedDemoWeekDataForLeague({
-        store: deps.store,
-        league,
-        windows,
-        nowUtcIso,
-      });
-    }
 
     const schedule = getEffectiveRegularSchedule(league);
 
@@ -1330,7 +1194,6 @@ export async function handleLeagueRoutes(
       timezone: league.timezone,
       totalWeeks: league.totalWeeks,
       regularSeasonWeeks: league.regularSeasonWeeks,
-      isDemo: league.isDemo,
     });
     return true;
   }
@@ -1608,7 +1471,7 @@ export async function handleLeagueRoutes(
         statCorrectionHours: league.statCorrectionHours,
       });
       const currentWeekNumber = resolveCurrentWeekNumber(windows, nowUtcIso);
-      if (!league.isDemo && (Boolean(league.lockedSchedule?.length) || currentWeekNumber > 0)) {
+      if ((league.lockedSchedule?.length ?? 0) > 0 || currentWeekNumber > 0) {
         throw new HttpError(
           409,
           "SEASON_ALREADY_STARTED",
@@ -1706,7 +1569,6 @@ export async function handleLeagueRoutes(
     const currentWeekNumber = resolveCurrentWeekNumber(windows, nowUtcIso);
 
     if (
-      !league.isDemo &&
       !league.lockedSchedule?.length &&
       currentWeekNumber === 0 &&
       explicitFromWeek === undefined
@@ -1787,13 +1649,6 @@ export async function handleLeagueRoutes(
 
     const leagueId = decodeSegment(lockScheduleMatch[1], "leagueId");
     const league = await requireCommissioner(deps.store, leagueId, auth.uid);
-    if (league.isDemo) {
-      throw new HttpError(
-        409,
-        "DEMO_SCHEDULE_DYNAMIC",
-        "Demo sandlot leagues keep rosters and schedules flexible so new visitors can join.",
-      );
-    }
     if (league.memberUids.length < 2) {
       throw new HttpError(
         409,
@@ -1844,7 +1699,7 @@ export async function handleLeagueRoutes(
     const currentWeekNumber = resolveCurrentWeekNumber(windows, nowUtcIso);
     if (
       league.memberUids.length > 1 &&
-      (Boolean(league.lockedSchedule?.length) || (currentWeekNumber > 0 && !league.isDemo))
+      (Boolean(league.lockedSchedule?.length) || currentWeekNumber > 0)
     ) {
       throw new HttpError(
         409,
@@ -1910,8 +1765,7 @@ export async function handleLeagueRoutes(
     if (method === "DELETE") {
       const canDelete =
         (!league.lockedSchedule?.length && currentWeekNumber === 0) ||
-        league.memberUids.length <= 1 ||
-        league.isDemo;
+        league.memberUids.length <= 1;
       if (!canDelete) {
         throw new HttpError(
           409,
@@ -2428,7 +2282,6 @@ export async function handleLeagueRoutes(
 
     await deps.store.upsertAllyPick(pickRecord);
     if (
-      !league.isDemo &&
       league.memberUids.length >= 2 &&
       (!league.lockedSchedule || league.lockedSchedule.length === 0) &&
       regularScheduleForLock.length > 0
@@ -2570,7 +2423,6 @@ export async function handleLeagueRoutes(
         currentWeekStartLocalDate: rawWindow.startLocalDate,
         snapshots: ctx.snapshots,
         lookbackDays: 28,
-        isDemoLeague: league.isDemo,
       });
       const soloBreakdown = scoreUserWeek({
         userId: auth.uid,
@@ -2583,7 +2435,6 @@ export async function handleLeagueRoutes(
         baseline,
         ruleset:
           resolveRulesetForWeek(ctx.rulesets, weekNumber)?.ruleset ?? DEFAULT_SCORING_RULESET,
-        isDemoLeague: league.isDemo,
       });
       fallbackFloorPoints = roundPoints(soloBreakdown.ownTotalPoints * 0.7);
     } else {
@@ -2658,7 +2509,6 @@ export async function handleLeagueRoutes(
     }
 
     if (
-      !league.isDemo &&
       league.memberUids.length >= 2 &&
       (!league.lockedSchedule || league.lockedSchedule.length === 0) &&
       evaluatedAll.weeklyResults.get(1)?.results.some((m) => m.status === "final")
@@ -2765,43 +2615,6 @@ export async function handleLeagueRoutes(
       standings: evaluatedAll.standings,
       playoffBracket: evaluatedAll.playoffBracket,
     });
-    return true;
-  }
-
-  const demoSimulateMatch = /^\/api\/leagues\/([^/]+)\/demo\/simulate$/.exec(pathname);
-  if (demoSimulateMatch && method === "POST") {
-    const auth = await resolveRequestAuth({
-      authHeader: req.headers.authorization,
-      store: deps.store,
-      authVerifier: deps.authVerifier,
-    });
-    assertUserSession(auth);
-
-    const leagueId = decodeSegment(demoSimulateMatch[1], "leagueId");
-    const league = await requireCommissioner(deps.store, leagueId, auth.uid);
-
-    if (!league.isDemo) {
-      throw new HttpError(
-        403,
-        "DEMO_ONLY",
-        "Watch simulation is strictly restricted to demo sandbox leagues.",
-      );
-    }
-
-    const windows = buildSeasonWeeks({
-      seasonStartDate: league.seasonStartDate,
-      totalWeeks: league.totalWeeks,
-      timeZone: league.timezone,
-      statCorrectionHours: league.statCorrectionHours,
-    });
-    const recordsWritten = await seedDemoWeekDataForLeague({
-      store: deps.store,
-      league,
-      windows,
-      nowUtcIso: deps.now().toISOString(),
-    });
-
-    sendJson(res, 200, { ok: true, recordsWritten });
     return true;
   }
 

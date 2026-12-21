@@ -4,7 +4,6 @@ import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const DEFAULT_APP_BASE_URL = "https://app.fantasyfitness.club";
-const DEFAULT_DEMO_BASE_URL = "https://demo.fantasyfitness.club";
 
 const BASE_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -330,11 +329,6 @@ export function createMarketingServer(options = {}) {
 
       if (pathname === "/app-config.js") {
         const appBaseUrl = sanitizeServerAppBaseUrl(serverEnv.APP_BASE_URL, serverEnv);
-        const demoBaseUrl = sanitizeServerUrl(
-          serverEnv.DEMO_BASE_URL,
-          DEFAULT_DEMO_BASE_URL,
-          serverEnv,
-        );
         const iosAppUrl = sanitizeOptionalStoreUrl(
           serverEnv.PUBLIC_IOS_APP_URL ?? serverEnv.IOS_APP_URL,
         );
@@ -342,7 +336,7 @@ export function createMarketingServer(options = {}) {
           serverEnv.PUBLIC_ANDROID_APP_URL ?? serverEnv.ANDROID_APP_URL,
         );
         const serialized = escapeJsonForScript(
-          JSON.stringify({ appBaseUrl, demoBaseUrl, iosAppUrl, androidAppUrl }),
+          JSON.stringify({ appBaseUrl, iosAppUrl, androidAppUrl }),
         );
         const script = `window.__FF_MARKETING_CONFIG__ = Object.freeze(${serialized});\n`;
         sendBuffer(

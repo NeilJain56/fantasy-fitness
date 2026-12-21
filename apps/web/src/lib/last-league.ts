@@ -10,8 +10,6 @@ export interface LastLeagueStorage {
   removeItem(key: string): void;
 }
 
-const DEMO_LEAGUE_ID = "lg_demo";
-
 export function lastLeagueKey(uid: string): string {
   return `ff_last_league:${uid}`;
 }
@@ -37,7 +35,7 @@ export function readLastLeague(uid: string, storage?: LastLeagueStorage | null):
   if (!store) return null;
   try {
     const value = store.getItem(lastLeagueKey(uid));
-    return value && value !== DEMO_LEAGUE_ID ? value : null;
+    return value ? value : null;
   } catch {
     return null;
   }
@@ -48,7 +46,7 @@ export function writeLastLeague(
   leagueId: string,
   storage?: LastLeagueStorage | null,
 ): void {
-  if (!uid || !leagueId || leagueId === DEMO_LEAGUE_ID) return;
+  if (!uid || !leagueId) return;
   const store = resolveStorage(storage);
   if (!store) return;
   try {

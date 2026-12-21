@@ -13,7 +13,6 @@ import {
 } from "@fantasy-fitness/scoring-engine";
 
 export const DEFAULT_APP_BASE_URL = "https://app.fantasyfitness.club";
-export const DEFAULT_DEMO_BASE_URL = "https://demo.fantasyfitness.club";
 
 const ZERO_WIDTH_REGEX = /[\u200B-\u200D\u2060\uFEFF]/g;
 const URL_CANDIDATE_REGEX = /https?:\/\/[^\s<>"']+/gi;
@@ -92,27 +91,11 @@ export function sanitizeAppBaseUrl(
   return sanitizeBaseUrlWithFallback(raw, DEFAULT_APP_BASE_URL, options);
 }
 
-export function sanitizeDemoBaseUrl(
-  raw: unknown,
-  options?: { allowHttpLocalhost?: boolean | undefined },
-): string {
-  return sanitizeBaseUrlWithFallback(raw, DEFAULT_DEMO_BASE_URL, options);
-}
-
 export function resolveAppBaseUrl(): string {
   const runtimeConfig = (
     globalThis as { __FF_MARKETING_CONFIG__?: { appBaseUrl?: unknown } | undefined }
   ).__FF_MARKETING_CONFIG__;
   return sanitizeAppBaseUrl(runtimeConfig?.appBaseUrl, {
-    allowHttpLocalhost: isLocalBrowserHost(),
-  });
-}
-
-export function resolveDemoBaseUrl(): string {
-  const runtimeConfig = (
-    globalThis as { __FF_MARKETING_CONFIG__?: { demoBaseUrl?: unknown } | undefined }
-  ).__FF_MARKETING_CONFIG__;
-  return sanitizeDemoBaseUrl(runtimeConfig?.demoBaseUrl, {
     allowHttpLocalhost: isLocalBrowserHost(),
   });
 }
@@ -176,14 +159,6 @@ function sanitizeBaseForLink(baseUrl?: string): string {
 
 export function buildStartLeagueUrl(baseUrl?: string): string {
   return `${sanitizeBaseForLink(baseUrl)}/?tab=leagues`;
-}
-
-export function buildLiveDemoUrl(demoBaseUrl?: string): string {
-  const base =
-    demoBaseUrl === undefined
-      ? resolveDemoBaseUrl()
-      : sanitizeDemoBaseUrl(demoBaseUrl, { allowHttpLocalhost: isLocalBrowserHost() });
-  return `${base}/`;
 }
 
 export function buildPrivacyUrl(baseUrl?: string): string {

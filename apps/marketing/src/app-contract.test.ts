@@ -148,8 +148,6 @@ describe("apps/marketing SSR contract", () => {
     expect(visibleText).toContain("Download for iPhone");
     expect(visibleText).toContain("Get it on Android");
     expect(visibleText).not.toMatch(/Start a League/i);
-    expect(visibleText).not.toMatch(/Live Demo/i);
-    expect(html).not.toContain("demo.fantasyfitness.club");
 
     const configuredHtml = renderToStaticMarkup(
       createElement(App, {
@@ -363,9 +361,7 @@ describe("apps/marketing source, CSS, WCAG contrast, CSP, and asset hygiene audi
         const urls = codeOnly.match(/https?:\/\/[^\s"'`)>]+/gi) ?? [];
         expect(urls.length).toBeGreaterThanOrEqual(1);
         for (const url of urls) {
-          expect(["https://app.fantasyfitness.club", "https://demo.fantasyfitness.club"]).toContain(
-            url,
-          );
+          expect(url).toBe("https://app.fantasyfitness.club");
         }
       }
     }

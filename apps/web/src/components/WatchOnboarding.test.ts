@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { getDemoLeagueDetail, loadDemoState } from "../lib/demo-engine.js";
+import { fixtureDetail } from "../lib/test-league-fixture.js";
 import type { SyncVerificationStatus } from "../lib/types.js";
 import { DataPullCheckCard } from "./DataPullCheckCard.js";
 import { LeagueManagePanel } from "./LeagueManagePanel.js";
@@ -108,7 +108,7 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
         syncStatus: verifiedWhoopStatus,
         onCheckDataPull: vi.fn(async () => undefined),
         showContinueBar: true,
-        pendingJoinCode: "ff_inv_demo123",
+        pendingJoinCode: "ff_inv_abc123",
         onContinue: vi.fn(),
       }),
     );
@@ -308,18 +308,15 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
   });
 
   it("gates mutations in the read-only web viewer LeaguesView and league info panel", () => {
-    const demoState = loadDemoState();
-    const detail = getDemoLeagueDetail(demoState);
+    const detail = fixtureDetail;
     const leaguesHtml = renderToStaticMarkup(
       createElement(LeaguesView, {
         leagues: [detail.league],
         syncVerified: true,
         currentUserId: "u_you",
-        isDemoSession: false,
         onOpenLeague: vi.fn(),
         onCreateLeague: vi.fn(async () => true),
         onJoinByCode: vi.fn(async () => true),
-        onRequireSignIn: vi.fn(),
         busy: false,
         readOnlyViewer: true,
         mobileApps: { iosAppUrl: null, androidAppUrl: null },
@@ -334,12 +331,11 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
       createElement(LeagueManagePanel, {
         detail: {
           ...detail,
-          league: { ...detail.league, isDemo: false, commissionerUid: "u_you" },
+          league: { ...detail.league, commissionerUid: "u_you" },
         },
         invites: [],
         freshInviteCode: null,
         currentUserId: "u_you",
-        isDemoSession: false,
         variant: "manage",
         onMintInvite: vi.fn(async () => undefined),
         onRevokeInvite: vi.fn(async () => undefined),

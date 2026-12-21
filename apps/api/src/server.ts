@@ -337,24 +337,21 @@ export const CANONICAL_SITE_HOST = "fantasyfitness.club";
 export const CANONICAL_WWW_HOST = "www.fantasyfitness.club";
 export const CANONICAL_APP_HOST = "app.fantasyfitness.club";
 export const CANONICAL_API_HOST = "api.fantasyfitness.club";
-export const CANONICAL_DEMO_HOST = "demo.fantasyfitness.club";
-export const CANONICAL_TRY_DEMO_CLOUD_RUN_HOST = "try-fantasy-fitness.cloud.run";
-export const CANONICAL_DEMO_CLOUD_RUN_HOST = "demo-fantasy-fitness.cloud.run";
-
-function isCanonicalDemoHost(host: string): boolean {
-  return (
-    host === CANONICAL_DEMO_HOST ||
-    host === CANONICAL_TRY_DEMO_CLOUD_RUN_HOST ||
-    host === CANONICAL_DEMO_CLOUD_RUN_HOST
-  );
-}
+/**
+ * Hostnames that used to serve the public demo sandbox (removed in favor of
+ * staging). They may still route to this service, so every request on them is
+ * redirected to the real app.
+ */
+export const LEGACY_DEMO_HOSTS: ReadonlySet<string> = new Set([
+  "demo.fantasyfitness.club",
+  "try-fantasy-fitness.cloud.run",
+  "demo-fantasy-fitness.cloud.run",
+]);
 
 const BASE_NATIVE_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
 const CANONICAL_HTTPS_ORIGINS = [
   `https://${CANONICAL_SITE_HOST}`,
   `https://${CANONICAL_APP_HOST}`,
-  `https://${CANONICAL_DEMO_HOST}`,
-  `https://${CANONICAL_TRY_DEMO_CLOUD_RUN_HOST}`,
   "https://fantasy-fitness.cloud.run",
 ];
 const DEV_VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
@@ -575,6 +572,24 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       const pathname = parsedUrl.pathname;
       const requestHost = resolveRequestHost(req);
 
+      if (LEGACY_DEMO_HOSTS.has(requestHost)) {
+        // The public demo is gone: send every request on an old demo host to
+        // the real app (preserving ?join= invite codes on the root path).
+        const joinCode =
+          pathname === "/" && parsedUrl.searchParams.has("join")
+            ? (parsedUrl.searchParams.get("join") ?? "")
+            : null;
+        res.writeHead(302, {
+          location:
+            joinCode !== null
+              ? `https://${CANONICAL_APP_HOST}/?join=${encodeURIComponent(joinCode)}`
+              : `https://${CANONICAL_APP_HOST}/`,
+          "cache-control": "no-store",
+        });
+        res.end();
+        return;
+      }
+
       if (
         requestHost === CANONICAL_WWW_HOST &&
         (method === "GET" || method === "HEAD") &&
@@ -661,22 +676,16 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       }
 
       if ((method === "GET" || method === "HEAD") && pathname === "/api/config/public") {
-        const isDemoHost = isCanonicalDemoHost(requestHost);
         sendJsonOrHead(res, method, 200, {
           authEnabled: firebaseConfig.enabled && firebaseConfig.publicConfig !== null,
           firebase: firebaseConfig.publicConfig,
-          hostMode: isDemoHost ? "demo" : "app",
           urls: {
             appUrl:
               sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_APP_URL, { originOnly: true }) ??
               `https://${CANONICAL_APP_HOST}`,
-            demoUrl:
-              sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_DEMO_URL, { originOnly: true }) ??
-              `https://${CANONICAL_DEMO_HOST}`,
             siteUrl: `https://${CANONICAL_SITE_HOST}`,
           },
           features: {
-            demoMode: true,
             appleWatchShortcuts: false,
             appleShortcutUrl: null,
             oauth: resolveOAuthFeatureFlags(serverEnv),
@@ -757,9 +766,6 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         const appBaseUrl =
           sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_APP_URL, { originOnly: true }) ??
           `https://${CANONICAL_APP_HOST}`;
-        const demoBaseUrl =
-          sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_DEMO_URL, { originOnly: true }) ??
-          `https://${CANONICAL_DEMO_HOST}`;
         const iosAppUrl = sanitizeOptionalHttpsUrl(
           serverEnv.PUBLIC_IOS_APP_URL ?? serverEnv.IOS_APP_URL,
         );
@@ -767,7 +773,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           serverEnv.PUBLIC_ANDROID_APP_URL ?? serverEnv.ANDROID_APP_URL,
         );
         const serialized = escapeJsonForScript(
-          JSON.stringify({ appBaseUrl, demoBaseUrl, iosAppUrl, androidAppUrl }),
+          JSON.stringify({ appBaseUrl, iosAppUrl, androidAppUrl }),
         );
         const script = Buffer.from(
           `window.__FF_MARKETING_CONFIG__ = Object.freeze(${serialized});\n`,
@@ -785,26 +791,6 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         }
         res.end(script);
         return;
-      }
-
-      if (isCanonicalDemoHost(requestHost)) {
-        // The public demo sandbox is retired: every page on a demo host sends
-        // visitors to the real app's sign-in (preserving ?join= invite codes).
-        if (method === "GET" || method === "HEAD") {
-          const joinCode =
-            pathname === "/" && parsedUrl.searchParams.has("join")
-              ? (parsedUrl.searchParams.get("join") ?? "")
-              : null;
-          res.writeHead(302, {
-            location:
-              joinCode !== null
-                ? `https://${CANONICAL_APP_HOST}/?join=${encodeURIComponent(joinCode)}`
-                : `https://${CANONICAL_APP_HOST}/`,
-            "cache-control": "no-store",
-          });
-          res.end();
-          return;
-        }
       }
 
       if (requestHost === CANONICAL_SITE_HOST) {

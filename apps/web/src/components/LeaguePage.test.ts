@@ -3,12 +3,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
-  DEMO_USER_ID,
-  getDemoLeagueDetail,
-  getDemoMatchups,
-  getDemoStandings,
-  loadDemoState,
-} from "../lib/demo-engine.js";
+  FIXTURE_USER_ID,
+  fixtureDetail,
+  fixtureMatchups,
+  fixtureStandings,
+} from "../lib/test-league-fixture.js";
 import type { PersonalSnapshotEntry, SyncVerificationStatus } from "../lib/types.js";
 import { AllyPickView, type AllyPickViewProps } from "./AllyPickView.js";
 import {
@@ -30,11 +29,10 @@ function stripTags(html: string): string {
     .trim();
 }
 
-const state = loadDemoState();
-const detail = getDemoLeagueDetail(state);
+const detail = fixtureDetail;
 const week = Math.max(1, detail.currentWeekNumber);
-const matchups = getDemoMatchups(state, week);
-const standings = getDemoStandings(state, false);
+const matchups = fixtureMatchups(week);
+const standings = fixtureStandings();
 
 function renderPage(overrides: Partial<LeagueDetailViewProps> = {}): string {
   return renderToStaticMarkup(
@@ -62,8 +60,7 @@ function renderMatchup(overrides: Partial<MatchupViewProps> = {}): string {
       standingsData: standings,
       selectedWeek: week,
       onSelectWeek: vi.fn(),
-      currentUserId: DEMO_USER_ID,
-      isDemoSession: true,
+      currentUserId: FIXTURE_USER_ID,
       freshInviteCode: null,
       inviteCount: 0,
       onLoadIrPreview: vi.fn(),
@@ -82,7 +79,7 @@ function renderAlly(overrides: Partial<AllyPickViewProps> = {}): string {
       detail,
       matchupsData: matchups,
       selectedWeek: week,
-      currentUserId: DEMO_USER_ID,
+      currentUserId: FIXTURE_USER_ID,
       savedAllyPicksByWeek: {},
       onSaveAllyPick: vi.fn(async () => undefined),
       busy: false,
@@ -140,7 +137,6 @@ describe("League page header + sub-tabs", () => {
     expect(text).toContain("COMMISSIONER");
     expect(text).toContain("PANEL CONTENT");
     expect(stripTags(renderPage())).toContain("MANAGER");
-    expect(stripTags(renderPage({ role: "demo" }))).toContain("DEMO");
   });
 
   it("is an accessible tablist: Matchup · Standings · Ally for managers (no Manage)", () => {
@@ -184,7 +180,7 @@ describe("Matchup sub-tab: this week only, no schedule chrome, no chat", () => {
   it("labels past weeks as Wk N and disables Next past this week", () => {
     const html = renderMatchup({
       selectedWeek: 1,
-      matchupsData: getDemoMatchups(state, 1),
+      matchupsData: fixtureMatchups(1),
     });
     const text = stripTags(html);
     expect(text).toContain("Wk 1");
@@ -218,14 +214,12 @@ describe("Matchup sub-tab: this week only, no schedule chrome, no chat", () => {
       currentWeekNumber: 0,
       league: {
         ...detail.league,
-        isDemo: false,
-        commissionerUid: DEMO_USER_ID,
+        commissionerUid: FIXTURE_USER_ID,
         lockedSchedule: [],
       },
     };
     const html = renderMatchup({
       detail: lobbyDetail,
-      isDemoSession: false,
       onJumpToManage: vi.fn(),
     });
     const text = stripTags(html);
@@ -280,7 +274,6 @@ describe("Settings: personal watch stats live under the watch connection", () =>
         personalWorkouts: [],
         metricsRange: { from: "2026-12-12", to: "2026-12-18" },
         timeZone: "America/Los_Angeles",
-        currentUserId: "u_you",
         onCheckDataPull: vi.fn(async () => undefined),
         checking: false,
       },
@@ -294,33 +287,6 @@ describe("Settings: personal watch stats live under the watch connection", () =>
     expect(watch).toBeGreaterThan(-1);
     expect(ledger).toBeGreaterThan(watch);
     expect(account).toBeGreaterThan(ledger);
-  });
-
-  it("demo host on web: inline watch picker + demo ledger, Sign In instead of Sign Out", () => {
-    const html = renderSettings({
-      isNativeOverride: false,
-      platformOverride: "web",
-      showInlineSyncHub: true,
-      onSignOut: undefined,
-      onSignIn: vi.fn(),
-      activity: {
-        personalMetrics: [],
-        personalWorkouts: [],
-        metricsRange: null,
-        timeZone: detail.league.timezone,
-        currentUserId: DEMO_USER_ID,
-        demoMatchups: matchups,
-        onCheckDataPull: vi.fn(async () => undefined),
-        checking: false,
-      },
-    });
-    const text = stripTags(html);
-    expect(text).toContain("Select Your Watch");
-    expect(html).toContain("watch-brand-card");
-    expect(text).toContain("7-Day Watch Activity Ledger");
-    expect(text).toContain("DEMO");
-    expect(text).toContain("Sign In");
-    expect(text).not.toContain("Sign Out");
   });
 });
 

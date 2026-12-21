@@ -1,5 +1,7 @@
 # ADR-0004: Standalone Zero-Runtime-Dependency Marketing Site (`apps/marketing/`)
 
+> **Update (2026-12-20):** The public demo (demo host, demo leagues, client demo engine) was removed in favor of staging; see [`remove-demo.md`](../specs/remove-demo.md). Demo references below are historical.
+
 - **Date:** 2026-12-18
 - **Status:** `Accepted`
 - **Deciders:** NeilJain56, Stage 1 Think Tank Swarm (`thinker-product`, `thinker-architect`, `thinker-devil`)

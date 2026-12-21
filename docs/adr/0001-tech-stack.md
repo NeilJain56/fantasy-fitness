@@ -1,5 +1,7 @@
 # ADR-0001: TypeScript Monorepo, Pure Scoring Core, Firebase + Cloud Run, and Apple Watch Shortcuts Beta
 
+> **Update (2026-12-20):** The public demo (demo host, demo leagues, client demo engine) was removed in favor of staging; see [`remove-demo.md`](../specs/remove-demo.md). Demo references below are historical.
+
 - **Date:** 2026-12-17
 - **Status:** `Accepted`
 - **Deciders:** NeilJain56, Think Tank Swarm (`product-architect`, `thinker-product`, `thinker-architect`, `thinker-devil`)

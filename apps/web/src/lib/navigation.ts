@@ -17,24 +17,23 @@ export interface NavTab {
 }
 
 /**
- * `demo-host`: the interactive demo sandbox host (web or native-on-demo).
  * `web-viewer`: the read-only production web scoreboard.
  * `app`: native shell, localhost `?platform=` preview, and the staging mock-watch preview.
  */
-export type NavMode = "demo-host" | "web-viewer" | "app";
+export type NavMode = "web-viewer" | "app";
 
 export interface NavInput {
   mode: NavMode;
   /** Native shell (or a native preview). Kept for callers; the tab set no longer depends on it. */
   isNative: boolean;
   signedIn: boolean;
-  /** Number of real (non-demo) leagues the signed-in user belongs to. */
+  /** Number of leagues the signed-in user belongs to. */
   leagueCount: number;
   /** True while the league list has not settled yet for the current user. */
   workspaceLoading: boolean;
 }
 
-/** Native app, localhost preview, and demo host: Leagues · Settings. */
+/** Native app and localhost preview: Leagues · Settings. */
 export const APP_TABS: readonly NavTab[] = [
   { id: "leagues", label: "Leagues", mobileLabel: "Leagues" },
   { id: "settings", label: "Settings", mobileLabel: "Settings" },

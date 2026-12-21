@@ -5,19 +5,7 @@ import type {
   ScoringRuleset,
 } from "@fantasy-fitness/scoring-engine";
 import { onAuthStateChanged } from "firebase/auth";
-import {
-  Check,
-  Copy,
-  LogIn,
-  LogOut,
-  RotateCcw,
-  Settings,
-  Shield,
-  Ticket,
-  Trophy,
-  Watch,
-  X,
-} from "lucide-react";
+import { Check, Copy, LogIn, LogOut, Settings, Shield, Ticket, Trophy } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllyPickView } from "./components/AllyPickView.js";
 import { LeagueDetailView, type LeagueRole } from "./components/LeagueDetailView.js";
@@ -65,19 +53,6 @@ import {
   updateMyProfile,
 } from "./lib/api.js";
 import {
-  applyDemoIrPass,
-  DEMO_USER_ID,
-  type DemoState,
-  getDemoIrPreview,
-  getDemoLeagueDetail,
-  getDemoMatchups,
-  getDemoStandings,
-  loadDemoState,
-  publishDemoRuleset,
-  resetDemoState,
-  saveDemoAllyPick,
-} from "./lib/demo-engine.js";
-import {
   type AuthSession,
   consumeGoogleRedirectResult,
   formatAuthErrorWithFallback,
@@ -99,7 +74,6 @@ import {
   extractJoinCodeFromSearch,
   extractTabFromSearch,
   formatCalendarDate,
-  isDemoHostLocation,
   isInAppWebView,
   runWithFreshToken as runWithFreshTokenHelper,
 } from "./lib/mvp-helpers.js";
@@ -153,6 +127,8 @@ import type {
 } from "./lib/types.js";
 
 const PENDING_JOIN_STORAGE_KEY = "ff_pending_join_code";
+/** Sentinel for "no league loaded" (signed out, or a manager with zero leagues). */
+const NO_LEAGUE_ID = "";
 
 function persistPendingJoinCode(code: string) {
   try {
@@ -247,13 +223,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     isNativeOverride === undefined &&
     stagingPreviewPlatform !== null &&
     serverConfig?.features.mockWatch === true;
-  const isDemoHost = isDemoHostLocation(
-    typeof window !== "undefined" ? window.location.hostname : "",
-    typeof window !== "undefined" ? window.location.search : "",
-    serverConfig?.hostMode,
-    { isNative: isNativeOverride ?? isNativeApp() },
-  );
-  const isWebViewer = !isNative && !isDemoHost;
+  const isWebViewer = !isNative;
   // Two primary tabs (Leagues · Settings). App open always lands on the Leagues list; old
   // ?tab=matchup|standings|ally-sync deep links coerce to Leagues (docs/specs/league-page-two-tabs.md).
   const [activeTab, setActiveTab] = useState<AppTab>(() =>
@@ -266,8 +236,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [leagueSubTab, setLeagueSubTab] = useState<LeagueSubTab>("matchup");
   const [authSettled, setAuthSettled] = useState<boolean>(false);
   const [session, setSession] = useState<AuthSession | null>(null);
-  const [demoState, setDemoState] = useState<DemoState>(() => loadDemoState());
-  const [demoOptIn, setDemoOptIn] = useState<boolean>(false);
   const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncVerificationStatus | null>(null);
@@ -284,7 +252,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [includeProvisional, setIncludeProvisional] = useState<boolean>(false);
 
   const [liveLeagues, setLiveLeagues] = useState<LeagueRecord[]>([]);
-  const [activeLeagueId, setActiveLeagueId] = useState<string>("lg_demo");
+  /** League whose data is loaded into the live* state (NO_LEAGUE_ID = none loaded). */
+  const [activeLeagueId, setActiveLeagueId] = useState<string>(NO_LEAGUE_ID);
   const [liveDetail, setLiveDetail] = useState<LeagueDetailResponse | null>(null);
   const [liveMatchups, setLiveMatchups] = useState<MatchupsResponse | null>(null);
   const [liveStandings, setLiveStandings] = useState<StandingsResponse | null>(null);
@@ -318,7 +287,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [pendingJoinTeamName, setPendingJoinTeamName] = useState<string>("");
   const [privacyModalOpen, setPrivacyModalOpen] = useState<boolean>(false);
   const [webViewCopied, setWebViewCopied] = useState<boolean>(false);
-  const [watchBannerDismissed, setWatchBannerDismissed] = useState<boolean>(false);
   const [nativeWatchState, setNativeWatchState] = useState<{
     connected: boolean;
     lastSyncedAt: string | null;
@@ -395,7 +363,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             authEnabled: false,
             firebase: null,
             features: {
-              demoMode: true,
               appleWatchShortcuts: false,
               appleShortcutUrl: null,
               oauth: { strava: false, fitbit: false },
@@ -412,13 +379,12 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
 
   // Two-tab navigation: a hidden tab can never stay active (legacy deep links such as
   // ?tab=matchup coerce to Leagues). Primitive deps only.
-  const navMode: NavMode = isDemoHost ? "demo-host" : isWebViewer ? "web-viewer" : "app";
+  const navMode: NavMode = isWebViewer ? "web-viewer" : "app";
   const navSignedIn = session !== null;
   const navLeagueCount = liveLeagues.length;
   // Until the first workspace load for this account has produced a sync status, treat the league
   // list as unsettled so deep links (e.g. ?tab=matchup) are not wiped before leagues arrive.
-  const navLoading =
-    workspaceLoading || (navSignedIn && navMode !== "demo-host" && syncStatus === null);
+  const navLoading = workspaceLoading || (navSignedIn && syncStatus === null);
   useEffect(() => {
     const input: NavInput = {
       mode: navMode,
@@ -473,7 +439,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     };
   }, [pendingJoinCode]);
 
-  const isLiveAuthenticated = session !== null && activeLeagueId !== "lg_demo";
+  const isLiveAuthenticated = session !== null && activeLeagueId !== NO_LEAGUE_ID;
 
   const recordMatchupPick = useCallback(
     (leagueId: string, weekNumber: number, userUid: string, res: MatchupsResponse) => {
@@ -545,7 +511,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         setLiveMatchups(null);
         setLiveStandings(null);
         setLiveInvites([]);
-        setActiveLeagueId("lg_demo");
+        setActiveLeagueId(NO_LEAGUE_ID);
         await runWithFreshToken(currentSession, (tok) =>
           loadPersonalMetricsWindow(tok, fallbackTz),
         );
@@ -621,9 +587,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         permissionDenied: false,
         syncing: false,
       }));
-      setActiveLeagueId("lg_demo");
+      setActiveLeagueId(NO_LEAGUE_ID);
       setSelectedWeek(3);
-      setDemoOptIn(false);
       setWorkspaceLoading(false);
       setWorkspaceError(null);
       setSyncStatus(null);
@@ -692,24 +657,10 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     };
   }, [sessionUid]);
 
-  const demoDetail = getDemoLeagueDetail(demoState);
-  const effectiveDetail = isLiveAuthenticated && liveDetail ? liveDetail : demoDetail;
-  const effectiveMatchups =
-    isLiveAuthenticated && liveMatchups ? liveMatchups : getDemoMatchups(demoState, selectedWeek);
-  const effectiveStandings =
-    isLiveAuthenticated && liveStandings
-      ? liveStandings
-      : getDemoStandings(demoState, includeProvisional);
-  const effectiveLeagues = isDemoHost
-    ? session
-      ? [...liveLeagues, demoDetail.league]
-      : [demoDetail.league]
-    : liveLeagues;
-  const currentUserId = isDemoHost
-    ? isLiveAuthenticated && session
-      ? session.uid
-      : DEMO_USER_ID
-    : (session?.uid ?? "");
+  const effectiveDetail = isLiveAuthenticated ? liveDetail : null;
+  const effectiveMatchups = isLiveAuthenticated ? liveMatchups : null;
+  const effectiveStandings = isLiveAuthenticated ? liveStandings : null;
+  const currentUserId = session?.uid ?? "";
 
   const savedAllyPicksByWeek: Record<
     number,
@@ -725,15 +676,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         }
       }
     }
-  } else {
-    for (const p of demoState.allyPicks) {
-      if (p.pickerId === DEMO_USER_ID) {
-        savedAllyPicksByWeek[p.weekNumber] = {
-          targetUserId: p.targetUserId,
-          metricCategory: p.metricCategory,
-        };
-      }
-    }
   }
 
   function clearAlerts() {
@@ -741,21 +683,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     setAuthFallbackUrl(null);
     setBannerSuccess(null);
   }
-
-  useEffect(() => {
-    if (!session) {
-      setWatchBannerDismissed(false);
-      return;
-    }
-    try {
-      const dismissed =
-        typeof window !== "undefined" &&
-        window.localStorage.getItem(`ff_watch_banner_dismissed:${session.uid}`) === "1";
-      setWatchBannerDismissed(dismissed);
-    } catch {
-      setWatchBannerDismissed(false);
-    }
-  }, [session]);
 
   useEffect(() => {
     if (!sessionUid) {
@@ -833,8 +760,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         typeof Intl !== "undefined"
           ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
           : "America/Los_Angeles";
-      const liveLeague =
-        isLiveAuthenticated && liveDetail && !liveDetail.league.isDemo ? liveDetail.league : null;
+      const liveLeague = isLiveAuthenticated && liveDetail ? liveDetail.league : null;
       const myPrefs = liveLeague?.memberPreferences?.[originalUid];
       const tz = myPrefs?.timeZone ?? liveLeague?.timezone ?? browserTz;
 
@@ -947,16 +873,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       void handlePromise.then((h) => h.remove()).catch(() => undefined);
     };
   }, [isNative]);
-
-  function handleDismissWatchBanner() {
-    setWatchBannerDismissed(true);
-    if (!session) return;
-    try {
-      window.localStorage.setItem(`ff_watch_banner_dismissed:${session.uid}`, "1");
-    } catch {
-      // Ignore storage quota/privacy failures
-    }
-  }
 
   async function handleSignIn() {
     clearAlerts();
@@ -1103,8 +1019,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         typeof Intl !== "undefined"
           ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
           : "America/Los_Angeles";
-      const liveLeague =
-        isLiveAuthenticated && liveDetail && !liveDetail.league.isDemo ? liveDetail.league : null;
+      const liveLeague = isLiveAuthenticated && liveDetail ? liveDetail.league : null;
       const myPrefs = liveLeague?.memberPreferences?.[originalUid];
       const tz = myPrefs?.timeZone ?? liveLeague?.timezone ?? browserTz;
       const result = await syncNativeWatchHealth({
@@ -1186,8 +1101,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         typeof Intl !== "undefined"
           ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
           : "America/Los_Angeles";
-      const liveLeague =
-        isLiveAuthenticated && liveDetail && !liveDetail.league.isDemo ? liveDetail.league : null;
+      const liveLeague = isLiveAuthenticated && liveDetail ? liveDetail.league : null;
       const myPrefs = liveLeague?.memberPreferences?.[originalUid];
       const tz = myPrefs?.timeZone ?? liveLeague?.timezone ?? browserTz;
       const result = await syncNativeWatchHealth({
@@ -1338,11 +1252,10 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         syncing: false,
       }));
       setSession(null);
-      setDemoOptIn(false);
       setSyncStatus(null);
       setBlockedUsers([]);
       setWorkspaceError(null);
-      setActiveLeagueId("lg_demo");
+      setActiveLeagueId(NO_LEAGUE_ID);
       setSelectedWeek(3);
       setActiveTab("leagues");
       setOpenLeagueId(null);
@@ -1354,9 +1267,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       coldLaunchSyncAttemptedRef.current = null;
       setPendingJoinTeamName("");
       dismissPendingInvite();
-      setBannerSuccess(
-        isDemoHost ? "Signed out. Switched back to Interactive Demo Mode." : "Signed out.",
-      );
+      setBannerSuccess("Signed out.");
     }
   }
 
@@ -1381,7 +1292,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const handleLoadWeekPicks = useCallback(
     (weekNumber: number) => {
       const activeSession = sessionRef.current;
-      if (!activeSession || activeLeagueId === "lg_demo") {
+      if (!activeSession || activeLeagueId === NO_LEAGUE_ID) {
         return;
       }
       void activeSession
@@ -1429,8 +1340,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         }));
         await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
       } else {
-        const { nextState } = saveDemoAllyPick(demoState, weekNumber, targetUserId, metricCategory);
-        setDemoState(nextState);
+        return;
       }
       setBannerSuccess(
         `Saved Week ${weekNumber} Ally Flex pick (${CATEGORY_DISPLAY_NAMES[metricCategory]}).`,
@@ -1451,7 +1361,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         await triggerIrPass(token, activeLeagueId, weekNumber);
         await refreshLiveWorkspace(session, activeLeagueId, weekNumber, includeProvisional);
       } else {
-        setDemoState(applyDemoIrPass(demoState, weekNumber));
+        return false;
       }
       setBannerSuccess(`Applied IR Pass (70% trailing average floor) to Week ${weekNumber}.`);
       return true;
@@ -1481,11 +1391,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   /** Leagues list card tap: open the page and load that league if it is not already loaded. */
   function handleOpenLeague(leagueId: string) {
     openLeaguePage(leagueId);
-    const loaded =
-      leagueId === "lg_demo"
-        ? activeLeagueId === "lg_demo"
-        : isLiveAuthenticated && liveDetail?.league.leagueId === leagueId;
-    if (!loaded || (leagueId === "lg_demo" && session !== null && !demoOptIn)) {
+    const loaded = isLiveAuthenticated && liveDetail?.league.leagueId === leagueId;
+    if (!loaded) {
       void handleSelectLeague(leagueId);
     }
   }
@@ -1498,13 +1405,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   async function handleSelectLeague(leagueId: string) {
     clearAlerts();
     setFreshInviteCode(null);
-    if (leagueId === "lg_demo" || !session) {
-      setActiveLeagueId(leagueId);
-      setDemoOptIn(leagueId === "lg_demo" && session !== null);
-      setSelectedWeek(3);
+    if (!session) {
       return;
     }
-    setDemoOptIn(false);
     setBusy(true);
     try {
       await refreshLiveWorkspace(session, leagueId, undefined, includeProvisionalRef.current);
@@ -1537,7 +1440,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     setBusy(true);
     try {
       const created = await runWithFreshToken(session, (tok) => createPrivateLeague(tok, payload));
-      setDemoOptIn(false);
       await refreshLiveWorkspace(session, created.league.leagueId, 1, includeProvisional);
       openLeaguePage(created.league.leagueId);
       setBannerSuccess(`Created private league "${created.league.name}".`);
@@ -1597,7 +1499,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       const joined = await runWithFreshToken(session, (tok) =>
         joinPrivateLeague(tok, inviteCode, resolvedDisplayName),
       );
-      setDemoOptIn(false);
       if (pendingJoinCode && pendingJoinCode === inviteCode.trim()) {
         dismissPendingInvite();
       }
@@ -1637,7 +1538,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       if (isLiveAuthenticated || liveLeagues.length > 0) {
         await refreshLiveWorkspace(
           session,
-          activeLeagueId !== "lg_demo" ? activeLeagueId : undefined,
+          activeLeagueId !== NO_LEAGUE_ID ? activeLeagueId : undefined,
           selectedWeek,
           includeProvisional,
         );
@@ -1783,7 +1684,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       const token = await session.getToken();
       await leaveLeague(token, activeLeagueId);
       setFreshInviteCode(null);
-      setDemoOptIn(false);
       clearLastLeague(session.uid);
       await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
       setActiveTab("leagues");
@@ -1808,7 +1708,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       const token = await session.getToken();
       await deleteLeague(token, activeLeagueId);
       setFreshInviteCode(null);
-      setDemoOptIn(false);
       clearLastLeague(session.uid);
       await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
       setActiveTab("leagues");
@@ -1873,7 +1772,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         });
         await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
       } else {
-        setDemoState(publishDemoRuleset(demoState, effectiveFromWeek, patch, presetId));
+        return;
       }
       setBannerSuccess(`Published scoring ruleset starting Week ${effectiveFromWeek}.`);
     } catch (err) {
@@ -1888,7 +1787,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       const token = await session.getToken();
       return fetchIrPreview(token, activeLeagueId, weekNumber);
     }
-    return getDemoIrPreview(demoState, weekNumber);
+    throw new Error("Open one of your leagues to preview an IR Pass.");
   }
 
   async function handleUnmuteUser(blockedUid: string): Promise<void> {
@@ -1937,7 +1836,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setOpenLeagueId(null);
       setSyncStatus(null);
       setWorkspaceError(null);
-      setActiveLeagueId("lg_demo");
+      setActiveLeagueId(NO_LEAGUE_ID);
       setSelectedWeek(3);
       if (serverConfig?.firebase) {
         await signOutGoogle(serverConfig.firebase).catch(() => undefined);
@@ -1964,8 +1863,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       typeof Intl !== "undefined"
         ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
         : "America/Los_Angeles";
-    const liveLeague =
-      isLiveAuthenticated && liveDetail && !liveDetail.league.isDemo ? liveDetail.league : null;
+    const liveLeague = isLiveAuthenticated && liveDetail ? liveDetail.league : null;
     const myPrefs = liveLeague?.memberPreferences?.[session.uid];
     const tz = myPrefs?.timeZone ?? liveLeague?.timezone ?? browserTz;
 
@@ -2185,14 +2083,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
-  function handleResetDemo() {
-    clearAlerts();
-    setDemoState(resetDemoState());
-    setSelectedWeek(3);
-    setBannerSuccess("Reset demo league to initial baseline.");
-  }
-
-  const appUrl = serverConfig?.urls?.appUrl ?? "https://app.fantasyfitness.club";
   const browserTimeZone =
     typeof Intl !== "undefined"
       ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
@@ -2203,11 +2093,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         liveDetail.league.timezone)
       : browserTimeZone;
 
-  const showZeroLeagueLaunchpad =
-    isDemoHost && session !== null && !workspaceLoading && liveLeagues.length === 0 && !demoOptIn;
-  const isProdApp = !isDemoHost;
-  const hasProdLeague =
-    isProdApp && session !== null && liveDetail !== null && liveLeagues.length > 0;
+  const hasProdLeague = session !== null && liveDetail !== null && liveLeagues.length > 0;
   const navInput: NavInput = {
     mode: navMode,
     isNative,
@@ -2220,7 +2106,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   // League page (under the Leagues tab): the league tapped on the list, once it is loaded.
   const leaguePageLeague =
     activeTab === "leagues" && openLeagueId
-      ? (effectiveLeagues.find((lg) => lg.leagueId === openLeagueId) ?? null)
+      ? (liveLeagues.find((lg) => lg.leagueId === openLeagueId) ?? null)
       : null;
   const showingLeaguesList = activeTab === "leagues" && leaguePageLeague === null;
 
@@ -2235,8 +2121,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
     const requested = rankRequestedRef.current.ids;
     const pending = liveLeagues.filter(
-      (lg) =>
-        !lg.isDemo && !requested.has(lg.leagueId) && getLeagueWeekStatus(lg).kind !== "preseason",
+      (lg) => !requested.has(lg.leagueId) && getLeagueWeekStatus(lg).kind !== "preseason",
     );
     if (pending.length === 0) {
       return;
@@ -2264,30 +2149,23 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   }, [showingLeaguesList, sessionUid, liveLeagues]);
 
   const sessionRanks = leagueRanks.uid === sessionUid ? leagueRanks.ranks : {};
-  const cardRanks: Record<string, number | null> = isDemoHost
-    ? {
-        ...sessionRanks,
-        [demoDetail.league.leagueId]: findMyRank(getDemoStandings(demoState, false), DEMO_USER_ID),
-      }
-    : sessionRanks;
+  const cardRanks: Record<string, number | null> = sessionRanks;
 
   const leaguePageReady =
     leaguePageLeague !== null &&
+    effectiveDetail !== null &&
+    effectiveMatchups !== null &&
+    effectiveStandings !== null &&
     effectiveDetail.league.leagueId === leaguePageLeague.leagueId &&
-    (isDemoHost || hasProdLeague);
-  const leaguePageRole: LeagueRole = leaguePageLeague?.isDemo
-    ? "demo"
-    : leaguePageLeague?.commissionerUid === currentUserId
-      ? "commissioner"
-      : "manager";
+    hasProdLeague;
+  const leaguePageRole: LeagueRole =
+    leaguePageLeague?.commissionerUid === currentUserId ? "commissioner" : "manager";
   const showManageTab = leaguePageRole === "commissioner" && session !== null && !isWebViewer;
   const activeLeagueSubTab = coerceLeagueSubTab(leagueSubTab, showManageTab);
   const leagueManageProps = {
-    detail: effectiveDetail,
     invites: liveInvites,
     freshInviteCode,
     currentUserId,
-    isDemoSession: !session,
     onMintInvite: handleMintInvite,
     onRevokeInvite: handleRevokeInvite,
     onPublishRuleset: handlePublishRuleset,
@@ -2299,18 +2177,18 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     busy,
     readOnlyViewer: isWebViewer,
   };
-  // Sign Out lives in Settings; only surfaces without a Settings tab (demo web) keep it in the header.
+  // Sign Out lives in Settings; only surfaces without a Settings tab keep it in the header.
   const showHeaderSignOut = !visibleTabs.some((t) => t.id === "settings");
 
   const brandSubText = !authSettled
     ? "Loading..."
-    : isProdApp && !session
+    : !session
       ? isWebViewer
         ? "Web Scoreboard"
         : "Official League Center"
       : workspaceLoading && syncStatus === null
         ? "Loading account..."
-        : isProdApp && syncStatus !== null && !syncStatus.verified && liveLeagues.length === 0
+        : syncStatus !== null && !syncStatus.verified && liveLeagues.length === 0
           ? isWebViewer
             ? "Setup on Mobile"
             : "Verify Data Sync"
@@ -2326,10 +2204,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       onClose={() => setPrivacyModalOpen(false)}
       isSignedIn={session !== null}
       onPurgeAllData={handlePurgeAllData}
-      onResetDemo={() => {
-        handleResetDemo();
-        setPrivacyModalOpen(false);
-      }}
       onRequireSignIn={() => {
         setPrivacyModalOpen(false);
         void handleSignIn();
@@ -2339,7 +2213,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   );
 
   // Production App: minimal loading shell while Firebase session settles
-  if (isProdApp && !authSettled) {
+  if (!authSettled) {
     return (
       <div className="auth-gate-shell">
         <div className="auth-gate-card" style={{ alignItems: "center", textAlign: "center" }}>
@@ -2352,8 +2226,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     );
   }
 
-  // Production App: dedicated Login Page (no demo scoreboard)
-  if (isProdApp && !session) {
+  // Production App: dedicated Login Page
+  if (!session) {
     return (
       <>
         <LoginView
@@ -2378,7 +2252,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   }
 
   // Production App: loading account & sync status after sign-in
-  if (isProdApp && session && workspaceLoading && syncStatus === null) {
+  if (session && workspaceLoading && syncStatus === null) {
     return (
       <div className="auth-gate-shell">
         <div className="auth-gate-card" style={{ alignItems: "center", textAlign: "center" }}>
@@ -2392,7 +2266,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   }
 
   // Production App: recoverable error state when initial workspace fetch fails
-  if (isProdApp && session && workspaceError && syncStatus === null) {
+  if (session && workspaceError && syncStatus === null) {
     return (
       <div className="auth-gate-shell">
         <div className="auth-gate-card">
@@ -2433,7 +2307,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   // Production App: mandatory post-login Data Sync Verification on native,
   // or mobile app setup handoff on web when not yet verified and in zero leagues.
   if (
-    isProdApp &&
     session &&
     syncStatus !== null &&
     ((isWebViewer ? !syncStatus.verified && liveLeagues.length === 0 : !syncStatus.verified) ||
@@ -2578,13 +2451,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           <div
             className={`header-actions${!session && isNativeApp() && getNativePlatform() === "ios" ? " has-dual-auth" : ""}`}
           >
-            {isDemoHost && !isLiveAuthenticated && !showZeroLeagueLaunchpad ? (
-              <button type="button" className="btn btn-dark btn-sm" onClick={handleResetDemo}>
-                <RotateCcw size={14} aria-hidden="true" />
-                Reset Demo
-              </button>
-            ) : null}
-
             {session ? (
               <>
                 {isWebViewer ? <span className="stamp stamp-navy">WEB VIEWER</span> : null}
@@ -2628,38 +2494,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           </div>
         </div>
       </header>
-
-      {isDemoHost && !isLiveAuthenticated && !showZeroLeagueLaunchpad ? (
-        <div className="demo-strip">
-          <div className="demo-strip-inner">
-            <span className="stamp-demo">DEMO</span>
-            <span>
-              Interactive 16-week sandbox ·{" "}
-              <a href={appUrl} className="demo-strip-link">
-                Open Real App &rarr;
-              </a>
-            </span>
-            {session && demoOptIn ? (
-              <button
-                type="button"
-                className="btn btn-dark btn-sm"
-                onClick={() => {
-                  const firstLive = liveLeagues[0];
-                  if (firstLive) {
-                    handleOpenLeague(firstLive.leagueId);
-                  } else {
-                    setDemoOptIn(false);
-                    setActiveTab("leagues");
-                    closeLeaguePage();
-                  }
-                }}
-              >
-                {liveLeagues.length > 0 ? "Back to My League" : "Return to Launchpad"}
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
 
       <main id="main-content" ref={mainRef} tabIndex={-1} className="main-container">
         {bannerError ? (
@@ -2870,40 +2704,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           </div>
         ) : null}
 
-        {activeTab === "leagues" && !leaguePageLeague && showZeroLeagueLaunchpad ? (
-          <section className="module" aria-label="League onboarding launchpad">
-            <div className="module-bar">
-              <h2 className="module-bar-title">
-                <Trophy size={16} aria-hidden="true" />
-                <span>Welcome, {session?.displayName ?? "Manager"} — Season Launchpad</span>
-              </h2>
-            </div>
-            <div className="launchpad-sandbox-bar">
-              <span className="muted small">
-                Join or create a league below. Connect your Apple Watch, Garmin, Pixel Watch, or
-                WHOOP now — or explore the interactive sandbox first.
-              </span>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setActiveTab("settings")}
-                >
-                  <Watch size={14} aria-hidden="true" />
-                  Set Up Watch Sync
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-dark btn-sm"
-                  onClick={() => handleOpenLeague("lg_demo")}
-                >
-                  Try 16-Week Demo Sandbox
-                </button>
-              </div>
-            </div>
-          </section>
-        ) : null}
-
         {activeTab === "leagues" && leaguePageLeague ? (
           <LeagueDetailView
             leagueName={leaguePageLeague.name}
@@ -2964,70 +2764,25 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                 </section>
               )
             ) : activeLeagueSubTab === "matchup" ? (
-              <>
-                {isDemoHost &&
-                session !== null &&
-                !workspaceLoading &&
-                !watchBannerDismissed &&
-                !(
-                  nativeWatchState.connected ||
-                  personalMetrics.some(
-                    (m) =>
-                      m.provenance === "watch" ||
-                      m.provenance === "shortcut" ||
-                      m.provenance === "oauth",
-                  )
-                ) ? (
-                  <aside className="watch-nudge-banner" aria-label="Connect your watch">
-                    <div className="watch-nudge-lead">
-                      <Watch size={16} color="var(--navy)" aria-hidden="true" />
-                      <div className="watch-nudge-copy">
-                        <strong className="watch-nudge-title">Connect Your Watch (30 sec)</strong>
-                        <span className="watch-nudge-sub">
-                          Apple Watch, Garmin, Pixel Watch, or WHOOP — automatic daily points.
-                        </span>
-                      </div>
-                    </div>
-                    <div className="watch-nudge-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm watch-nudge-cta"
-                        onClick={() => setActiveTab("settings")}
-                      >
-                        Connect Watch
-                      </button>
-                      <button
-                        type="button"
-                        className="watch-nudge-dismiss"
-                        aria-label="Dismiss connect watch banner"
-                        onClick={handleDismissWatchBanner}
-                      >
-                        <X size={16} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </aside>
-                ) : null}
-                <MatchupView
-                  detail={effectiveDetail}
-                  matchupsData={effectiveMatchups}
-                  standingsData={effectiveStandings}
-                  selectedWeek={selectedWeek}
-                  onSelectWeek={(w) => void handleSelectWeek(w)}
-                  currentUserId={currentUserId}
-                  isDemoSession={!isLiveAuthenticated}
-                  freshInviteCode={freshInviteCode}
-                  inviteCount={liveInvites.filter((inv) => !inv.revokedAt).length}
-                  onLoadIrPreview={handleLoadIrPreview}
-                  onTriggerIrPass={handleTriggerIrPass}
-                  onJumpToAllyTab={() => setLeagueSubTab("ally")}
-                  onJumpToManage={showManageTab ? () => setLeagueSubTab("manage") : undefined}
-                  onJumpToSettingsTab={() => setActiveTab("settings")}
-                  onMintAndCopyInvite={handleMintAndCopyInvite}
-                  busy={busy}
-                  readOnlyViewer={isWebViewer}
-                  mobileApps={serverConfig?.features.mobileApps}
-                />
-              </>
+              <MatchupView
+                detail={effectiveDetail}
+                matchupsData={effectiveMatchups}
+                standingsData={effectiveStandings}
+                selectedWeek={selectedWeek}
+                onSelectWeek={(w) => void handleSelectWeek(w)}
+                currentUserId={currentUserId}
+                freshInviteCode={freshInviteCode}
+                inviteCount={liveInvites.filter((inv) => !inv.revokedAt).length}
+                onLoadIrPreview={handleLoadIrPreview}
+                onTriggerIrPass={handleTriggerIrPass}
+                onJumpToAllyTab={() => setLeagueSubTab("ally")}
+                onJumpToManage={showManageTab ? () => setLeagueSubTab("manage") : undefined}
+                onJumpToSettingsTab={() => setActiveTab("settings")}
+                onMintAndCopyInvite={handleMintAndCopyInvite}
+                busy={busy}
+                readOnlyViewer={isWebViewer}
+                mobileApps={serverConfig?.features.mobileApps}
+              />
             ) : activeLeagueSubTab === "standings" ? (
               <>
                 <StandingsView
@@ -3040,15 +2795,16 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                 />
                 {!showManageTab ? (
                   <LeagueManagePanel
-                    key={`${sessionUid ?? "demo"}:${activeLeagueId}:info`}
+                    key={`${sessionUid ?? "signed-out"}:${activeLeagueId}:info`}
                     variant="details"
+                    detail={effectiveDetail}
                     {...leagueManageProps}
                   />
                 ) : null}
               </>
             ) : activeLeagueSubTab === "ally" ? (
               <AllyPickView
-                key={`${sessionUid ?? "demo"}:${activeLeagueId}`}
+                key={`${sessionUid ?? "signed-out"}:${activeLeagueId}`}
                 detail={effectiveDetail}
                 matchupsData={effectiveMatchups}
                 selectedWeek={selectedWeek}
@@ -3062,8 +2818,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
               />
             ) : (
               <LeagueManagePanel
-                key={`${sessionUid ?? "demo"}:${activeLeagueId}:manage`}
+                key={`${sessionUid ?? "signed-out"}:${activeLeagueId}:manage`}
                 variant="manage"
+                detail={effectiveDetail}
                 {...leagueManageProps}
               />
             )}
@@ -3072,17 +2829,15 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
 
         {activeTab === "leagues" && !leaguePageLeague ? (
           <LeaguesView
-            key={sessionUid ?? "demo"}
-            leagues={effectiveLeagues}
-            syncVerified={isDemoHost ? true : Boolean(syncStatus?.verified)}
+            key={sessionUid ?? "signed-out"}
+            leagues={liveLeagues}
+            syncVerified={Boolean(syncStatus?.verified)}
             currentUserId={currentUserId}
-            isDemoSession={!session}
             onOpenLeague={handleOpenLeague}
             onJumpToSettings={() => setActiveTab("settings")}
-            syncStatus={isDemoHost ? undefined : syncStatus}
+            syncStatus={syncStatus}
             onCreateLeague={handleCreateLeague}
             onJoinByCode={handleJoinByCode}
-            onRequireSignIn={() => void handleSignIn()}
             busy={busy}
             readOnlyViewer={isWebViewer}
             leagueRanks={cardRanks}
@@ -3092,7 +2847,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
 
         {activeTab === "settings" ? (
           <SettingsView
-            displayName={session?.displayName ?? "Demo Manager"}
+            displayName={session?.displayName ?? "Manager"}
             profile={myProfile}
             defaultTeamName={
               (liveDetail?.league.memberProfiles[currentUserId]?.displayName ||
@@ -3116,14 +2871,11 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onCheckDataPull={handleCheckDataPull}
             onSignOut={session ? () => void handleSignOut() : undefined}
             onSignIn={session ? undefined : () => void handleSignIn()}
-            showInlineSyncHub={isDemoHost}
             activity={{
               personalMetrics,
               personalWorkouts,
               metricsRange,
               timeZone: activeSyncTimeZone,
-              currentUserId,
-              demoMatchups: isDemoHost && !isLiveAuthenticated ? effectiveMatchups : undefined,
               onCheckDataPull: handleCheckDataPull,
               checking: busy || nativeWatchState.syncing,
             }}
@@ -3133,7 +2885,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             busy={busy}
             themePreference={themePreference}
             onChangeTheme={setThemePreference}
-            notificationsVariant={isDemoHost ? "hidden" : isWebViewer ? "web-viewer" : "app"}
+            notificationsVariant={isWebViewer ? "web-viewer" : "app"}
             onSaveNotifications={session ? handleSaveNotifications : undefined}
             isNativeOverride={isNative}
             platformOverride={activePlatform}

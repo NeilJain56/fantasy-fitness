@@ -8,10 +8,10 @@ import {
   buildHealthAutoExportGuide,
   buildWorkoutKey,
   ConnectorValidationError,
-  type DemoArchetype,
-  generateDeterministicDemoWeek,
+  generateDeterministicMockWeek,
   HealthConnectConnector,
   hashSecretToken,
+  type MockArchetype,
   type NormalizedPayload,
   SimulatorConnector,
   type WearableConnector,
@@ -586,8 +586,7 @@ export async function handleIngestRoutes(
         activeWeek = w.weekNumber;
       }
       const currentWeekNumber = Math.max(1, activeWeek);
-      const started =
-        Boolean(activeLeague.lockedSchedule?.length) || (activeWeek > 0 && !activeLeague.isDemo);
+      const started = Boolean(activeLeague.lockedSchedule?.length) || activeWeek > 0;
 
       if (started) {
         await deps.store.dropMemberMidSeason({
@@ -667,11 +666,11 @@ export async function handleIngestRoutes(
       localDates.push(addCalendarDays(today, -offset));
     }
 
-    const generated = generateDeterministicDemoWeek({
+    const generated = generateDeterministicMockWeek({
       userId: auth.uid,
       localDates,
       timeZone,
-      archetype: archetype as DemoArchetype,
+      archetype: archetype as MockArchetype,
     });
     const normalized: NormalizedPayload = {
       source,
@@ -839,7 +838,6 @@ export async function handleIngestRoutes(
       );
     }
 
-    const isDemo = url.searchParams.get("isDemo") === "true";
     const [window] = buildSeasonWeeks({
       seasonStartDate: weekStartParam,
       totalWeeks: 1,
@@ -855,10 +853,10 @@ export async function handleIngestRoutes(
     ]);
 
     const visibleSnapshots = allSnapshots.filter(
-      (s) => isLocalDateInWeek(s.localDate, window) && (isDemo || s.provenance !== "simulator"),
+      (s) => isLocalDateInWeek(s.localDate, window) && s.provenance !== "simulator",
     );
     const visibleWorkouts = allWorkouts.filter(
-      (w) => isTimestampInWeek(w.startedAt, window) && (isDemo || w.provenance !== "simulator"),
+      (w) => isTimestampInWeek(w.startedAt, window) && w.provenance !== "simulator",
     );
 
     const breakdown = scoreUserWeek({
@@ -867,13 +865,11 @@ export async function handleIngestRoutes(
       timeZone,
       snapshots: allSnapshots,
       workouts: allWorkouts,
-      isDemoLeague: isDemo,
     });
 
     sendJson(res, 200, {
       userId: auth.uid,
       timeZone,
-      isDemo,
       window,
       snapshots: visibleSnapshots,
       workouts: visibleWorkouts,

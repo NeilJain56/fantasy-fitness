@@ -404,41 +404,6 @@ textarea {
   flex-shrink: 0;
 }
 
-/* Discreet Sample / Demo Bar (Non-Interactive Strip) */
-.demo-strip {
-  background: var(--bg-charcoal);
-  border-bottom: 1px solid var(--border-dark);
-  padding: 6px max(14px, env(safe-area-inset-right, 0px)) 6px
-    max(14px, env(safe-area-inset-left, 0px));
-  min-height: 32px;
-}
-
-.demo-strip-inner {
-  max-width: 1240px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 0.78rem;
-  color: var(--ink-on-chrome-soft);
-}
-
-.stamp-demo {
-  display: inline-block;
-  padding: 2px 6px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-dark-control);
-  border: 1px solid var(--border-dark-control);
-  color: var(--ink-on-chrome);
-  font-family: var(--font-display);
-  font-size: 0.74rem;
-  font-weight: 800;
-  letter-spacing: calc(0.06em * var(--tracking));
-  text-transform: var(--caps);
-  line-height: 1.1;
-}
-
 /* ==============================
    League Scoreboard Ticker Strip
    ============================== */
@@ -1522,17 +1487,6 @@ table.data-table tbody tr.row-clickable:hover td {
   color: var(--ink-primary);
 }
 
-.launchpad-sandbox-bar {
-  background: var(--bg-col-header);
-  border-top: 1px solid var(--border-subtle);
-  padding: 12px 16px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 .lobby-section {
   padding: 12px 0;
   border-bottom: 1px solid var(--border-subtle);
@@ -2150,11 +2104,6 @@ table.data-table tbody tr.row-clickable:hover td {
   }
   .brand-sub {
     font-size: 0.7rem;
-  }
-  .demo-strip {
-    padding: 4px max(12px, env(safe-area-inset-right, 0px)) 4px
-      max(12px, env(safe-area-inset-left, 0px));
-    font-size: 0.74rem;
   }
   .matchup-hero-module {
     order: 1;
@@ -3307,13 +3256,6 @@ table.data-table tbody tr.row-clickable:hover td {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.demo-strip-link {
-  color: var(--ink-on-chrome);
-  font-weight: 700;
-  text-decoration: underline;
-  font-size: 0.82rem;
 }
 
 @media (max-width: 767px) {

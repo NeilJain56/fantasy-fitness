@@ -17,7 +17,6 @@
           "type": "object",
           "description": "Map of uid to non-PII displayName for private league scoreboard."
         },
-        "isDemo": { "type": "boolean" },
         "timezone": { "type": "string", "maxLength": 64 },
         "seasonStartDate": {
           "type": "string",
@@ -61,7 +60,6 @@
         "commissionerUid",
         "memberUids",
         "memberProfiles",
-        "isDemo",
         "timezone",
         "seasonStartDate",
         "totalWeeks",

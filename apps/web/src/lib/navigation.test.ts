@@ -12,7 +12,7 @@ import {
 import type { AppTab } from "./types.js";
 
 const ALL_TABS: AppTab[] = ["leagues", "matchup", "ally-sync", "standings", "settings"];
-const MODES = ["app", "web-viewer", "demo-host"] as const;
+const MODES = ["app", "web-viewer"] as const;
 
 function input(overrides: Partial<NavInput> = {}): NavInput {
   return {
@@ -66,12 +66,10 @@ describe("computeVisibleTabs: exactly two tabs everywhere", () => {
     ]);
     const viewer = computeVisibleTabs(input({ mode: "web-viewer", isNative: false }));
     expect(viewer.map((t) => t.mobileLabel)).toEqual(["Leagues", "Account"]);
-    const demoWeb = computeVisibleTabs(input({ mode: "demo-host", isNative: false }));
-    expect(demoWeb.map((t) => t.label)).toEqual(["Leagues", "Settings"]);
   });
 
-  it("no longer exports the five-tab / demo tab arrays", () => {
-    for (const name of ["PROD_TABS", "DEMO_TABS", "DEMO_MOBILE_TABS"]) {
+  it("no longer exports the old five-tab arrays", () => {
+    for (const name of ["PROD_TABS"]) {
       expect(name in navigation, name).toBe(false);
     }
     expect("shouldShowLeagueSwitcher" in navigation).toBe(false);
@@ -85,7 +83,7 @@ describe("coerceTab: old deep links land on the Leagues list", () => {
     }
   });
 
-  it("keeps Leagues and Settings untouched (including demo web Settings)", () => {
+  it("keeps Leagues and Settings untouched", () => {
     for (const i of allInputs()) {
       expect(coerceTab("leagues", i)).toBe("leagues");
       expect(coerceTab("settings", i)).toBe("settings");
@@ -116,7 +114,7 @@ describe("landingTab: always the Leagues list", () => {
     expect(landingTab("settings", input({ leagueCount: 1 }))).toBe("settings");
     expect(landingTab("matchup", input({ leagueCount: 1 }))).toBe("leagues");
     expect(landingTab("standings", input({ mode: "web-viewer", leagueCount: 2 }))).toBe("leagues");
-    expect(landingTab("ally-sync", input({ mode: "demo-host", isNative: false }))).toBe("leagues");
+    expect(landingTab("ally-sync", input({ mode: "web-viewer", isNative: false }))).toBe("leagues");
   });
 });
 

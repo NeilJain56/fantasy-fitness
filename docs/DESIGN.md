@@ -99,8 +99,8 @@ All views in Fantasy Fitness MUST enforce these architectural UI patterns:
    - Concludes with a shaded `TOTAL` comparison footer row.
 6. **Dense Editorial Tables & Playoff Bracket Tree:**
    - Uppercase `11px` letter-spaced column headers (`#F1F3F6` fill), right-aligned tabular numeric columns, `3px` Turf Green `#157347` left border stripe on playoff-qualifying rows, explicit `PLAYOFF CUTOFF` horizontal divider row, and side-by-side **Championship Bracket** + **Redemption Cup (Consolation Bracket)** tournament tree cards with seed tags and `FIRST-ROUND BYE` stamps.
-7. **Discreet Demo / Sample Strip:**
-   - Whenever viewing Demo Mode (`!isLiveAuthenticated`), display a single compact non-interactive `32px` neutral strip explaining Demo sandbox mode (or ensure `>= 44px` mobile height if an interactive button sits inside) — never a loud gradient sandbox banner.
+7. **Sample-Data Marker (staging only):**
+   - The public demo sandbox and its DEMO strip were removed in favor of staging ([`specs/remove-demo.md`](./specs/remove-demo.md)). Staging's browser preview marks sample data with a single compact `APP PREVIEW · SAMPLE DATA` header stamp — never a loud gradient banner.
 8. **Two Tabs: Leagues · Settings (`LeaguesView` + league page):**
    - The bottom bar and desktop nav show exactly two tabs in every mode. App open always lands on the Leagues list. There is no app footer on any page.
    - The Leagues list holds exactly three things: **Your Leagues**, **Join a League**, and **Create a League**. It has no league tools and no `ACTIVE` marker.

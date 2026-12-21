@@ -1,5 +1,7 @@
 # Feature Spec: Broadcast Marketing Front-Site (`apps/marketing/`)
 
+> **Update (2026-12-20):** The public demo (demo host, demo leagues, client demo engine) was removed in favor of staging; see [`remove-demo.md`](./remove-demo.md). Demo references below are historical.
+
 - **Slug:** `marketing-frontsite`
 - **Status:** `Implemented`
 - **Milestone:** `Milestone 9 — Standalone Broadcast Marketing Front-Site`

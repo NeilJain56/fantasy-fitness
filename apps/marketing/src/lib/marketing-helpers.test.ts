@@ -9,7 +9,6 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildInviteRedeemUrl,
-  buildLiveDemoUrl,
   buildLoginUrl,
   buildPrivacyUrl,
   buildStartLeagueUrl,
@@ -170,17 +169,13 @@ describe("marketing app URL sanitization & builders", () => {
   it("builds exact top-level CTA and privacy links with sanitized origins and zero-arg defaults", () => {
     (globalThis as Record<string, unknown>).__FF_MARKETING_CONFIG__ = {
       appBaseUrl: "https://runtime.fantasy-fitness.cloud.run/ignored",
-      demoBaseUrl: "https://demo.runtime.example/ignored",
     };
     expect(buildStartLeagueUrl()).toBe("https://runtime.fantasy-fitness.cloud.run/?tab=leagues");
-    expect(buildLiveDemoUrl()).toBe("https://demo.runtime.example/");
     expect(buildPrivacyUrl()).toBe("https://runtime.fantasy-fitness.cloud.run/privacy");
 
     expect(buildStartLeagueUrl("https://app.example.com/extra")).toBe(
       "https://app.example.com/?tab=leagues",
     );
-    expect(buildLiveDemoUrl("https://demo.example.com/extra")).toBe("https://demo.example.com/");
-    expect(buildLiveDemoUrl("javascript:alert(1)")).toBe("https://demo.fantasyfitness.club/");
     expect(buildPrivacyUrl("https://app.example.com/extra")).toBe(
       "https://app.example.com/privacy",
     );

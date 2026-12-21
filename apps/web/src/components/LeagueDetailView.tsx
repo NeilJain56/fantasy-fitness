@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type ReactNode, type TouchEvent, useRef } from "react";
 import { type LeagueSubTab, leagueSubTabs } from "../lib/navigation.js";
 
-export type LeagueRole = "commissioner" | "manager" | "demo";
+export type LeagueRole = "commissioner" | "manager";
 
 export interface LeagueDetailViewProps {
   leagueName: string;
@@ -18,7 +18,6 @@ export interface LeagueDetailViewProps {
 const ROLE_STAMP: Record<LeagueRole, { label: string; className: string }> = {
   commissioner: { label: "COMMISSIONER", className: "stamp stamp-navy" },
   manager: { label: "MANAGER", className: "stamp stamp-upcoming" },
-  demo: { label: "DEMO", className: "stamp stamp-navy" },
 };
 
 /**

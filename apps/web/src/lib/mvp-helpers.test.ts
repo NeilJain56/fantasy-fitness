@@ -17,7 +17,6 @@ import {
   getTimeZoneOptions,
   getTodayLocalDate,
   hoursMinutesToSleepMinutes,
-  isDemoHostLocation,
   isInAppWebView,
   resolvePersonalLedgerRows,
   runWithFreshToken,
@@ -271,22 +270,6 @@ describe("MVP web helpers", () => {
     expect(extractTabFromSearch("?tab=standings&tab=leagues")).toBe("standings");
     expect(extractTabFromSearch("?tab=invalid&tab=leagues")).toBeNull();
     expect(extractTabFromSearch("?tab=%E0%A4%A")).toBeNull();
-  });
-
-  it("detects dedicated demo host and local ?demo=1 mode safely", () => {
-    expect(isDemoHostLocation("demo.fantasyfitness.club", "")).toBe(true);
-    expect(isDemoHostLocation("try-fantasy-fitness.cloud.run", "")).toBe(true);
-    expect(isDemoHostLocation("demo-fantasy-fitness.cloud.run", "")).toBe(true);
-    expect(isDemoHostLocation("custom.example", "", "demo")).toBe(true);
-    expect(isDemoHostLocation("app.fantasyfitness.club", "", "demo")).toBe(false);
-    expect(isDemoHostLocation("fantasy-fitness.cloud.run", "", "demo")).toBe(false);
-    expect(isDemoHostLocation("app.fantasyfitness.club", "?demo=1", "app")).toBe(false);
-    expect(isDemoHostLocation("fantasy-fitness.cloud.run", "?demo=1", "app")).toBe(false);
-    expect(isDemoHostLocation("localhost", "?demo=1")).toBe(true);
-    expect(isDemoHostLocation("127.0.0.1", "?demo=1")).toBe(true);
-    expect(isDemoHostLocation("localhost", "?demo=1", "app", { isNative: true })).toBe(false);
-    expect(isDemoHostLocation("127.0.0.1", "")).toBe(false);
-    expect(isDemoHostLocation("localhost", "?demo=true")).toBe(false);
   });
 
   it("runWithFreshToken retries once on 401, rethrows non-401 immediately, and stops on double 401", async () => {

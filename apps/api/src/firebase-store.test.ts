@@ -311,7 +311,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
           "u-alice": { uid: "u-alice", displayName: "Alice" },
           "u-bob": { uid: "u-bob", displayName: "Bob" },
         },
-        isDemo: false,
         timezone: "UTC",
         seasonStartDate: "2026-04-06",
         totalWeeks: 8,
@@ -396,7 +395,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
         commissionerUid: "u-alice",
         memberUids: ["u-alice"],
         memberProfiles: { "u-alice": { uid: "u-alice", displayName: "Alice" } },
-        isDemo: false,
         timezone: "UTC",
         seasonStartDate: "2026-04-06",
         totalWeeks: 16,
@@ -526,7 +524,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
           {
             leagueId: "lg-rem",
             name: "Removal League",
-            isDemo: false,
             timezone: "America/New_York",
             seasonStartDate: "2026-04-06",
             totalWeeks: 16,
@@ -787,7 +784,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
           {
             leagueId: "lg-lock",
             name: "Before Name",
-            isDemo: false,
             timezone: "America/New_York",
             seasonStartDate: "2026-04-06",
             totalWeeks: 16,
@@ -812,7 +808,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
           {
             leagueId: "lg-solo",
             name: "Solo League",
-            isDemo: false,
             timezone: "America/New_York",
             seasonStartDate: "2026-04-06",
             totalWeeks: 16,
@@ -900,7 +895,7 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
   it("enforces manual vs correcting lock separation, atomic OAuth nonce consumption, encrypted OAuth CRUD, and chunked deleteAllUserData", async () => {
     const fake = createFakeFirestore();
     const store = new FirestoreAppStore(
-      { projectId: "demo-test", firestoreDatabaseId: "ff-db" },
+      { projectId: "test-project", firestoreDatabaseId: "ff-db" },
       fake.db,
     );
 
@@ -911,7 +906,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
         commissionerUid: "u-alice",
         memberUids: ["u-alice"],
         memberProfiles: { "u-alice": { uid: "u-alice", displayName: "Alice" } },
-        isDemo: false,
         timezone: "UTC",
         seasonStartDate: "2026-04-06",
         totalWeeks: 2,
@@ -1313,7 +1307,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
           "u-bob": { uid: "u-bob", displayName: "Bob" },
           "u-carol": { uid: "u-carol", displayName: "Carol" },
         },
-        isDemo: false,
         timezone: "UTC",
         seasonStartDate: "2026-04-06",
         totalWeeks: 4,
@@ -1458,7 +1451,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
           "u-alice": { uid: "u-alice", displayName: "Alice" },
           "u-carol": { uid: "u-carol", displayName: "Carol" },
         },
-        isDemo: false,
         timezone: "UTC",
         seasonStartDate: "2026-04-06",
         totalWeeks: 4,
@@ -1544,7 +1536,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
         memberUids: ["u-zoe"],
         memberProfiles: { "u-zoe": { uid: "u-zoe", displayName: "Zoe" } },
         memberPreferences: { "u-zoe": { timeZone: "America/New_York" } },
-        isDemo: false,
         timezone: "America/Los_Angeles",
         seasonStartDate: "2026-04-06",
         totalWeeks: 4,

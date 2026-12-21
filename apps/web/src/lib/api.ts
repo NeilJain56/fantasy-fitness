@@ -125,7 +125,6 @@ export function createPrivateLeague(
     maxMembers?: number | undefined;
     consolationBracketName?: string | undefined;
     autoRolloverAllyFlex?: boolean | undefined;
-    isDemo?: boolean | undefined;
   },
 ): Promise<CreateLeagueResponse> {
   return requestJson<CreateLeagueResponse>("/api/leagues", { method: "POST", token, body });
@@ -438,13 +437,11 @@ export async function getMyMetrics(
   params: {
     timeZone?: string | undefined;
     weekStart?: string | undefined;
-    isDemo?: boolean | undefined;
   } = {},
 ): Promise<PersonalMetricsResponse> {
   const query = new URLSearchParams();
   if (params.timeZone) query.set("timeZone", params.timeZone);
   if (params.weekStart) query.set("weekStart", params.weekStart);
-  if (params.isDemo !== undefined) query.set("isDemo", String(params.isDemo));
   const suffix = query.toString() ? `?${query.toString()}` : "";
   const raw = await requestJson<RawPersonalMetricsResponse>(`/api/me/metrics${suffix}`, { token });
   const dates = raw.window?.localDates ?? [];
@@ -491,16 +488,6 @@ export function revokeSyncToken(
 ): Promise<{ ok: boolean; revoked: boolean }> {
   return requestJson(`/api/tokens/ingest/${encodeURIComponent(tokenId)}`, {
     method: "DELETE",
-    token,
-  });
-}
-
-export function simulateDemoLeague(
-  token: string,
-  leagueId: string,
-): Promise<{ ok: boolean; recordsWritten: number }> {
-  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/demo/simulate`, {
-    method: "POST",
     token,
   });
 }

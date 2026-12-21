@@ -4,11 +4,7 @@ import {
   formatCalendarRange,
   resolvePersonalLedgerRows,
 } from "../lib/mvp-helpers.js";
-import type {
-  MatchupsResponse,
-  PersonalSnapshotEntry,
-  PersonalWorkoutEntry,
-} from "../lib/types.js";
+import type { PersonalSnapshotEntry, PersonalWorkoutEntry } from "../lib/types.js";
 import { formatSleepDuration } from "./TeamShield.js";
 
 export interface PersonalActivityLedgerProps {
@@ -16,12 +12,6 @@ export interface PersonalActivityLedgerProps {
   personalWorkouts: PersonalWorkoutEntry[];
   metricsRange: { from: string; to: string } | null;
   timeZone: string;
-  currentUserId: string;
-  /**
-   * Demo sandbox only: the ledger is built from the demo matchup's own daily breakdown instead
-   * of real watch snapshots, and Check Data Pull is replaced by a DEMO stamp.
-   */
-  demoMatchups?: MatchupsResponse | undefined;
   onCheckDataPull: () => Promise<void>;
   checking: boolean;
 }
@@ -35,12 +25,9 @@ export function PersonalActivityLedger({
   personalWorkouts,
   metricsRange,
   timeZone,
-  currentUserId,
-  demoMatchups,
   onCheckDataPull,
   checking,
 }: PersonalActivityLedgerProps) {
-  const isDemoLedgerView = demoMatchups !== undefined;
   return (
     <section className="module" aria-label="7-day watch activity ledger">
       <div className="module-bar">
@@ -48,19 +35,15 @@ export function PersonalActivityLedger({
           <Activity size={16} aria-hidden="true" />
           7-Day Watch Activity Ledger
         </h2>
-        {!isDemoLedgerView ? (
-          <button
-            type="button"
-            className="btn btn-dark btn-sm pull-check-btn"
-            disabled={checking}
-            onClick={() => void onCheckDataPull()}
-          >
-            <RefreshCw size={13} aria-hidden="true" />
-            Check Data Pull
-          </button>
-        ) : (
-          <span className="stamp stamp-dark">DEMO</span>
-        )}
+        <button
+          type="button"
+          className="btn btn-dark btn-sm pull-check-btn"
+          disabled={checking}
+          onClick={() => void onCheckDataPull()}
+        >
+          <RefreshCw size={13} aria-hidden="true" />
+          Check Data Pull
+        </button>
       </div>
       <div className="module-subbar">
         <span className="tabular">
@@ -72,31 +55,10 @@ export function PersonalActivityLedger({
 
       {(() => {
         const ledgerTimeZone = timeZone;
-        const myMatchupSide = (demoMatchups?.matchups ?? [])
-          .flatMap((m) => [m.home, m.away])
-          .find((s) => s.userId === currentUserId);
-        const fallbackDemoRows: PersonalSnapshotEntry[] = (
-          myMatchupSide?.ownBreakdown?.dailyBreakdowns ?? []
-        ).map((d) => ({
-          userId: currentUserId,
-          localDate: d.localDate,
-          steps: d.steps,
-          sleepMinutes: d.sleepMinutes,
-          zone2Minutes: d.zone2Minutes,
-          activeMinutes: d.activeMinutes,
-          workoutMinutes: d.qualifyingWorkoutCount * 30,
-          provenance: d.provenance ?? "empty",
-        }));
-        const fallbackWorkoutCountByDate = new Map<string, number>();
-        for (const d of myMatchupSide?.ownBreakdown?.dailyBreakdowns ?? []) {
-          fallbackWorkoutCountByDate.set(d.localDate, d.qualifyingWorkoutCount);
-        }
-
         const ledgerEntries = resolvePersonalLedgerRows({
-          snapshots: isDemoLedgerView ? fallbackDemoRows : personalMetrics,
-          workouts: isDemoLedgerView ? [] : personalWorkouts,
+          snapshots: personalMetrics,
+          workouts: personalWorkouts,
           timeZone: ledgerTimeZone,
-          fallbackWorkoutCounts: isDemoLedgerView ? fallbackWorkoutCountByDate : undefined,
           maxDays: 7,
         });
 
@@ -114,7 +76,7 @@ export function PersonalActivityLedger({
             return { cls: "stamp stamp-correcting", label: "Manual" };
           }
           if (prov === "simulator") {
-            return { cls: "stamp stamp-navy", label: "Demo" };
+            return { cls: "stamp stamp-navy", label: "Simulated" };
           }
           return { cls: "stamp stamp-upcoming", label: "No Data" };
         };

@@ -130,7 +130,6 @@ describe("OAuth Crypto & Retired Wearable OAuth API", () => {
     expect(cfgRes.status).toBe(200);
     await expect(cfgRes.json()).resolves.toMatchObject({
       features: {
-        demoMode: true,
         appleWatchShortcuts: false,
         appleShortcutUrl: null,
         oauth: { strava: false, fitbit: false },

@@ -7,7 +7,6 @@ interface PrivacyModalProps {
   onClose: () => void;
   isSignedIn: boolean;
   onPurgeAllData: () => Promise<boolean>;
-  onResetDemo: () => void;
   onRequireSignIn: () => void;
   busy: boolean;
 }

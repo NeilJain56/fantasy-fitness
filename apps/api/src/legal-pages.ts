@@ -1,5 +1,5 @@
 /**
- * Static legal pages served on every web host (apex, app, demo) next to /privacy.
+ * Static legal pages served on every web host (apex, app) next to /privacy.
  *
  * NOTE: This Terms of Service is a plain-language beta draft written for product
  * review. It is not legal advice and should be reviewed before public launch.

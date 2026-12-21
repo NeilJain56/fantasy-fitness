@@ -2,7 +2,6 @@
 
 interface FantasyFitnessMarketingConfig {
   readonly appBaseUrl?: string | undefined;
-  readonly demoBaseUrl?: string | undefined;
 }
 
 interface Window {

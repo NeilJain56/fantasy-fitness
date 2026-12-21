@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchMyProfile, updateMyProfile } from "../lib/api.js";
-import { getDemoLeagueDetail, loadDemoState } from "../lib/demo-engine.js";
+import { fixtureDetail } from "../lib/test-league-fixture.js";
 import type { LeagueRecord, SyncVerificationStatus, UserProfileRecord } from "../lib/types.js";
 import { LeagueManagePanel, type LeagueManagePanelProps } from "./LeagueManagePanel.js";
 import { LeaguesView, type LeaguesViewProps } from "./LeaguesView.js";
@@ -39,10 +39,8 @@ function detailsOpenTagFor(html: string, label: string): string | null {
   return null;
 }
 
-const demoDetail = getDemoLeagueDetail(loadDemoState());
-
 function realLeague(leagueId: string, name: string, commissionerUid: string): LeagueRecord {
-  return { ...demoDetail.league, leagueId, name, commissionerUid, isDemo: false };
+  return { ...fixtureDetail.league, leagueId, name, commissionerUid };
 }
 
 const leagues = [
@@ -75,12 +73,10 @@ function renderLeagues(overrides: Partial<LeaguesViewProps> = {}): string {
       leagues,
       syncVerified: true,
       currentUserId: "u_you",
-      isDemoSession: false,
       onOpenLeague: vi.fn(),
       onJumpToSettings: vi.fn(),
       onCreateLeague: vi.fn(async () => true),
       onJoinByCode: vi.fn(async () => true),
-      onRequireSignIn: vi.fn(),
       busy: false,
       ...overrides,
     }),
@@ -93,11 +89,10 @@ function renderManage(
 ): string {
   return renderToStaticMarkup(
     createElement(LeagueManagePanel, {
-      detail: { ...demoDetail, league, currentWeekNumber: 0 },
+      detail: { ...fixtureDetail, league, currentWeekNumber: 0 },
       invites: [],
       freshInviteCode: null,
       currentUserId: "u_you",
-      isDemoSession: false,
       variant: league.commissionerUid === "u_you" ? "manage" : "details",
       onMintInvite: vi.fn(async () => undefined),
       onRevokeInvite: vi.fn(async () => undefined),
@@ -215,7 +210,7 @@ describe("Leagues list: Your leagues · Join · Create (no league tools)", () =>
     expect(detailsOpenTagFor(html, "Create a League")).toContain("open");
     expect(html).toContain('class="sync-strip is-verified"');
     expect(text).toContain("Open Settings");
-    expect(text).not.toContain(demoDetail.league.name);
+    expect(text).not.toContain("Office Iron League");
   });
 
   it("zero leagues + unverified sync: strip says NOT VERIFIED and Join is gated", () => {
@@ -228,16 +223,6 @@ describe("Leagues list: Your leagues · Join · Create (no league tools)", () =>
     expect(text).toContain("NOT VERIFIED");
     expect(text).toContain("Verify Sync in Settings");
     expect(html).not.toContain('id="join-invite-code"');
-  });
-
-  it("demo session: sign-in prompts instead of forms", () => {
-    const html = renderLeagues({ leagues: [demoDetail.league], isDemoSession: true });
-    const text = stripTags(html);
-    expect(text).toContain("Sign In to Create / Join");
-    expect(text).toContain("DEMO");
-    expect(html).not.toContain('id="join-invite-code"');
-    expect(html).not.toContain('id="new-lg-name"');
-    expect(html).not.toContain("sync-strip");
   });
 });
 
@@ -274,8 +259,11 @@ describe("League page tools (LeagueManagePanel)", () => {
     expect(detailsTags(html).every((tag) => !/\sopen(=|\s|>)/.test(tag))).toBe(true);
   });
 
-  it("demo league: read-only League Info without Leave League", () => {
-    const html = renderManage(demoDetail.league, { isDemoSession: true, variant: "details" });
+  it("web viewer: read-only League Info without Leave League", () => {
+    const html = renderManage(leagues[1] as LeagueRecord, {
+      readOnlyViewer: true,
+      variant: "details",
+    });
     const text = stripTags(html);
     expect(text).toContain("League Info");
     expect(text).not.toContain("Leave League");
@@ -316,7 +304,7 @@ describe("Settings: profile, sign out, and the single privacy & legal area", () 
     expect(html).toMatch(/id="profile-team-name"[^>]*value="Iron Neil"/);
   });
 
-  it("hides the Profile form without a save handler (demo / signed out)", () => {
+  it("hides the Profile form without a save handler (signed out)", () => {
     const html = renderSettings({});
     expect(html).not.toContain('id="profile-team-name"');
   });
