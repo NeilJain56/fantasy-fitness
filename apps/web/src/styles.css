@@ -3349,26 +3349,6 @@ table.data-table tbody tr.row-clickable:hover td {
   border-radius: var(--radius-md) var(--radius-md) 0 0;
 }
 
-.league-page-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  min-height: 44px;
-  padding: 0 10px 0 4px;
-  margin-left: -4px;
-  border: none;
-  background: transparent;
-  color: var(--ink-on-dark);
-  font-size: 0.86rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.league-page-back:hover {
-  background: var(--chrome-hover);
-}
-
 .league-page-title-row {
   display: flex;
   align-items: center;
@@ -3419,7 +3399,6 @@ table.data-table tbody tr.row-clickable:hover td {
   border-bottom-color: var(--tab-indicator, var(--broadcast-red));
 }
 
-.league-page-back:focus-visible,
 .league-subtab:focus-visible {
   outline: 2px solid var(--focus-on-chrome);
   outline-offset: -2px;

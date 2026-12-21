@@ -24,7 +24,7 @@ People wanted to pick a league and then see everything about that one league.
   `?join=` invite links work as before. After creating or joining a league, its page opens.
 - **Leagues list** (`LeaguesView`): Your Leagues (card = shield, name, `N/12 managers`, role stamp;
   tap opens the league page), Join a League, Create a League. No league tools on the list.
-- **League page** (`LeagueDetailView`, still under the Leagues tab): `← Leagues` back button, league
+- **League page** (`LeagueDetailView`, still under the Leagues tab): no on-screen back button (tap the Leagues tab again or swipe right from the left edge to return), league
   name, role stamp (`COMMISSIONER` / `MANAGER` / `DEMO`), then an accessible tablist (≥ 44px,
   arrow-key navigation): **Matchup · Standings · Ally**, plus **Manage** for the commissioner only.
   Tapping the Leagues tab again while on a league page returns to the list.

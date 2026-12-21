@@ -83,7 +83,7 @@ All views in Fantasy Fitness MUST enforce these architectural UI patterns:
    - Left athletic league shield + Barlow Condensed `FANTASY FITNESS` title + league subtitle.
    - Center navigation uses flat bottom-underlined tabs (`3px solid #CC0000` active indicator) — **never pill buttons**.
 2. **League Page Header + Sub-Tabs (`LeagueDetailView`)** *(replaces the old scoreboard ticker strip and season schedule strip)*:
-   - Opening a league from the Leagues list shows a dark `--bg-module-bar` header: a `>= 44px` `← Leagues` back button, the league name in Barlow Condensed, and a role stamp (`COMMISSIONER` / `MANAGER` / `DEMO`).
+   - Opening a league from the Leagues list shows a dark `--bg-module-bar` header with no back button (the Leagues tab or a left-edge right swipe returns to the list): the league name in Barlow Condensed, and a role stamp (`COMMISSIONER` / `MANAGER` / `DEMO`).
    - Directly under it, a flat `--bg-charcoal` `role="tablist"` of sub-tabs: **Matchup · Standings · Ally**, plus **Manage** for the commissioner only. They use `>= 44px` targets and a `3px` Broadcast Red underline on the selected tab (never pills). Arrow, Home, and End keys move between them.
    - The week is changed only by the compact `‹ This week (Wk N) ›` stepper on the matchup card (`>= 44px` arrow buttons; it steps back through past weeks, up to this week). Never show `Week X / N` or `Rules vN` labels in page chrome.
 3. **Deterministic SVG Team Shields / Monogram Crests (`TeamShield`):**

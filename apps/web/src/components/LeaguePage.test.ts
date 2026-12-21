@@ -11,7 +11,12 @@ import {
 } from "../lib/demo-engine.js";
 import type { PersonalSnapshotEntry, SyncVerificationStatus } from "../lib/types.js";
 import { AllyPickView, type AllyPickViewProps } from "./AllyPickView.js";
-import { LeagueDetailView, type LeagueDetailViewProps } from "./LeagueDetailView.js";
+import {
+  EDGE_SWIPE_START_PX,
+  isBackSwipe,
+  LeagueDetailView,
+  type LeagueDetailViewProps,
+} from "./LeagueDetailView.js";
 import { MatchupView, type MatchupViewProps } from "./MatchupView.js";
 import { SettingsView, type SettingsViewProps } from "./SettingsView.js";
 
@@ -125,10 +130,11 @@ function renderSettings(overrides: Partial<SettingsViewProps> = {}): string {
 }
 
 describe("League page header + sub-tabs", () => {
-  it("has a ← Leagues back button, the league name, and a role stamp", () => {
+  it("has the league name and a role stamp, and no on-screen back button", () => {
     const html = renderPage({ role: "commissioner", showManage: true });
     const text = stripTags(html);
-    expect(html).toMatch(/<button[^>]*class="league-page-back"[^>]*>[\s\S]*?Leagues<\/button>/);
+    expect(html).not.toContain("league-page-back");
+    expect(text).not.toMatch(/←\s*Leagues/);
     expect(html).toContain('class="league-page-title"');
     expect(text).toContain("Office Iron League");
     expect(text).toContain("COMMISSIONER");
@@ -335,5 +341,16 @@ describe("App shell (source contract): two tabs, no ticker, no chat", () => {
     expect(appSource).toContain("<LeagueDetailView");
     expect(appSource).not.toMatch(/activeTab === "(matchup|standings|ally-sync)"/);
     expect(appSource).not.toContain('setActiveTab("matchup")');
+  });
+});
+
+describe("League page back swipe", () => {
+  it("accepts a clear right swipe and rejects short, vertical, or leftward ones", () => {
+    expect(isBackSwipe(90, 10)).toBe(true);
+    expect(isBackSwipe(70, 0)).toBe(true);
+    expect(isBackSwipe(60, 0)).toBe(false);
+    expect(isBackSwipe(90, 80)).toBe(false);
+    expect(isBackSwipe(-120, 0)).toBe(false);
+    expect(EDGE_SWIPE_START_PX).toBeLessThanOrEqual(40);
   });
 });
