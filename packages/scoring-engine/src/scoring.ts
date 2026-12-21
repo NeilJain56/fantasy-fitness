@@ -34,6 +34,22 @@ const FLOAT_EPSILON = 1e-9;
 // least half of the shorter one are one session (Garmin Connect rewrites workouts under new IDs).
 const WORKOUT_OVERLAP_COLLAPSE_RATIO = 0.5;
 
+/**
+ * Weeks starting on or after this local date score only what every supported watch (Apple Watch,
+ * Garmin, Pixel Watch, WHOOP) can provide: watch-day Active and Zone 2 minutes come from recorded
+ * workouts (not Apple's Exercise ring or all-day heart rate), and the cardio trend uses resting HR
+ * only (VO2 Max reaches Apple Health / Health Connect from too few watches). Earlier weeks keep the
+ * rules they were played under.
+ */
+export const CROSS_WATCH_METRICS_FROM_LOCAL_DATE = "2026-12-28";
+
+export function usesCrossWatchMetrics(window: Pick<WeekWindow, "startLocalDate">): boolean {
+  return window.startLocalDate >= CROSS_WATCH_METRICS_FROM_LOCAL_DATE;
+}
+
+/** Field provenances a watch-day override may replace (never manual patches or OAuth totals). */
+const CROSS_WATCH_OVERRIDABLE = new Set<Provenance | undefined>(["watch", "shortcut", undefined]);
+
 interface WorkoutSpan {
   startMs: number;
   endMs: number;
@@ -508,6 +524,7 @@ export function scoreWeeklyCardioTrend(
   resolvedSnapshots: readonly DailyMetricSnapshot[],
   baseline: CardioBaseline | undefined,
   ruleset: ScoringRuleset = DEFAULT_SCORING_RULESET,
+  options: { restingHrOnly?: boolean | undefined } = {},
 ): number {
   if (ruleset !== DEFAULT_SCORING_RULESET) {
     validateScoringRuleset(ruleset);
@@ -541,6 +558,7 @@ export function scoreWeeklyCardioTrend(
   }
 
   const vo2ImprovedOrHeld =
+    !options.restingHrOnly &&
     vo2Count > 0 &&
     baseline.avgVo2Max !== undefined &&
     vo2Sum / vo2Count + FLOAT_EPSILON >= baseline.avgVo2Max;
@@ -562,11 +580,14 @@ export interface ScoreUserWeekInput {
   workouts?: readonly WorkoutEvent[] | undefined;
   baseline?: CardioBaseline | undefined;
   ruleset?: ScoringRuleset | undefined;
+  /** Forces the cross-watch rules on or off; defaults to the week's start date. */
+  crossWatchMetrics?: boolean | undefined;
 }
 
 export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdown {
   const ruleset = input.ruleset ?? DEFAULT_SCORING_RULESET;
   validateScoringRuleset(ruleset);
+  const crossWatch = input.crossWatchMetrics ?? usesCrossWatchMetrics(input.window);
 
   const effectiveTz = input.memberTimeZone ?? input.timeZone;
   const effectiveResetHour = input.dayResetHour ?? 0;
@@ -593,6 +614,8 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
   const workoutsByDate = new Map<string, WorkoutEvent[]>();
   const oauthWorkoutsByDate = new Map<string, WorkoutEvent[]>();
   const autoWorkoutDates = new Set<string>();
+  // Every deduped watch workout per day, any length: the cross-watch source of Active and Zone 2.
+  const watchWorkoutsByDate = new Map<string, WorkoutEvent[]>();
   const minDurationSec = ruleset.workoutBonusMinMinutes * 60;
 
   const keptSpansBySource = new Map<string, WorkoutSpan[]>();
@@ -645,6 +668,12 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
       const oauthList = oauthWorkoutsByDate.get(localDate) ?? [];
       oauthList.push(workout);
       oauthWorkoutsByDate.set(localDate, oauthList);
+    }
+
+    if (workout.provenance === "watch") {
+      const watchList = watchWorkoutsByDate.get(localDate) ?? [];
+      watchList.push(workout);
+      watchWorkoutsByDate.set(localDate, watchList);
     }
 
     if (workout.durationSec < minDurationSec) {
@@ -759,6 +788,22 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
       ) {
         zone2Minutes = derivedOauthZone2;
         fieldProvenance.zone2Minutes = "oauth";
+      }
+    }
+
+    if (crossWatch) {
+      const dayWatchWorkouts = watchWorkoutsByDate.get(localDate) ?? [];
+      if (CROSS_WATCH_OVERRIDABLE.has(fieldProvenance.activeMinutes)) {
+        activeMinutes = Math.round(
+          dayWatchWorkouts.reduce((sum, w) => sum + w.durationSec, 0) / 60,
+        );
+        if (activeMinutes > 0) fieldProvenance.activeMinutes = "watch";
+      }
+      if (CROSS_WATCH_OVERRIDABLE.has(fieldProvenance.zone2Minutes)) {
+        zone2Minutes = Math.round(
+          dayWatchWorkouts.reduce((sum, w) => sum + (w.zone2Minutes ?? 0), 0),
+        );
+        if (zone2Minutes > 0) fieldProvenance.zone2Minutes = "watch";
       }
     }
 
@@ -885,7 +930,9 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
       : 0;
 
   const zone2CategoryPoints = scoreWeeklyZone2(zone2MinutesTotal, ruleset);
-  const cardioTrendPoints = scoreWeeklyCardioTrend(resolvedSnapshots, input.baseline, ruleset);
+  const cardioTrendPoints = scoreWeeklyCardioTrend(resolvedSnapshots, input.baseline, ruleset, {
+    restingHrOnly: crossWatch,
+  });
 
   const categories = {
     steps: roundPoints(stepsTotal),
