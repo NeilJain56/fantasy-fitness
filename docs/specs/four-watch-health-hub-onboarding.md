@@ -110,7 +110,7 @@ export interface SyncVerificationStatus {
 
 - **Edge case (WHOOP 0-step day):** A watch snapshot with `steps: 0` and `sleepMinutes: 460`, `restingHr: 51`, `activeMinutes: 45`, `workoutCount: 1` verifies as `status: "verified"`, `verified: true`, with full `latestPull` telemetry.
 - **Edge case (workout-only pull):** If `watchSnapshots.length === 0` and `watchWorkouts.length > 0`, `verified` is still `true` and `latestPull` is synthesized from the latest watch workout's UTC date, count, and rounded duration minutes.
-- **Edge case (token created, 0 samples):** `verified: false`, `status: "token_only_no_data"`, `latestPull: null`. Still blocks non-demo `POST /api/leagues` and `POST /api/leagues/join` with `403 SYNC_VERIFICATION_REQUIRED`.
+- **Edge case (token created, 0 samples):** `verified: false`, `status: "token_only_no_data"`, `latestPull: null`. ~~Still blocks non-demo `POST /api/leagues` and `POST /api/leagues/join` with `403 SYNC_VERIFICATION_REQUIRED`.~~ The sync gate and `SyncOnboardingView` were removed; see [`mobile-walkthrough-and-modern-ui.md`](./mobile-walkthrough-and-modern-ui.md).
 - **Edge case (iOS silent read denial / Garmin or WHOOP toggle off):** Native `syncNativeWatchHealth` returns `skipReason: "no_data"` with `syncedAt: null` and does **not** set local `watchConnected = true` or `lastSyncAt`.
 
 ## 4. PR Stack Breakdown

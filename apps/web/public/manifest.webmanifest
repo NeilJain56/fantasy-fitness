@@ -4,7 +4,7 @@
   "start_url": "/",
   "display": "standalone",
   "background_color": "#edeff2",
-  "theme_color": "#121316",
+  "theme_color": "#edeff2",
   "description": "Private 16-week head-to-head fitness leagues powered by wearable metrics and weekly Ally Flex strategy.",
   "icons": [
     {

@@ -8,7 +8,6 @@ import { LeagueManagePanel } from "./LeagueManagePanel.js";
 import { LeaguesView } from "./LeaguesView.js";
 import { LoginView } from "./LoginView.js";
 import { SettingsView } from "./SettingsView.js";
-import { SyncOnboardingView } from "./SyncOnboardingView.js";
 import { WatchConnectPanel } from "./WatchConnectPanel.js";
 
 const BANNED_COPY = [
@@ -94,7 +93,7 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     for (const brand of ["Apple Watch", "Garmin", "Pixel Watch", "WHOOP"]) {
       expect(text).toContain(brand);
     }
-    expect(text).toContain("Pixel Watch companion app → Health Connect");
+    expect(text).toContain("Turn on Health Connect sync in the Pixel Watch app.");
     for (const banned of BANNED_COPY) {
       expect(text.toLowerCase()).not.toContain(banned.toLowerCase());
     }
@@ -144,74 +143,6 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     expect(text).toContain("Garmin Connect");
     expect(text).toContain("Connected Apps");
     expect(text).toContain("Check Data Pull");
-  });
-
-  it("renders web SyncOnboardingView as mobile app handoff (with store links, Copy Invite Code, and Check Data Pull) without interactive watch buttons", () => {
-    const html = renderToStaticMarkup(
-      createElement(SyncOnboardingView, {
-        displayName: "Neil",
-        timezone: "America/Los_Angeles",
-        syncStatus: tokenOnlyNoDataStatus,
-        selectedBrand: "apple_watch",
-        onSelectBrand: vi.fn(),
-        pendingJoinCode: "ff_inv_abc999",
-        invitePreview: {
-          valid: true,
-          status: "VALID",
-          leagueName: "Iron Crew",
-        },
-        mobileApps: {
-          iosAppUrl: "https://apps.apple.com/app/id1234567890",
-          androidAppUrl: "https://play.google.com/store/apps/details?id=club.fantasyfitness.app",
-        },
-        onOpenPrivacyModal: vi.fn(),
-        onCheckDataPull: vi.fn(async () => undefined),
-        busy: false,
-        isNativeOverride: false,
-        platformOverride: "web",
-      }),
-    );
-    const text = stripTags(html);
-
-    expect(text).toContain("Finish Setup in the Mobile App");
-    expect(text).toContain("WEB VIEWER");
-    expect(text).toContain("ff_inv_abc999");
-    expect(text).toContain("Copy Invite Code");
-    expect(text).toContain("Iron Crew");
-    expect(text).toContain("Download on the App Store");
-    expect(text).toContain("Get it on Google Play");
-    expect(text).toContain("Already Set Up on Your Phone?");
-    expect(text).toContain("Check Data Pull");
-    expect(text).toContain("Privacy & Data Control");
-    expect(html).not.toContain("watch-brand-card");
-    for (const brand of ["Apple Watch", "Garmin", "Pixel Watch", "WHOOP"]) {
-      expect(text).toContain(brand);
-    }
-    for (const banned of BANNED_COPY) {
-      expect(text.toLowerCase()).not.toContain(banned.toLowerCase());
-    }
-  });
-
-  it("renders native SyncOnboardingView with 2x2 watch picker and DataPullCheckCard", () => {
-    const html = renderToStaticMarkup(
-      createElement(SyncOnboardingView, {
-        displayName: "Neil",
-        timezone: "America/Los_Angeles",
-        syncStatus: tokenOnlyNoDataStatus,
-        selectedBrand: "apple_watch",
-        onSelectBrand: vi.fn(),
-        pendingJoinCode: null,
-        invitePreview: null,
-        onOpenPrivacyModal: vi.fn(),
-        onCheckDataPull: vi.fn(async () => undefined),
-        busy: false,
-        isNativeOverride: true,
-        platformOverride: "ios",
-      }),
-    );
-    expect(html).toContain("watch-brand-card");
-    expect(stripTags(html)).toContain("Step 2 of 3");
-    expect(stripTags(html)).toContain("Check Data Pull");
   });
 
   it("renders Web LoginView with WEB SCOREBOARD badge, Copy Invite Code, and MobileAppCallout", () => {
@@ -282,7 +213,8 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
       }),
     );
     expect(nativeHtml).toContain("watch-brand-card");
-    expect(stripTags(nativeHtml)).toContain("Manage Watch Connection");
+    expect(stripTags(nativeHtml)).toContain("Your watch");
+    expect(stripTags(nativeHtml)).toContain("Check Data Pull");
 
     const webHtml = renderToStaticMarkup(
       createElement(SettingsView, {
@@ -301,7 +233,7 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     );
     const webText = stripTags(webHtml);
     expect(webHtml).not.toContain("watch-brand-card");
-    expect(webText).toContain("Mobile App Watch Connection");
+    expect(webText).toContain("Connect your watch in the app");
     expect(webText).toContain("Apple Health (iOS)");
     expect(webText).toContain("Check Data Pull");
     expect(webText).toContain("Privacy & Data Control");
@@ -312,7 +244,6 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     const leaguesHtml = renderToStaticMarkup(
       createElement(LeaguesView, {
         leagues: [detail.league],
-        syncVerified: true,
         currentUserId: "u_you",
         onOpenLeague: vi.fn(),
         onCreateLeague: vi.fn(async () => true),
@@ -323,7 +254,7 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
       }),
     );
     const leaguesText = stripTags(leaguesHtml);
-    expect(leaguesText).toContain("Create or Join Leagues in the Mobile App");
+    expect(leaguesText).toContain("Create or join in the app");
     expect(leaguesHtml).not.toContain('id="new-lg-name"');
     expect(leaguesHtml).not.toContain('id="join-invite-code"');
 

@@ -166,6 +166,8 @@ export interface SettingsViewProps {
    * phone app on the web viewer, or hidden entirely.
    */
   notificationsVariant?: "app" | "web-viewer" | "hidden" | undefined;
+  /** Opens this section on arrival (e.g. from the "Connect your watch" nudge). */
+  openSection?: "watch" | undefined;
   /** Saves switches to the account profile; resolves false on failure (the switch reverts). */
   onSaveNotifications?: ((patch: Partial<NotificationPrefs>) => Promise<boolean>) | undefined;
   /** Optional overrides used for deterministic SSR tests. */
@@ -209,6 +211,7 @@ export function SettingsView({
   onChangeTheme,
   notificationsVariant = "app",
   onSaveNotifications,
+  openSection,
   platformOverride,
   isNativeOverride,
 }: SettingsViewProps) {
@@ -218,6 +221,7 @@ export function SettingsView({
   const [deleteConfirmText, setDeleteConfirmText] = useState<string>("");
   const canDeleteAccount = deleteConfirmText.trim().toUpperCase() === "DELETE ACCOUNT";
   const showProfile = Boolean(onSaveProfile);
+  const focusWatch = openSection === "watch";
 
   return (
     <div className="settings-sections">
@@ -227,7 +231,7 @@ export function SettingsView({
           title="Profile"
           icon={<UserRound size={16} aria-hidden="true" />}
           sub="Applies to all your leagues"
-          defaultOpen
+          defaultOpen={!focusWatch}
         >
           <ProfileSection
             profile={profile}
@@ -243,24 +247,12 @@ export function SettingsView({
         ariaLabel="Watch and data"
         title="Watch and data"
         icon={<Watch size={16} aria-hidden="true" />}
-        defaultOpen={!showProfile}
+        defaultOpen={!showProfile || focusWatch}
       >
         <div className="settings-stack">
-          <DataPullCheckCard
-            timezone={timezone}
-            selectedBrand={selectedBrand}
-            syncStatus={syncStatus}
-            checking={busy || Boolean(nativeWatchState?.syncing)}
-            lastPullNoData={lastPullNoData}
-            lastPullError={lastPullError}
-            permissionDenied={Boolean(nativeWatchState?.permissionDenied)}
-            onCheckDataPull={onCheckDataPull}
-            onOpenHealthSettings={onOpenNativeHealthSettings}
-          />
-
           {native ? (
             <WatchConnectPanel
-              title="Manage Watch Connection"
+              title="Your watch"
               timezone={timezone}
               selectedBrand={selectedBrand}
               onSelectBrand={onSelectBrand}
@@ -279,14 +271,10 @@ export function SettingsView({
               <div className="module-bar">
                 <h2 className="module-bar-title">
                   <Smartphone size={16} aria-hidden="true" />
-                  Mobile App Watch Connection
+                  Your watch
                 </h2>
-                <span className="stamp stamp-navy">WEB VIEWER</span>
               </div>
-              <div
-                className="module-body"
-                style={{ display: "flex", flexDirection: "column", gap: "10px" }}
-              >
+              <div className="module-body settings-stack-tight">
                 <div className="settings-status-row">
                   <span className="small" style={{ color: "var(--ink-primary)", fontWeight: 600 }}>
                     Active source: {formatWatchSourceLabel(syncStatus?.activeSource ?? null)}
@@ -295,25 +283,27 @@ export function SettingsView({
                     <span className="stamp stamp-dark">{syncStatus.activeDeviceLabel}</span>
                   ) : null}
                 </div>
-                <p className="small muted" style={{ margin: 0 }}>
-                  Supported watches: <strong>Apple Watch</strong>, <strong>Garmin</strong>,{" "}
-                  <strong>Pixel Watch</strong>, and <strong>WHOOP</strong> via Apple Health (iOS) or
-                  Health Connect (Android).
-                </p>
                 <MobileAppCallout
                   compact
-                  heading="Manage or Switch Your Watch in the Mobile App"
-                  body="Watch linking runs inside the Fantasy Fitness iOS or Android app. Use Check Data Pull above anytime to verify the latest synced totals on web."
+                  heading="Connect your watch in the app"
+                  body="Apple Watch, Garmin, Pixel Watch, and WHOOP are supported."
                   mobileApps={mobileApps}
                 />
               </div>
-              <div className="sync-module-footer">
-                <span className="small muted">
-                  Automatic daily sync · Raw samples stay private.
-                </span>
-              </div>
             </section>
           )}
+
+          <DataPullCheckCard
+            timezone={timezone}
+            selectedBrand={selectedBrand}
+            syncStatus={syncStatus}
+            checking={busy || Boolean(nativeWatchState?.syncing)}
+            lastPullNoData={lastPullNoData}
+            lastPullError={lastPullError}
+            permissionDenied={Boolean(nativeWatchState?.permissionDenied)}
+            onCheckDataPull={onCheckDataPull}
+            onOpenHealthSettings={onOpenNativeHealthSettings}
+          />
 
           {activity ? <PersonalActivityLedger {...activity} /> : null}
         </div>
@@ -430,9 +420,6 @@ export function SettingsView({
           <div className="settings-account-row">
             <div>
               <strong style={{ fontSize: "0.95rem" }}>{displayName}</strong>
-              <p className="muted small" style={{ margin: "2px 0 0" }}>
-                One account works across all your private leagues. Raw watch samples stay private.
-              </p>
             </div>
             {onSignOut ? (
               <button type="button" className="btn btn-dark btn-sm" onClick={onSignOut}>
@@ -826,8 +813,7 @@ function ProfileSection({
         </div>
       </div>
       <p className="small muted" style={{ margin: 0 }}>
-        Working nights? A 4:00 AM reset counts overnight activity toward the previous day. Time zone
-        and reset hour only change in leagues whose season hasn&apos;t started.
+        Work nights? Try a 4:00 AM reset.
       </p>
       {lockedNote.length > 0 ? (
         <div className="alert-banner alert-neutral" role="status" style={{ marginBottom: 0 }}>

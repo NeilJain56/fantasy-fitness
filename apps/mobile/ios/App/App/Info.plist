@@ -69,6 +69,16 @@
 				<string>fantasyfitness</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>google-sign-in</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.302489519032-24h082h6lgrgju8rk1rd9acgu6c8v92j</string>
+			</array>
+		</dict>
 	</array>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Fantasy Fitness reads your steps, sleep, workouts, heart rate, resting heart rate, exercise minutes, and VO2 Max to score your private league matchups automatically. We never write to Apple Health.</string>

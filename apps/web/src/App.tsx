@@ -5,7 +5,19 @@ import type {
   ScoringRuleset,
 } from "@fantasy-fitness/scoring-engine";
 import { onAuthStateChanged } from "firebase/auth";
-import { Check, Copy, LogIn, LogOut, Settings, Shield, Ticket, Trophy } from "lucide-react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  LogIn,
+  LogOut,
+  Settings,
+  Shield,
+  Ticket,
+  Trophy,
+  Watch,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllyPickView } from "./components/AllyPickView.js";
 import { LeagueDetailView, type LeagueRole } from "./components/LeagueDetailView.js";
@@ -16,8 +28,8 @@ import { MatchupView } from "./components/MatchupView.js";
 import { MobileAppCallout } from "./components/MobileAppCallout.js";
 import { PrivacyModal } from "./components/PrivacyModal.js";
 import { type ProfileSaveResult, SettingsView } from "./components/SettingsView.js";
+import { SetupWalkthrough } from "./components/SetupWalkthrough.js";
 import { StandingsView } from "./components/StandingsView.js";
-import { SyncOnboardingView } from "./components/SyncOnboardingView.js";
 import {
   ApiClientError,
   createPrivateLeague,
@@ -101,7 +113,6 @@ import {
   coerceTab,
   computeVisibleTabs,
   type LeagueSubTab,
-  landingTab,
   type NavInput,
   type NavMode,
 } from "./lib/navigation.js";
@@ -125,6 +136,11 @@ import type {
   UserProfilePatch,
   UserProfileRecord,
 } from "./lib/types.js";
+import {
+  isWalkthroughDismissed,
+  markWalkthroughDismissed,
+  shouldShowWalkthrough,
+} from "./lib/walkthrough.js";
 
 const PENDING_JOIN_STORAGE_KEY = "ff_pending_join_code";
 /** Sentinel for "no league loaded" (signed out, or a manager with zero leagues). */
@@ -242,7 +258,14 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [selectedWatchBrand, setSelectedWatchBrandState] = useState<WatchBrandId>(() =>
     activePlatform === "android" ? "pixel_watch" : "apple_watch",
   );
-  const [awaitingOnboardingContinue, setAwaitingOnboardingContinue] = useState<boolean>(false);
+  /** Setup walkthrough: per-user dismissal (localStorage) and whether it is showing now. */
+  const [walkthrough, setWalkthrough] = useState<{
+    uid: string | null;
+    dismissed: boolean;
+    active: boolean;
+  }>({ uid: null, dismissed: false, active: false });
+  /** Settings section to open when arriving from a nudge (e.g. "Connect your watch"). */
+  const [settingsFocus, setSettingsFocus] = useState<"watch" | null>(null);
   const [pullCheckResult, setPullCheckResult] = useState<{
     lastPullNoData: boolean;
     lastPullError: string | null;
@@ -316,7 +339,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const nativeSyncEpochRef = useRef<number>(0);
   const nativeSyncInFlightRef = useRef<boolean>(false);
   const coldLaunchSyncAttemptedRef = useRef<string | null>(null);
-  const prevVerifiedRef = useRef<boolean | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -331,7 +353,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             .then((redirectSession) => {
               if (!active || !redirectSession) return;
               setSession(redirectSession);
-              setBannerSuccess(`Signed in as ${redirectSession.displayName}.`);
             })
             .catch((err: unknown) => {
               if (!active) return;
@@ -603,9 +624,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setPersonalWorkouts([]);
       setMetricsRange(null);
       setFreshInviteCode(null);
-      setAwaitingOnboardingContinue(false);
       setPullCheckResult({ lastPullNoData: false, lastPullError: null });
-      prevVerifiedRef.current = null;
       coldLaunchSyncAttemptedRef.current = null;
       return;
     }
@@ -620,9 +639,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       prev.trim() ? prev : (sessionRef.current?.displayName ?? ""),
     );
     setFreshInviteCode(null);
-    setAwaitingOnboardingContinue(false);
     setPullCheckResult({ lastPullNoData: false, lastPullError: null });
-    prevVerifiedRef.current = null;
     coldLaunchSyncAttemptedRef.current = null;
     setWorkspaceError(null);
     setWorkspaceLoading(true);
@@ -713,14 +730,50 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     void setSelectedWatchBrand(brand, session?.uid);
   }
 
+  // Walkthrough: load this user's dismissal flag, then latch it open once they qualify so it
+  // stays up (through Connect → Done) until they skip or finish.
   useEffect(() => {
-    if (syncStatus === null) return;
-    const prev = prevVerifiedRef.current;
-    prevVerifiedRef.current = syncStatus.verified;
-    if (prev === false && syncStatus.verified === true) {
-      setAwaitingOnboardingContinue(true);
+    setWalkthrough({
+      uid: sessionUid,
+      dismissed: sessionUid ? isWalkthroughDismissed(sessionUid) : false,
+      active: false,
+    });
+  }, [sessionUid]);
+
+  const walkthroughEligible =
+    walkthrough.uid === sessionUid &&
+    shouldShowWalkthrough({
+      mode: isWebViewer ? "web-viewer" : "app",
+      signedIn: Boolean(sessionUid),
+      syncVerified: syncStatus ? syncStatus.verified : null,
+      watchConnected: nativeWatchState.connected,
+      dismissed: walkthrough.dismissed,
+    });
+  useEffect(() => {
+    if (walkthroughEligible) {
+      setWalkthrough((prev) => (prev.active ? prev : { ...prev, active: true }));
     }
-  }, [syncStatus]);
+  }, [walkthroughEligible]);
+
+  function finishWalkthrough(reason: "skipped" | "completed") {
+    if (sessionUid) markWalkthroughDismissed(sessionUid, reason);
+    setWalkthrough((prev) => ({ ...prev, dismissed: true, active: false }));
+    clearAlerts();
+    setActiveTab("leagues");
+    setOpenLeagueId(null);
+  }
+
+  function openWatchSettings() {
+    setSettingsFocus("watch");
+    setActiveTab("settings");
+  }
+
+  // Success messages are short toasts that dismiss themselves.
+  useEffect(() => {
+    if (!bannerSuccess) return;
+    const timer = setTimeout(() => setBannerSuccess(null), 3500);
+    return () => clearTimeout(timer);
+  }, [bannerSuccess]);
 
   useEffect(() => {
     if (!isNativeApp()) return;
@@ -885,7 +938,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       const nextSession = await signInWithGoogle(serverConfig.firebase);
       if (nextSession) {
         setSession(nextSession);
-        setBannerSuccess(`Signed in as ${nextSession.displayName}.`);
       }
     } catch (err) {
       const formatted = formatAuthErrorWithFallback(err);
@@ -907,7 +959,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       const nextSession = await signInWithApple(serverConfig.firebase);
       if (nextSession) {
         setSession(nextSession);
-        setBannerSuccess(`Signed in as ${nextSession.displayName}.`);
       }
     } catch (err) {
       const formatted = formatAuthErrorWithFallback(err);
@@ -1261,9 +1312,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setOpenLeagueId(null);
       setLiveAllyPicks({});
       setFreshInviteCode(null);
-      setAwaitingOnboardingContinue(false);
       setPullCheckResult({ lastPullNoData: false, lastPullError: null });
-      prevVerifiedRef.current = null;
       coldLaunchSyncAttemptedRef.current = null;
       setPendingJoinTeamName("");
       dismissPendingInvite();
@@ -1375,6 +1424,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
 
   /** Bottom / desktop nav: tapping Leagues while already on it pops back to the list. */
   function handleSelectPrimaryTab(tab: AppTab) {
+    setSettingsFocus(null);
     if (tab === "leagues" && activeTab === "leagues") {
       closeLeaguePage();
     }
@@ -2023,9 +2073,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setPersonalMetrics([]);
       setPersonalWorkouts([]);
       setMetricsRange(null);
-      setAwaitingOnboardingContinue(false);
       setPullCheckResult({ lastPullNoData: false, lastPullError: null });
-      prevVerifiedRef.current = null;
       coldLaunchSyncAttemptedRef.current = null;
       setSyncStatus({
         checkedAt: new Date().toISOString(),
@@ -2180,23 +2228,12 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   // Sign Out lives in Settings; only surfaces without a Settings tab keep it in the header.
   const showHeaderSignOut = !visibleTabs.some((t) => t.id === "settings");
 
-  const brandSubText = !authSettled
-    ? "Loading..."
-    : !session
-      ? isWebViewer
-        ? "Web Scoreboard"
-        : "Official League Center"
-      : workspaceLoading && syncStatus === null
-        ? "Loading account..."
-        : syncStatus !== null && !syncStatus.verified && liveLeagues.length === 0
-          ? isWebViewer
-            ? "Setup on Mobile"
-            : "Verify Data Sync"
-          : leaguePageLeague
-            ? leaguePageLeague.name
-            : activeTab === "settings"
-              ? "Settings"
-              : "My Leagues";
+  const settingsTabLabel = visibleTabs.find((t) => t.id === "settings")?.label ?? "Settings";
+  const pageTitle = leaguePageLeague
+    ? leaguePageLeague.name
+    : activeTab === "settings"
+      ? settingsTabLabel
+      : "Leagues";
 
   const privacyModalElement = (
     <PrivacyModal
@@ -2258,7 +2295,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         <div className="auth-gate-card" style={{ alignItems: "center", textAlign: "center" }}>
           <h1 className="auth-title">Fantasy Fitness</h1>
           <p className="muted small" style={{ margin: 0 }}>
-            Loading your leagues and sync verification status...
+            Loading your leagues...
           </p>
         </div>
       </div>
@@ -2304,24 +2341,47 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     );
   }
 
-  // Production App: mandatory post-login Data Sync Verification on native,
-  // or mobile app setup handoff on web when not yet verified and in zero leagues.
-  if (
-    session &&
-    syncStatus !== null &&
-    ((isWebViewer ? !syncStatus.verified && liveLeagues.length === 0 : !syncStatus.verified) ||
-      awaitingOnboardingContinue)
-  ) {
+  // Setup walkthrough: full screen, skippable, once per user (app only, never the web viewer).
+  if (session && walkthrough.active && !walkthrough.dismissed && !isWebViewer) {
     return (
-      <div className="app-shell">
-        <a href="#main-content" className="skip-link">
-          Skip to main content
-        </a>
-        <header className="top-header">
-          <div className="header-inner">
-            <div className="brand-group">
-              <div className="brand-crest">
-                <svg width="34" height="34" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <div className="app-shell is-walkthrough">
+        <SetupWalkthrough
+          platform={activePlatform === "android" ? "android" : "ios"}
+          selectedBrand={selectedWatchBrand}
+          onSelectBrand={handleSelectWatchBrand}
+          nativeWatchState={nativeWatchState}
+          syncStatus={syncStatus}
+          onConnect={handleConnectNativeWatch}
+          onCheckDataPull={handleCheckDataPull}
+          onFinish={finishWalkthrough}
+          busy={busy}
+          errorMessage={bannerError}
+        />
+        {privacyModalElement}
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+      <header className="top-header">
+        <div className="header-inner">
+          <div className="brand-group">
+            {leaguePageLeague ? (
+              <button
+                type="button"
+                className="header-back"
+                aria-label="Back to Leagues"
+                onClick={closeLeaguePage}
+              >
+                <ChevronLeft size={24} aria-hidden="true" />
+              </button>
+            ) : (
+              <div className="brand-crest" title="Fantasy Fitness">
+                <svg width="30" height="30" viewBox="0 0 64 64" fill="none" aria-hidden="true">
                   <path
                     d="M32 6L54 14V30C54 44.2 44.6 54.4 32 59C19.4 54.4 10 44.2 10 30V14L32 6Z"
                     fill="#1D2025"
@@ -2337,101 +2397,11 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                   />
                 </svg>
               </div>
-              <div className="brand-text">
-                <h1 className="brand-title">Fantasy Fitness</h1>
-                <p className="brand-sub">{brandSubText}</p>
-              </div>
-            </div>
-            <div className="header-actions">
-              {isWebViewer ? <span className="stamp stamp-navy">WEB VIEWER</span> : null}
-              {isMockWatchPreview ? (
-                <span className="stamp stamp-navy">APP PREVIEW · SAMPLE DATA</span>
-              ) : null}
-              <button
-                type="button"
-                className="btn btn-dark btn-sm"
-                onClick={() => void handleSignOut()}
-              >
-                <LogOut size={14} aria-hidden="true" />
-                Sign Out
-              </button>
-            </div>
-          </div>
-        </header>
-
-        <main id="main-content" ref={mainRef} tabIndex={-1} className="main-container">
-          {bannerError ? (
-            <div className="alert-banner alert-error" role="alert">
-              <span>{bannerError}</span>
-            </div>
-          ) : null}
-          {bannerSuccess ? (
-            <div className="alert-banner alert-success" role="status">
-              <span>{bannerSuccess}</span>
-            </div>
-          ) : null}
-
-          <SyncOnboardingView
-            displayName={session.displayName}
-            timezone={activeSyncTimeZone}
-            syncStatus={syncStatus}
-            selectedBrand={selectedWatchBrand}
-            onSelectBrand={handleSelectWatchBrand}
-            pendingJoinCode={pendingJoinCode}
-            invitePreview={invitePreview}
-            mobileApps={serverConfig?.features.mobileApps}
-            nativeWatchState={nativeWatchState}
-            lastPullNoData={pullCheckResult.lastPullNoData}
-            lastPullError={pullCheckResult.lastPullError}
-            onConnectNativeWatch={handleConnectNativeWatch}
-            onSyncNativeWatch={handleSyncNativeWatch}
-            onDisconnectNativeWatch={handleDisconnectNativeWatch}
-            onOpenNativeHealthSettings={handleOpenNativeHealthSettings}
-            onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
-            onCheckDataPull={handleCheckDataPull}
-            onContinue={() => {
-              setAwaitingOnboardingContinue(false);
-              setActiveTab(landingTab(null, navInput));
-            }}
-            busy={busy}
-            isNativeOverride={isNative}
-            platformOverride={activePlatform}
-          />
-        </main>
-        {privacyModalElement}
-      </div>
-    );
-  }
-
-  return (
-    <div className="app-shell">
-      <a href="#main-content" className="skip-link">
-        Skip to main content
-      </a>
-      <header className="top-header">
-        <div className="header-inner">
-          <div className="brand-group">
-            <div className="brand-crest">
-              <svg width="34" height="34" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                <path
-                  d="M32 6L54 14V30C54 44.2 44.6 54.4 32 59C19.4 54.4 10 44.2 10 30V14L32 6Z"
-                  fill="#1D2025"
-                  stroke="#CC0000"
-                  strokeWidth="3.5"
-                />
-                <path
-                  d="M19 34H25.5L29.5 22L35 42L39 30H45"
-                  stroke="#FFFFFF"
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-            <div className="brand-text">
-              <h1 className="brand-title">Fantasy Fitness</h1>
-              <p className="brand-sub">{brandSubText}</p>
-            </div>
+            )}
+            <h1 className="page-title">
+              <span className="sr-only">Fantasy Fitness · </span>
+              {pageTitle}
+            </h1>
           </div>
 
           <nav className="desktop-nav" aria-label="Primary navigation">
@@ -2453,9 +2423,11 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           >
             {session ? (
               <>
-                {isWebViewer ? <span className="stamp stamp-navy">WEB VIEWER</span> : null}
+                {isWebViewer ? <span className="header-chip">Web viewer</span> : null}
                 {isMockWatchPreview ? (
-                  <span className="stamp stamp-navy">APP PREVIEW · SAMPLE DATA</span>
+                  <span className="header-chip" title="App preview with sample data">
+                    Preview
+                  </span>
                 ) : null}
                 {showHeaderSignOut ? (
                   <button
@@ -2513,8 +2485,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         ) : null}
 
         {bannerSuccess ? (
-          <div className="alert-banner alert-success" role="status">
-            <span>{bannerSuccess}</span>
+          <div className="toast" role="status">
+            {bannerSuccess}
           </div>
         ) : null}
 
@@ -2764,25 +2736,34 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                 </section>
               )
             ) : activeLeagueSubTab === "matchup" ? (
-              <MatchupView
-                detail={effectiveDetail}
-                matchupsData={effectiveMatchups}
-                standingsData={effectiveStandings}
-                selectedWeek={selectedWeek}
-                onSelectWeek={(w) => void handleSelectWeek(w)}
-                currentUserId={currentUserId}
-                freshInviteCode={freshInviteCode}
-                inviteCount={liveInvites.filter((inv) => !inv.revokedAt).length}
-                onLoadIrPreview={handleLoadIrPreview}
-                onTriggerIrPass={handleTriggerIrPass}
-                onJumpToAllyTab={() => setLeagueSubTab("ally")}
-                onJumpToManage={showManageTab ? () => setLeagueSubTab("manage") : undefined}
-                onJumpToSettingsTab={() => setActiveTab("settings")}
-                onMintAndCopyInvite={handleMintAndCopyInvite}
-                busy={busy}
-                readOnlyViewer={isWebViewer}
-                mobileApps={serverConfig?.features.mobileApps}
-              />
+              <>
+                {!isWebViewer && syncStatus !== null && !syncStatus.verified ? (
+                  <button type="button" className="sync-nudge" onClick={openWatchSettings}>
+                    <Watch size={16} aria-hidden="true" />
+                    <span>Connect your watch to start scoring</span>
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </button>
+                ) : null}
+                <MatchupView
+                  detail={effectiveDetail}
+                  matchupsData={effectiveMatchups}
+                  standingsData={effectiveStandings}
+                  selectedWeek={selectedWeek}
+                  onSelectWeek={(w) => void handleSelectWeek(w)}
+                  currentUserId={currentUserId}
+                  freshInviteCode={freshInviteCode}
+                  inviteCount={liveInvites.filter((inv) => !inv.revokedAt).length}
+                  onLoadIrPreview={handleLoadIrPreview}
+                  onTriggerIrPass={handleTriggerIrPass}
+                  onJumpToAllyTab={() => setLeagueSubTab("ally")}
+                  onJumpToManage={showManageTab ? () => setLeagueSubTab("manage") : undefined}
+                  onJumpToSettingsTab={() => handleSelectPrimaryTab("settings")}
+                  onMintAndCopyInvite={handleMintAndCopyInvite}
+                  busy={busy}
+                  readOnlyViewer={isWebViewer}
+                  mobileApps={serverConfig?.features.mobileApps}
+                />
+              </>
             ) : activeLeagueSubTab === "standings" ? (
               <>
                 <StandingsView
@@ -2831,11 +2812,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           <LeaguesView
             key={sessionUid ?? "signed-out"}
             leagues={liveLeagues}
-            syncVerified={Boolean(syncStatus?.verified)}
             currentUserId={currentUserId}
             onOpenLeague={handleOpenLeague}
-            onJumpToSettings={() => setActiveTab("settings")}
-            syncStatus={syncStatus}
             onCreateLeague={handleCreateLeague}
             onJoinByCode={handleJoinByCode}
             busy={busy}
@@ -2885,6 +2863,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             busy={busy}
             themePreference={themePreference}
             onChangeTheme={setThemePreference}
+            openSection={settingsFocus ?? undefined}
             notificationsVariant={isWebViewer ? "web-viewer" : "app"}
             onSaveNotifications={session ? handleSaveNotifications : undefined}
             isNativeOverride={isNative}
@@ -2907,7 +2886,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
               aria-current={activeTab === t.id ? "page" : undefined}
               onClick={() => handleSelectPrimaryTab(t.id)}
             >
-              <Icon size={18} aria-hidden="true" />
+              <Icon size={22} aria-hidden="true" />
               <span>{t.mobileLabel}</span>
             </button>
           );

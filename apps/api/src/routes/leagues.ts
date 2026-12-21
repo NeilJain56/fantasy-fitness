@@ -52,7 +52,6 @@ import {
   type StoredMatchupRecord,
   type UserProfileRecord,
 } from "../store.js";
-import { computeUserSyncVerification } from "../sync-verification.js";
 
 const DEFAULT_MAX_LEAGUE_MEMBERS = 12;
 const MIN_LEAGUE_MEMBERS = 4;
@@ -1047,15 +1046,6 @@ export async function handleLeagueRoutes(
       }
     }
 
-    const syncVerification = await computeUserSyncVerification(deps.store, auth.uid);
-    if (!syncVerification.verified) {
-      throw new HttpError(
-        403,
-        "SYNC_VERIFICATION_REQUIRED",
-        "Verify your fitness data sync before creating a league.",
-      );
-    }
-
     const leagueId = `lg_${randomUUID()}`;
     const memberUids = [auth.uid];
     const memberProfiles: Record<string, { uid: string; displayName: string }> = {
@@ -1224,15 +1214,6 @@ export async function handleLeagueRoutes(
         league: preview.league,
       });
       return true;
-    }
-
-    const syncStatus = await computeUserSyncVerification(deps.store, auth.uid);
-    if (!syncStatus.verified) {
-      throw new HttpError(
-        403,
-        "SYNC_VERIFICATION_REQUIRED",
-        "Verify your wearable or fitness data sync before joining a league.",
-      );
     }
 
     const outcome = await deps.store.joinLeagueWithInvite({

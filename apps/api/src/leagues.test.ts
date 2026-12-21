@@ -3311,58 +3311,23 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     ).toBe(true);
   });
 
-  it("blocks POST /api/leagues and POST /api/leagues/join with 403 SYNC_VERIFICATION_REQUIRED until user verifies data sync", async () => {
+  it("lets users create and join leagues before any watch sync is verified (no sync gate)", async () => {
     const { baseUrl } = await startLeagueServer("2026-04-21T12:00:00.000Z", {
       preverifyTestUsers: false,
     });
 
-    // Unverified Alice cannot create a league
-    const blockedAliceCreate = await fetch(`${baseUrl}/api/leagues`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        name: "Sync Gate Club",
-        timezone: "America/Los_Angeles",
-        seasonStartDate: "2026-04-20",
-        totalWeeks: 6,
-        regularSeasonWeeks: 4,
-      }),
+    const statusRes = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-alice" },
     });
-    expect(blockedAliceCreate.status).toBe(403);
-    await expect(blockedAliceCreate.json()).resolves.toMatchObject({
-      code: "SYNC_VERIFICATION_REQUIRED",
-    });
+    expect(statusRes.status).toBe(200);
+    await expect(statusRes.json()).resolves.toMatchObject({ verified: false });
 
-    const syncWatchSnapshot = async (
-      userJwt: string,
-      source: "apple_healthkit" | "health_connect",
-      localDate: string,
-      steps: number,
-      label = "Test Watch",
-    ) => {
-      const mint = await fetch(`${baseUrl}/api/tokens/ingest`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${userJwt}`, "content-type": "application/json" },
-        body: JSON.stringify({ label }),
-      });
-      expect(mint.status).toBe(201);
-      const { token } = (await mint.json()) as { token: string };
-      const res = await fetch(`${baseUrl}/api/ingest/metrics`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ source, localDate, steps }),
-      });
-      expect(res.status).toBe(200);
-    };
-
-    // Alice syncs one real watch snapshot -> allowed to create a league
-    await syncWatchSnapshot("tok-alice", "apple_healthkit", "2026-04-21", 8100, "Alice Watch");
-
+    // Unverified Alice can create a league
     const createRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
       body: JSON.stringify({
-        name: "Sync Gate Club",
+        name: "No Gate Club",
         timezone: "America/Los_Angeles",
         seasonStartDate: "2026-04-20",
         totalWeeks: 6,
@@ -3379,33 +3344,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     });
     const { inviteCode } = (await invRes.json()) as { inviteCode: string };
 
-    // Bob is unverified -> 403 SYNC_VERIFICATION_REQUIRED
-    const blockedBob = await fetch(`${baseUrl}/api/leagues/join`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ inviteCode }),
-    });
-    expect(blockedBob.status).toBe(403);
-    await expect(blockedBob.json()).resolves.toMatchObject({
-      code: "SYNC_VERIFICATION_REQUIRED",
-    });
-
-    // Simulator-only data does NOT unlock joining
-    await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ source: "simulator", localDate: "2026-04-21", steps: 10000 }),
-    });
-    const blockedSimBob = await fetch(`${baseUrl}/api/leagues/join`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ inviteCode }),
-    });
-    expect(blockedSimBob.status).toBe(403);
-
-    // Bob syncs one real Health Connect watch snapshot -> allowed to join
-    await syncWatchSnapshot("tok-bob", "health_connect", "2026-04-21", 7200, "Bob Pixel Watch");
-
+    // Unverified Bob can join
     const joinedBob = await fetch(`${baseUrl}/api/leagues/join`, {
       method: "POST",
       headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
@@ -3413,13 +3352,28 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     });
     expect(joinedBob.status).toBe(200);
 
-    // Existing member who purges data still gets idempotent alreadyMember: true on retry
-    const purgeBob = await fetch(`${baseUrl}/api/me/data`, {
-      method: "DELETE",
-      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ confirm: "DELETE_MY_DATA" }),
+    // Carol with a minted-but-empty watch token (token_only_no_data) can join too
+    const mintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({ label: "Carol Watch" }),
     });
-    expect(purgeBob.status).toBe(200);
+    expect(mintRes.status).toBe(201);
+    const carolStatus = await fetch(`${baseUrl}/api/me/sync-status`, {
+      headers: { authorization: "Bearer tok-carol" },
+    });
+    await expect(carolStatus.json()).resolves.toMatchObject({
+      status: "token_only_no_data",
+      verified: false,
+    });
+    const joinedCarol = await fetch(`${baseUrl}/api/leagues/join`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
+      body: JSON.stringify({ inviteCode }),
+    });
+    expect(joinedCarol.status).toBe(200);
+
+    // Re-joining stays idempotent
     const repeatBob = await fetch(`${baseUrl}/api/leagues/join`, {
       method: "POST",
       headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
@@ -3427,51 +3381,5 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     });
     expect(repeatBob.status).toBe(200);
     await expect(repeatBob.json()).resolves.toMatchObject({ ok: true, alreadyMember: true });
-
-    // Carol: minted-but-empty watch token stays token_only_no_data (403 SYNC_VERIFICATION_REQUIRED)
-    const mintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
-      body: JSON.stringify({ label: "Carol Watch" }),
-    });
-    const { token: carolSyncToken } = (await mintRes.json()) as {
-      token: string;
-      tokenId: string;
-    };
-    const carolStatus = await fetch(`${baseUrl}/api/me/sync-status`, {
-      headers: { authorization: "Bearer tok-carol" },
-    });
-    expect(carolStatus.status).toBe(200);
-    await expect(carolStatus.json()).resolves.toMatchObject({
-      status: "token_only_no_data",
-      verified: false,
-      activeDeviceLabel: "Carol Watch",
-      latestPull: null,
-    });
-
-    const blockedUnusedCarol = await fetch(`${baseUrl}/api/leagues/join`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
-      body: JSON.stringify({ inviteCode }),
-    });
-    expect(blockedUnusedCarol.status).toBe(403);
-    await expect(blockedUnusedCarol.json()).resolves.toMatchObject({
-      code: "SYNC_VERIFICATION_REQUIRED",
-    });
-
-    // Submitting a real watch snapshot via carolSyncToken unlocks joining (200)
-    const carolIngest = await fetch(`${baseUrl}/api/ingest/metrics`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${carolSyncToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ source: "apple_healthkit", localDate: "2026-04-21", steps: 6400 }),
-    });
-    expect(carolIngest.status).toBe(200);
-
-    const joinedCarol = await fetch(`${baseUrl}/api/leagues/join`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
-      body: JSON.stringify({ inviteCode }),
-    });
-    expect(joinedCarol.status).toBe(200);
   });
 });

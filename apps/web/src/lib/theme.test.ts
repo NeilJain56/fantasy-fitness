@@ -92,6 +92,6 @@ describe("applyTheme", () => {
     expect(meta.content).toBe(THEME_META_COLORS.cute);
     applyTheme("dark", doc);
     expect(attrs["data-theme"]).toBe("dark");
-    expect(meta.content).toBe("#16191f");
+    expect(meta.content).toBe("#0f1115");
   });
 });

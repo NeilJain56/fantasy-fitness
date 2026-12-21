@@ -251,7 +251,7 @@ describe("Settings: collapsible sections", () => {
   it("keeps Data Pull Check and the watch panel under Watch and data", () => {
     const watch = sectionHtml(renderSettings(), "Watch and data");
     expect(stripTags(watch)).toContain("Check Data Pull");
-    expect(stripTags(watch)).toContain("Mobile App Watch Connection");
+    expect(stripTags(watch)).toContain("Your watch");
   });
 });
 

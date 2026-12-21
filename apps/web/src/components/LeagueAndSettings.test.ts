@@ -71,10 +71,8 @@ function renderLeagues(overrides: Partial<LeaguesViewProps> = {}): string {
   return renderToStaticMarkup(
     createElement(LeaguesView, {
       leagues,
-      syncVerified: true,
       currentUserId: "u_you",
       onOpenLeague: vi.fn(),
-      onJumpToSettings: vi.fn(),
       onCreateLeague: vi.fn(async () => true),
       onJoinByCode: vi.fn(async () => true),
       busy: false,
@@ -200,29 +198,30 @@ describe("Leagues list: Your leagues · Join · Create (no league tools)", () =>
     expect(detailsOpenTagFor(html, "Advanced options")).not.toContain("open");
   });
 
-  it("zero leagues: Join + Create open, Your Sync strip", () => {
-    const html = renderLeagues({
-      leagues: [],
-      syncStatus: { ...unverified, verified: true, lastDeviceSyncAt: "2026-12-18T15:59:00.000Z" },
-    });
+  it("Join + Create start collapsed (even with zero leagues), and no sync data on the Leagues list", () => {
+    const html = renderLeagues({ leagues: [] });
     const text = stripTags(html);
-    expect(detailsOpenTagFor(html, "Join a League")).toContain("open");
-    expect(detailsOpenTagFor(html, "Create a League")).toContain("open");
-    expect(html).toContain('class="sync-strip is-verified"');
-    expect(text).toContain("Open Settings");
+    expect(detailsOpenTagFor(html, "Join a League")).not.toMatch(/\bopen\b/);
+    expect(detailsOpenTagFor(html, "Create a League")).not.toMatch(/\bopen\b/);
+    expect(text).toContain("No leagues yet");
     expect(text).not.toContain("Office Iron League");
+    expect(html).not.toContain("sync-strip");
+    expect(text).not.toContain("Your Sync");
+    expect(text).not.toMatch(/VERIFIED|Verify Sync|Last sync/);
   });
 
-  it("zero leagues + unverified sync: strip says NOT VERIFIED and Join is gated", () => {
-    const html = renderLeagues({
-      leagues: [],
-      syncVerified: false,
-      syncStatus: unverified,
-    });
+  it("join form is never gated on sync (setup is skippable)", () => {
+    const html = renderLeagues({ leagues: [] });
+    expect(html).toContain('id="join-invite-code"');
+    expect(html).toContain('id="new-lg-name"');
+  });
+
+  it("with leagues: league cards and no sync data", () => {
+    const html = renderLeagues();
     const text = stripTags(html);
-    expect(text).toContain("NOT VERIFIED");
-    expect(text).toContain("Verify Sync in Settings");
-    expect(html).not.toContain('id="join-invite-code"');
+    expect(text).toContain("Office Iron League");
+    expect(html).not.toContain("sync-strip");
+    expect(text).not.toContain("Your Sync");
   });
 });
 

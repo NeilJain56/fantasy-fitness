@@ -269,8 +269,8 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       status: "INVITE_INVALID",
     });
 
-    // Unverified Carol cannot create a league
-    const blockedCreateRes = await fetch(`${baseUrl}/api/leagues`, {
+    // No sync gate: an unverified user can still create a league (setup is skippable)
+    const unverifiedCreateRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
       body: JSON.stringify({
@@ -281,29 +281,9 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
         regularSeasonWeeks: 13,
       }),
     });
-    expect(blockedCreateRes.status).toBe(403);
-    await expect(blockedCreateRes.json()).resolves.toMatchObject({
-      code: "SYNC_VERIFICATION_REQUIRED",
-    });
+    expect(unverifiedCreateRes.status).toBe(201);
 
-    const stillBlockedCreateRes = await fetch(`${baseUrl}/api/leagues`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
-      body: JSON.stringify({
-        name: "Still Unverified League",
-        timezone: "America/New_York",
-        seasonStartDate: "2026-12-21",
-        totalWeeks: 16,
-        regularSeasonWeeks: 13,
-        isDemo: true,
-      }),
-    });
-    expect(stillBlockedCreateRes.status).toBe(403);
-    await expect(stillBlockedCreateRes.json()).resolves.toMatchObject({
-      code: "SYNC_VERIFICATION_REQUIRED",
-    });
-
-    // Bob minting a token with 0 watch samples reports token_only_no_data and is STILL blocked from joining
+    // Bob minting a token with 0 watch samples reports token_only_no_data
     const bobMintRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
       method: "POST",
       headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
@@ -321,16 +301,6 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       verified: false,
       activeDeviceLabel: "Bob Pixel Watch",
       latestPull: null,
-    });
-
-    const blockedJoinRes = await fetch(`${baseUrl}/api/leagues/join`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ inviteCode: mintedInvite.inviteCode, displayName: "Bob" }),
-    });
-    expect(blockedJoinRes.status).toBe(403);
-    await expect(blockedJoinRes.json()).resolves.toMatchObject({
-      code: "SYNC_VERIFICATION_REQUIRED",
     });
 
     // Real health_connect watch ingest verifies Bob

@@ -5,6 +5,8 @@ import {
   GoogleAuthProvider,
   getAuth,
   getRedirectResult,
+  indexedDBLocalPersistence,
+  initializeAuth,
   OAuthProvider,
   signInWithCredential,
   signInWithPopup,
@@ -45,6 +47,15 @@ export function getCanonicalLocalhostUrl(rawHref: string): string | null {
   return null;
 }
 
+function initializeNativeAuth(app: FirebaseApp): Auth {
+  try {
+    return initializeAuth(app, { persistence: indexedDBLocalPersistence });
+  } catch {
+    // initializeAuth throws if auth was already initialized for this app (e.g. hot reload).
+    return getAuth(app);
+  }
+}
+
 export function getFirebaseAuth(config: PublicFirebaseConfig): Auth {
   if (cachedAuth) {
     return cachedAuth;
@@ -63,7 +74,11 @@ export function getFirebaseAuth(config: PublicFirebaseConfig): Auth {
       },
       config.projectId,
     );
-  cachedAuth = getAuth(cachedApp);
+  // Inside the iOS/Android app the WebView origin is capacitor://localhost, where getAuth()'s
+  // default popup/redirect resolver loads an authDomain iframe that never settles, so the first
+  // onAuthStateChanged never fires ("Checking sign-in status..." forever). Native sign-in goes
+  // through the Capacitor plugin + signInWithCredential, so the app only needs local persistence.
+  cachedAuth = isNativeApp() ? initializeNativeAuth(cachedApp) : getAuth(cachedApp);
   return cachedAuth;
 }
 

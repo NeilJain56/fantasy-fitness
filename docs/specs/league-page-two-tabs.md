@@ -26,9 +26,11 @@ People wanted to pick a league and then see everything about that one league.
   `?join=` invite links work as before. After creating or joining a league, its page opens.
 - **Leagues list** (`LeaguesView`): Your Leagues (card = shield, name, `N/12 managers`, role stamp;
   tap opens the league page), Join a League, Create a League. No league tools on the list.
-- **League page** (`LeagueDetailView`, still under the Leagues tab): no on-screen back button (tap the Leagues tab again or swipe right from the left edge to return), league
-  name, role stamp (`COMMISSIONER` / `MANAGER`), then an accessible tablist (≥ 44px,
-  arrow-key navigation): **Matchup · Standings · Ally**, plus **Manage** for the commissioner only.
+- **League page** (`LeagueDetailView`, still under the Leagues tab): the app header shows the league
+  name as the page title with a back chevron (tapping the Leagues tab again or swiping right from the
+  left edge also returns), then an accessible segmented tablist (≥ 44px, arrow-key navigation):
+  **Matchup · Standings · Ally**, plus **Manage** for the commissioner only. The role is announced to
+  screen readers. (Updated by [`mobile-walkthrough-and-modern-ui.md`](./mobile-walkthrough-and-modern-ui.md).)
   Tapping the Leagues tab again while on a league page returns to the list.
   - **Matchup:** this week's matchup with a compact `‹ This week (Wk 3) ›` stepper on the matchup
     card. You can step back to past weeks, and forward only up to this week. Before kickoff it shows

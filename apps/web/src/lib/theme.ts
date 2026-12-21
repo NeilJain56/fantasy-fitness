@@ -22,11 +22,12 @@ export const THEME_OPTIONS: readonly {
   { value: "cute", label: "Cute", description: "Soft mint and lavender" },
 ];
 
-/** Browser/status bar color per theme (`<meta name="theme-color">`): the header background. */
+/** Browser/status bar color per theme (`<meta name="theme-color">`): the page canvas, which the
+ * translucent top bar sits on. */
 export const THEME_META_COLORS: Record<ResolvedTheme, string> = {
-  classic: "#121316",
-  dark: "#16191f",
-  cute: "#d9d2f7",
+  classic: "#edeff2",
+  dark: "#0f1115",
+  cute: "#f4fbf8",
 };
 
 export function isThemePreference(value: unknown): value is ThemePreference {
