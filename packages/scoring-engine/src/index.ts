@@ -44,6 +44,7 @@ export {
 } from "./schedule.js";
 export {
   type ComputeTrailingBaselineInput,
+  CROSS_WATCH_METRICS_FROM_LOCAL_DATE,
   computeTrailingCardioBaseline,
   type MergedDailySnapshotRecord,
   mergeDailySnapshotsForWeek,
@@ -59,6 +60,7 @@ export {
   scoreWeeklyCardioTrend,
   scoreWeeklyConsistency,
   scoreWeeklyZone2,
+  usesCrossWatchMetrics,
   validateScoringRuleset,
 } from "./scoring.js";
 export {

@@ -949,3 +949,213 @@ describe("syncNativeWatchHealth & platform permissions", () => {
     expect(setWatchConnected).not.toHaveBeenCalled();
   });
 });
+
+describe("syncNativeWatchHealth read report", () => {
+  it("reports per-type counts, writing apps, and read failures instead of swallowing them", async () => {
+    const now = new Date("2026-12-21T18:00:00.000Z");
+    const result = await syncNativeWatchHealth({
+      getFirebaseIdToken: async () => "firebase",
+      timeZone: "UTC",
+      force: true,
+      deps: {
+        isNative: () => true,
+        getPlatform: () => "ios",
+        healthPlugin: {
+          isAvailable: async () => ({ available: true }),
+          requestAuthorization: async () => ({
+            readAuthorized: [],
+            readDenied: [],
+            writeAuthorized: [],
+            writeDenied: [],
+          }),
+          openHealthConnectSettings: async () => undefined,
+          queryAggregated: async () => ({
+            samples: [
+              {
+                startDate: "2026-12-20T00:00:00.000Z",
+                endDate: "2026-12-21T00:00:00.000Z",
+                value: 9000,
+                values: { sum: 9000 },
+                unit: "count",
+              },
+            ],
+          }),
+          readSamples: async (opts: { dataType: HealthDataType }) => {
+            if (opts.dataType === "sleep") throw new Error("Authorization not determined");
+            if (opts.dataType === "restingHeartRate") {
+              return {
+                samples: [
+                  {
+                    dataType: "restingHeartRate",
+                    value: 52,
+                    unit: "bpm",
+                    startDate: "2026-12-20T00:00:00.000Z",
+                    endDate: "2026-12-20T23:59:00.000Z",
+                    sourceName: "Connect",
+                  },
+                ],
+              };
+            }
+            return { samples: [] };
+          },
+          queryWorkouts: async () => ({
+            workouts: [
+              {
+                workoutType: "running",
+                duration: 2700,
+                startDate: "2026-12-20T15:30:00.000Z",
+                endDate: "2026-12-20T16:15:00.000Z",
+                sourceName: "Connect",
+                platformId: "W-1",
+              },
+            ],
+          }),
+        } as never,
+        getApiBaseUrl: () => "https://api.test",
+        fetchFn: (async () =>
+          new Response(JSON.stringify({ snapshotsUpserted: 1, workoutsUpserted: 1 }), {
+            status: 200,
+          })) as typeof fetch,
+        getLastSyncAt: async () => null,
+        setLastSyncAt: async () => undefined,
+        setWatchConnected: async () => undefined,
+        clearSyncToken: async () => undefined,
+        ensureToken: async () => "sync-token",
+        now: () => now,
+      },
+    });
+
+    const byType = new Map(result.readReport?.map((e) => [e.type, e]));
+    expect(byType.get("steps")).toMatchObject({ count: 1, sources: [] });
+    expect(byType.get("workouts")).toMatchObject({ count: 1, sources: ["Connect"] });
+    expect(byType.get("restingHeartRate")).toMatchObject({ count: 1, sources: ["Connect"] });
+    expect(byType.get("sleep")).toMatchObject({ count: 0, error: "Authorization not determined" });
+    expect(byType.get("heartRate")).toMatchObject({ count: 0 });
+    expect(byType.get("heartRate")?.error).toBeUndefined();
+    expect(byType.has("exerciseTime")).toBe(true);
+  });
+
+  it("names who wrote steps, dates each type's newest record, and returns every synced day", async () => {
+    // Mirrors a real Garmin-on-iPhone read: steps only from the phone, Garmin sleep and a workout, no heart rate.
+    const now = new Date("2026-12-21T18:00:00.000Z");
+    const result = await syncNativeWatchHealth({
+      getFirebaseIdToken: async () => "firebase",
+      timeZone: "UTC",
+      force: true,
+      deps: {
+        isNative: () => true,
+        getPlatform: () => "ios",
+        healthPlugin: {
+          isAvailable: async () => ({ available: true }),
+          requestAuthorization: async () => ({
+            readAuthorized: [],
+            readDenied: [],
+            writeAuthorized: [],
+            writeDenied: [],
+          }),
+          openHealthConnectSettings: async () => undefined,
+          queryAggregated: async () => ({
+            samples: [
+              {
+                startDate: "2026-12-19T00:00:00.000Z",
+                endDate: "2026-12-20T00:00:00.000Z",
+                value: 6032,
+                values: { sum: 6032 },
+                unit: "count",
+              },
+              {
+                startDate: "2026-12-20T00:00:00.000Z",
+                endDate: "2026-12-21T00:00:00.000Z",
+                value: 731,
+                values: { sum: 731 },
+                unit: "count",
+              },
+            ],
+          }),
+          readSamples: async (opts: { dataType: HealthDataType }) => {
+            if (opts.dataType === "steps") {
+              return {
+                samples: [
+                  {
+                    dataType: "steps",
+                    value: 120,
+                    unit: "count",
+                    startDate: "2026-12-20T18:00:00.000Z",
+                    endDate: "2026-12-20T18:10:00.000Z",
+                    sourceName: "Neils Iphone",
+                  },
+                  {
+                    dataType: "steps",
+                    value: 80,
+                    unit: "count",
+                    startDate: "2026-12-19T09:00:00.000Z",
+                    endDate: "2026-12-19T09:10:00.000Z",
+                    sourceName: "Neils Iphone",
+                  },
+                ],
+              };
+            }
+            if (opts.dataType === "sleep") {
+              return {
+                samples: [
+                  {
+                    dataType: "sleep",
+                    value: 480,
+                    unit: "minute",
+                    startDate: "2026-12-17T23:00:00.000Z",
+                    endDate: "2026-12-18T07:00:00.000Z",
+                    sleepState: "light",
+                    sourceName: "Connect",
+                  },
+                ],
+              };
+            }
+            return { samples: [] };
+          },
+          queryWorkouts: async () => ({
+            workouts: [
+              {
+                workoutType: "walking",
+                duration: 1204,
+                startDate: "2026-12-19T00:28:33.000Z",
+                endDate: "2026-12-19T00:48:37.000Z",
+                sourceName: "Connect",
+                platformId: "W-2",
+              },
+            ],
+          }),
+        } as never,
+        getApiBaseUrl: () => "https://api.test",
+        fetchFn: (async () =>
+          new Response(JSON.stringify({ snapshotsUpserted: 3, workoutsUpserted: 1 }), {
+            status: 200,
+          })) as typeof fetch,
+        getLastSyncAt: async () => null,
+        setLastSyncAt: async () => undefined,
+        setWatchConnected: async () => undefined,
+        clearSyncToken: async () => undefined,
+        ensureToken: async () => "sync-token",
+        now: () => now,
+      },
+    });
+
+    const byType = new Map(result.readReport?.map((e) => [e.type, e]));
+    expect(byType.get("steps")).toMatchObject({
+      count: 2,
+      sources: ["Neils Iphone"],
+      latestAt: "2026-12-20T18:00:00.000Z",
+    });
+    expect(byType.get("sleep")).toMatchObject({
+      count: 1,
+      sources: ["Connect"],
+      latestAt: "2026-12-17T23:00:00.000Z",
+    });
+    expect(byType.get("heartRate")).toMatchObject({ count: 0, sources: [] });
+    expect(byType.get("heartRate")?.latestAt).toBeUndefined();
+
+    const days = new Map(result.days?.map((d) => [d.localDate, d]));
+    expect(days.get("2026-12-18")?.sleepMinutes).toBe(480);
+    expect(days.get("2026-12-19")).toMatchObject({ steps: 6032, workoutCount: 1 });
+    expect(days.get("2026-12-20")).toMatchObject({ steps: 731, sleepMinutes: 0, zone2Minutes: 0 });
+  });
+});

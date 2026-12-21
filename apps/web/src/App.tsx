@@ -91,6 +91,8 @@ import {
 } from "./lib/mvp-helpers.js";
 import {
   checkNativeHealthAvailability,
+  type NativeHealthDayTotals,
+  type NativeHealthReadReportEntry,
   openNativeHealthSettings,
   requestNativeHealthPermissions,
   syncNativeWatchHealth,
@@ -269,6 +271,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [pullCheckResult, setPullCheckResult] = useState<{
     lastPullNoData: boolean;
     lastPullError: string | null;
+    readReport?: NativeHealthReadReportEntry[] | undefined;
+    days?: NativeHealthDayTotals[] | undefined;
   }>({ lastPullNoData: false, lastPullError: null });
 
   const [selectedWeek, setSelectedWeek] = useState<number>(3);
@@ -1092,6 +1096,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setPullCheckResult({
         lastPullNoData: result.skipReason === "no_data",
         lastPullError: null,
+        readReport: result.readReport,
+        days: result.days,
       });
       if (isLiveAuthenticated) {
         await refreshLiveWorkspace(
@@ -1172,6 +1178,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setPullCheckResult({
         lastPullNoData: result.skipReason === "no_data",
         lastPullError: null,
+        readReport: result.readReport,
+        days: result.days,
       });
       if (isLiveAuthenticated) {
         await refreshLiveWorkspace(
@@ -1974,7 +1982,12 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           if (isStale()) return;
         }
         const noData = result.skipReason === "no_data" && !nextSync.verified;
-        setPullCheckResult({ lastPullNoData: noData, lastPullError: null });
+        setPullCheckResult({
+          lastPullNoData: noData,
+          lastPullError: null,
+          readReport: result.readReport,
+          days: result.days,
+        });
         if (noData) {
           setBannerError("0 watch records found in the last 7 days. Check the tips below.");
         } else if (nextSync.verified) {
@@ -2841,6 +2854,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             nativeWatchState={nativeWatchState}
             lastPullNoData={pullCheckResult.lastPullNoData}
             lastPullError={pullCheckResult.lastPullError}
+            lastPullReadReport={pullCheckResult.readReport}
+            lastPullDays={pullCheckResult.days}
             onConnectNativeWatch={handleConnectNativeWatch}
             onSyncNativeWatch={handleSyncNativeWatch}
             onDisconnectNativeWatch={handleDisconnectNativeWatch}

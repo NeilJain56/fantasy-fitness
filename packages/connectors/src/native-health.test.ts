@@ -281,11 +281,11 @@ describe("normalizeNativeHealthSamples", () => {
       // Duplicate sub-second chest-strap readings BOTH outside Zone 2 [114, 138]: 100 and 150 -> avg 125 (inside Z2!)
       { startDate: "2026-04-06T12:00:00.100Z", value: 100 },
       { startDate: "2026-04-06T12:00:00.900Z", value: 150 },
-      // 90s gap INSIDE workout (<= 120s gap cap, per-sample capped at 60s!)
+      // 90s gap INSIDE workout (<= 150s workout gap cap, credited in full: Garmin ~2-min cadence)
       { startDate: "2026-04-06T12:01:30.000Z", value: 126 },
       // 30s step inside workout (credits 30s)
       { startDate: "2026-04-06T12:02:00.000Z", value: 128 },
-      // 180s gap INSIDE workout (> 120s -> MUST NOT credit!)
+      // 180s gap INSIDE workout (> 150s -> MUST NOT credit!)
       { startDate: "2026-04-06T12:05:00.000Z", value: 125 },
       // Exact workout endDate (12:10:00Z): half-open check means 90s gap from 12:10:00 -> 12:11:30 uses 60s non-workout cap -> MUST NOT credit!
       { startDate: "2026-04-06T12:10:00.000Z", value: 125 },
@@ -298,8 +298,8 @@ describe("normalizeNativeHealthSamples", () => {
       // Out-of-bounds HR MUST be dropped
       { startDate: "2026-04-06T14:02:10.000Z", value: 300 },
     ];
-    // Total credited Zone 2 = 60s (from 12:00:00 avg 125) + 30s (12:01:30) + 30s (14:01:30) = 120s = 2 min!
-    // Workout credited Zone 2 = 60s + 30s = 90s -> rounds to 2 min!
+    // Total credited Zone 2 = 90s (from 12:00:00 avg 125) + 30s (12:01:30) + 30s (14:01:30) = 150s -> rounds to 3 min!
+    // Workout credited Zone 2 = 90s + 30s = 120s = 2 min!
     const res = normalizeNativeHealthSamples(
       {
         steps: [
@@ -344,7 +344,7 @@ describe("normalizeNativeHealthSamples", () => {
     expect(res.days).toHaveLength(1);
     expect(res.days[0]).toMatchObject({
       localDate: "2026-04-06",
-      zone2Minutes: 2,
+      zone2Minutes: 3,
       restingHr: 54,
       vo2Max: 48.9,
     });
@@ -401,5 +401,37 @@ describe("normalizeNativeHealthSamples", () => {
     );
     expect(hkSample.source).toBe("apple_healthkit");
     expect(hkSample.provenance).toBe("watch");
+  });
+});
+
+describe("Garmin Connect cadence", () => {
+  it("credits a steady Zone 2 Garmin run in full when heart rate arrives every 2 minutes", () => {
+    const start = Date.parse("2026-12-15T15:30:00.000Z");
+    const heartRate = Array.from({ length: 23 }, (_, i) => ({
+      startDate: new Date(start + i * 120_000).toISOString(),
+      value: 125,
+    }));
+    // Background readings after the run at the same cadence stay uncredited (strict 60s rule)
+    heartRate.push(
+      { startDate: "2026-12-15T17:00:00.000Z", value: 125 },
+      { startDate: "2026-12-15T17:02:00.000Z", value: 125 },
+    );
+    const res = normalizeNativeHealthSamples(
+      {
+        workouts: [
+          {
+            externalId: "garmin-run",
+            type: "running",
+            startDate: "2026-12-15T15:30:00.000Z",
+            endDate: "2026-12-15T16:15:00.000Z",
+            sourceName: "Connect",
+          },
+        ],
+        heartRate,
+      },
+      { source: "apple_healthkit", timeZone: "UTC" },
+    );
+    expect(res.workouts[0]?.zone2Minutes).toBe(44);
+    expect(res.days[0]).toMatchObject({ zone2Minutes: 44, activeMinutes: 45, workoutCount: 1 });
   });
 });

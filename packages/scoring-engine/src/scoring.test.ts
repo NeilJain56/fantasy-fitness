@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSeasonWeeks,
+  CROSS_WATCH_METRICS_FROM_LOCAL_DATE,
   computeTrailingCardioBaseline,
   type DailyMetricSnapshot,
   DEFAULT_SCORING_RULESET,
@@ -15,6 +16,7 @@ import {
   scoreWeeklyCardioTrend,
   scoreWeeklyConsistency,
   scoreWeeklyZone2,
+  usesCrossWatchMetrics,
   validateScoringRuleset,
   type WorkoutEvent,
 } from "./index.js";
@@ -99,6 +101,178 @@ describe("universal scoring curves & bounds", () => {
       }),
     ).toThrow(RangeError);
     expect(() => scoreWeeklyConsistency([makeSnapshot({ steps: Number.NaN })])).toThrow(RangeError);
+  });
+});
+
+describe("cross-watch metrics (weeks from 2026-12-28)", () => {
+  const [week] = buildSeasonWeeks({
+    seasonStartDate: "2026-12-28",
+    totalWeeks: 1,
+    timeZone: "UTC",
+  });
+  const [legacyWeek] = buildSeasonWeeks({
+    seasonStartDate: "2026-12-21",
+    totalWeeks: 1,
+    timeZone: "UTC",
+  });
+  const watchDay = (localDate: string, overrides: Partial<DailyMetricSnapshot> = {}) =>
+    makeSnapshot({
+      idempotencyKey: `watch-${localDate}`,
+      source: "apple_healthkit",
+      provenance: "watch",
+      localDate,
+      steps: 8000,
+      // Apple Watch Exercise ring minutes and all-day Zone 2: not available from every watch
+      activeMinutes: 50,
+      zone2Minutes: 25,
+      workoutCount: 1,
+      vo2Max: 48,
+      restingHr: 60,
+      ...overrides,
+    });
+  const watchWorkout = (
+    externalId: string,
+    startedAt: string,
+    durationSec: number,
+    zone2Minutes?: number,
+  ): WorkoutEvent => ({
+    idempotencyKey: `key-${externalId}`,
+    userId: "u-alice",
+    source: "apple_healthkit",
+    externalId,
+    type: "running",
+    startedAt,
+    durationSec,
+    ...(zone2Minutes !== undefined ? { zone2Minutes } : {}),
+    provenance: "watch",
+  });
+
+  it("starts on the first week beginning 2026-12-28", () => {
+    expect(CROSS_WATCH_METRICS_FROM_LOCAL_DATE).toBe("2026-12-28");
+    expect(usesCrossWatchMetrics({ startLocalDate: "2026-12-21" })).toBe(false);
+    expect(usesCrossWatchMetrics({ startLocalDate: "2026-12-28" })).toBe(true);
+    expect(usesCrossWatchMetrics({ startLocalDate: "2027-01-04" })).toBe(true);
+  });
+
+  it("takes watch-day Active and Zone 2 minutes from recorded workouts only", () => {
+    if (!week) throw new Error("week missing");
+    const score = scoreUserWeek({
+      userId: "u-alice",
+      window: week,
+      timeZone: "UTC",
+      snapshots: [watchDay("2026-12-28"), watchDay("2026-12-29")],
+      workouts: [watchWorkout("run", "2026-12-28T12:00:00.000Z", 1800, 12)],
+    });
+    const [mon, tue] = score.dailyBreakdowns;
+    expect(mon).toMatchObject({ activeMinutes: 30, zone2Minutes: 12, qualifyingWorkoutCount: 1 });
+    // No recorded workout: Exercise ring minutes and all-day Zone 2 no longer count
+    expect(tue).toMatchObject({ activeMinutes: 0, zone2Minutes: 0, steps: 8000 });
+    // Steps still carry the consistency day
+    expect(tue?.isConsistencyDay).toBe(true);
+  });
+
+  it("keeps the old rules for weeks that started before the cutover", () => {
+    if (!legacyWeek) throw new Error("legacy week missing");
+    const score = scoreUserWeek({
+      userId: "u-alice",
+      window: legacyWeek,
+      timeZone: "UTC",
+      snapshots: [watchDay("2026-12-22")],
+      workouts: [],
+    });
+    expect(score.dailyBreakdowns[1]).toMatchObject({ activeMinutes: 50, zone2Minutes: 25 });
+  });
+
+  it("scores the cardio trend from resting HR only, ignoring VO2 Max", () => {
+    if (!week) throw new Error("week missing");
+    const score = (restingHr: number) =>
+      scoreUserWeek({
+        userId: "u-alice",
+        window: week,
+        timeZone: "UTC",
+        snapshots: [watchDay("2026-12-28", { restingHr, vo2Max: 55 })],
+        workouts: [],
+        // VO2 Max improved, resting HR worse than baseline
+        baseline: { avgVo2Max: 45, avgRestingHr: 58 },
+      }).cardioTrendPoints;
+    expect(score(62)).toBe(0);
+    expect(score(56)).toBe(DEFAULT_SCORING_RULESET.cardioTrendWeeklyBonus);
+  });
+
+  it("never overrides manual patches", () => {
+    if (!week) throw new Error("week missing");
+    const score = scoreUserWeek({
+      userId: "u-alice",
+      window: week,
+      timeZone: "UTC",
+      snapshots: [
+        makeSnapshot({
+          idempotencyKey: "manual-mon",
+          source: "manual",
+          provenance: "manual",
+          localDate: "2026-12-28",
+          activeMinutes: 40,
+          zone2Minutes: 20,
+          workoutCount: 0,
+        }),
+      ],
+      workouts: [],
+    });
+    expect(score.dailyBreakdowns[0]).toMatchObject({ activeMinutes: 40, zone2Minutes: 20 });
+  });
+});
+
+describe("watch workouts rewritten under new IDs", () => {
+  it("counts a same-source workout once when a copy overlaps it, but keeps back-to-back sessions", () => {
+    const [week] = buildSeasonWeeks({
+      seasonStartDate: "2026-04-06",
+      totalWeeks: 1,
+      timeZone: "UTC",
+    });
+    if (!week) throw new Error("week missing");
+    const workout = (externalId: string, startedAt: string, durationSec: number): WorkoutEvent => ({
+      idempotencyKey: `key-${externalId}`,
+      userId: "u-alice",
+      source: "apple_healthkit",
+      externalId,
+      type: "running",
+      startedAt,
+      durationSec,
+      provenance: "watch",
+    });
+    const snapshot = makeSnapshot({
+      idempotencyKey: "watch-mon",
+      source: "apple_healthkit",
+      provenance: "watch",
+      localDate: "2026-04-06",
+      activeMinutes: 45,
+      workoutCount: 1,
+    });
+
+    const rewritten = scoreUserWeek({
+      userId: "u-alice",
+      window: week,
+      timeZone: "UTC",
+      snapshots: [snapshot],
+      workouts: [
+        workout("garmin-original", "2026-04-06T12:00:00.000Z", 2700),
+        // Garmin Connect re-wrote the same run after the Apple Health link was reset
+        workout("garmin-rewrite", "2026-04-06T12:00:00.000Z", 2700),
+      ],
+    });
+    expect(rewritten.dailyBreakdowns[0]?.qualifyingWorkoutCount).toBe(1);
+
+    const twoSessions = scoreUserWeek({
+      userId: "u-alice",
+      window: week,
+      timeZone: "UTC",
+      snapshots: [snapshot],
+      workouts: [
+        workout("run", "2026-04-06T12:00:00.000Z", 2700),
+        workout("lift", "2026-04-06T12:50:00.000Z", 1800),
+      ],
+    });
+    expect(twoSessions.dailyBreakdowns[0]?.qualifyingWorkoutCount).toBe(2);
   });
 });
 

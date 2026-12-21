@@ -112,7 +112,10 @@ const DEFAULT_MAX_DAYS_PER_BATCH = 14;
 const DEFAULT_MAX_WORKOUTS_PER_BATCH = 100;
 
 const SLEEP_CLUSTER_GAP_MS = 3 * 60 * 60 * 1000;
-const WORKOUT_GAP_CAP_SEC = 120;
+// Garmin Connect writes heart rate to Apple Health / Health Connect at ~2-minute cadence (Apple Watch
+// records every few seconds during a workout). Inside a recorded workout a gap up to 150s is credited
+// in full so a Garmin run is not scored at half its Zone 2 time. Outside workouts stay strict.
+const WORKOUT_GAP_CAP_SEC = 150;
 const NON_WORKOUT_GAP_CAP_SEC = 60;
 const PER_SAMPLE_MAX_CREDIT_SEC = 60;
 const WORKOUT_OVERLAP_COLLAPSE_RATIO = 0.5;
@@ -633,7 +636,8 @@ export function normalizeNativeHealthSamples(
     }
 
     if (curr.bpm >= zone2MinBpm && curr.bpm <= zone2MaxBpm) {
-      const creditedSec = Math.min(dtSec, PER_SAMPLE_MAX_CREDIT_SEC);
+      const creditedSec =
+        matchingWorkouts.length > 0 ? dtSec : Math.min(dtSec, PER_SAMPLE_MAX_CREDIT_SEC);
       const localDate = getShiftedLocalDateInTimeZone(
         new Date(curr.ts).toISOString(),
         timeZone,
