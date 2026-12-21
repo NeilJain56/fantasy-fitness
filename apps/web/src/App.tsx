@@ -92,6 +92,7 @@ import {
   readLastLeague,
   writeLastLeague,
 } from "./lib/last-league.js";
+import { findMyRank, getLeagueWeekStatus, runWithConcurrency } from "./lib/league-card.js";
 import { setMockWatchHandler } from "./lib/mock-watch.js";
 import {
   buildJoinShareUrl,
@@ -130,6 +131,7 @@ import {
   type NavInput,
   type NavMode,
 } from "./lib/navigation.js";
+import { useThemePreference } from "./lib/theme.js";
 import type {
   AppTab,
   BlockedUserRecord,
@@ -139,6 +141,7 @@ import type {
   LeagueDetailResponse,
   LeagueRecord,
   MatchupsResponse,
+  NotificationPrefs,
   PersonalSnapshotEntry,
   PersonalWorkoutEntry,
   PublicServerConfig,
@@ -288,6 +291,17 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [liveInvites, setLiveInvites] = useState<InviteSummary[]>([]);
   const [blockedUsers, setBlockedUsers] = useState<BlockedUserRecord[]>([]);
   const [myProfile, setMyProfile] = useState<UserProfileRecord | null>(null);
+  // Settings → Appearance: per-device theme, applied to <html data-theme>.
+  const [themePreference, setThemePreference] = useThemePreference();
+  // Your rank per league for the Leagues list stat cards (fetched lazily, cached per session).
+  const [leagueRanks, setLeagueRanks] = useState<{
+    uid: string | null;
+    ranks: Record<string, number | null>;
+  }>({ uid: null, ranks: {} });
+  const rankRequestedRef = useRef<{ uid: string | null; ids: Set<string> }>({
+    uid: null,
+    ids: new Set(),
+  });
   const [liveAllyPicks, setLiveAllyPicks] = useState<
     Record<string, { targetUserId: string; metricCategory: MetricCategory }>
   >({});
@@ -1645,6 +1659,24 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
+  async function handleSaveNotifications(patch: Partial<NotificationPrefs>): Promise<boolean> {
+    if (!session) {
+      return false;
+    }
+    try {
+      const res = await runWithFreshToken(session, (tok) =>
+        updateMyProfile(tok, { notifications: patch }),
+      );
+      setMyProfile(res.profile);
+      return true;
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : "Couldn't save your notification settings.",
+      );
+      return false;
+    }
+  }
+
   async function handleDropMember(targetUid: string, reason?: string): Promise<boolean> {
     if (!session || !isLiveAuthenticated) {
       return false;
@@ -2190,6 +2222,55 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     activeTab === "leagues" && openLeagueId
       ? (effectiveLeagues.find((lg) => lg.leagueId === openLeagueId) ?? null)
       : null;
+  const showingLeaguesList = activeTab === "leagues" && leaguePageLeague === null;
+
+  useEffect(() => {
+    const currentSession = sessionRef.current;
+    if (!showingLeaguesList || !sessionUid || !currentSession) {
+      return;
+    }
+    if (rankRequestedRef.current.uid !== sessionUid) {
+      // New session: forget what the previous account requested.
+      rankRequestedRef.current = { uid: sessionUid, ids: new Set() };
+    }
+    const requested = rankRequestedRef.current.ids;
+    const pending = liveLeagues.filter(
+      (lg) =>
+        !lg.isDemo && !requested.has(lg.leagueId) && getLeagueWeekStatus(lg).kind !== "preseason",
+    );
+    if (pending.length === 0) {
+      return;
+    }
+    for (const lg of pending) {
+      requested.add(lg.leagueId);
+    }
+    void runWithConcurrency(pending, 2, async (lg) => {
+      let rank: number | null = null;
+      try {
+        const st = await runWithFreshToken(currentSession, (tok) =>
+          fetchStandings(tok, lg.leagueId, false),
+        );
+        rank = findMyRank(st, sessionUid);
+      } catch {
+        rank = null;
+      }
+      if (sessionRef.current?.uid === sessionUid) {
+        setLeagueRanks((prev) => ({
+          uid: sessionUid,
+          ranks: { ...(prev.uid === sessionUid ? prev.ranks : {}), [lg.leagueId]: rank },
+        }));
+      }
+    });
+  }, [showingLeaguesList, sessionUid, liveLeagues]);
+
+  const sessionRanks = leagueRanks.uid === sessionUid ? leagueRanks.ranks : {};
+  const cardRanks: Record<string, number | null> = isDemoHost
+    ? {
+        ...sessionRanks,
+        [demoDetail.league.leagueId]: findMyRank(getDemoStandings(demoState, false), DEMO_USER_ID),
+      }
+    : sessionRanks;
+
   const leaguePageReady =
     leaguePageLeague !== null &&
     effectiveDetail.league.leagueId === leaguePageLeague.leagueId &&
@@ -3004,6 +3085,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onRequireSignIn={() => void handleSignIn()}
             busy={busy}
             readOnlyViewer={isWebViewer}
+            leagueRanks={cardRanks}
             mobileApps={serverConfig?.features.mobileApps}
           />
         ) : null}
@@ -3049,19 +3131,15 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onUnmuteUser={handleUnmuteUser}
             onDeleteAccount={session ? handleDeleteAccount : undefined}
             busy={busy}
+            themePreference={themePreference}
+            onChangeTheme={setThemePreference}
+            notificationsVariant={isDemoHost ? "hidden" : isWebViewer ? "web-viewer" : "app"}
+            onSaveNotifications={session ? handleSaveNotifications : undefined}
             isNativeOverride={isNative}
             platformOverride={activePlatform}
           />
         ) : null}
       </main>
-
-      <footer className="app-footer">
-        <div className="app-footer-inner">
-          <span className="small muted">
-            Fantasy Fitness · Private wearable matchups · Only aggregated weekly points are shared
-          </span>
-        </div>
-      </footer>
 
       <nav
         className={`mobile-bottom-nav has-${visibleTabs.length}-tabs`}

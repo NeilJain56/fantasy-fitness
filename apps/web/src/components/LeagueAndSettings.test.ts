@@ -143,12 +143,12 @@ describe("Leagues list: Your leagues · Join · Create (no league tools)", () =>
     expect(text).toContain("Office Iron League");
     expect(text).toContain("Family Step Cup");
 
-    const rows = html.match(/<button[^>]*class="league-list-row[^"]*"[^>]*>[\s\S]*?<\/button>/g);
+    const rows = html.match(/<button[^>]*class="league-card[^"]*"[^>]*>[\s\S]*?<\/button>/g);
     expect(rows).toHaveLength(2);
-    expect(rows?.[0]).toContain('aria-label="Open Office Iron League"');
+    expect(rows?.[0]).toContain('aria-label="Open Office Iron League.');
     expect(stripTags(rows?.[0] ?? "")).toContain("COMMISSIONER");
     expect(stripTags(rows?.[1] ?? "")).toContain("MANAGER");
-    expect(stripTags(rows?.[0] ?? "")).toMatch(/\d+\/\d+ managers/);
+    expect(stripTags(rows?.[0] ?? "")).toMatch(/Managers \d+\/\d+/);
     // No "active league" marker: the list never auto-selects a league.
     expect(text).not.toContain("ACTIVE");
     expect(html).not.toContain('aria-current="true"');
@@ -336,7 +336,9 @@ describe("Settings: profile, sign out, and the single privacy & legal area", () 
       expect(countOf(text, "Privacy & Data Control"), `native=${native}`).toBe(1);
       expect(countOf(html, "https://fantasyfitness.club/privacy")).toBe(1);
       expect(countOf(html, "https://fantasyfitness.club/terms")).toBe(1);
-      expect(countOf(html, "https://fantasyfitness.club/support")).toBe(1);
+      // Support appears once in Privacy & legal (Help and support has its own Help center rows).
+      const accountHtml = html.slice(html.indexOf('aria-label="Account settings"'));
+      expect(countOf(accountHtml, "https://fantasyfitness.club/support")).toBe(1);
       const legal = html.indexOf('aria-label="Privacy and legal"');
       const del = html.indexOf("Delete Account");
       expect(legal).toBeGreaterThan(-1);
@@ -448,10 +450,9 @@ describe("App shell (source contract)", () => {
     expect(countOf(header, "Sign Out")).toBe(1);
   });
 
-  it("has no Privacy button in the in-app footer", () => {
-    const footerStart = appSource.indexOf('<footer className="app-footer">');
-    const footer = appSource.slice(footerStart, appSource.indexOf("</footer>", footerStart));
-    expect(footer).not.toContain("Privacy");
-    expect(footer).not.toContain("setPrivacyModalOpen");
+  it("has no in-app footer at all (no tagline, no Privacy button)", () => {
+    expect(appSource).not.toContain("<footer");
+    expect(appSource).not.toContain("app-footer");
+    expect(appSource).not.toContain("Private wearable matchups");
   });
 });

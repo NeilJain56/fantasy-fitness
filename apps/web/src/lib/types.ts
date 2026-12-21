@@ -234,14 +234,23 @@ export interface UserProfileRecord {
   teamName: string | null;
   timeZone: string | null;
   dayResetHour: number | null;
+  /** Phone-app notification switches (absent from older API responses: treat as all on). */
+  notifications?: NotificationPrefs | undefined;
   /** ISO timestamp, or "" when the profile has never been saved. */
   updatedAt: string;
+}
+
+export interface NotificationPrefs {
+  allyReminder: boolean;
+  weeklyResult: boolean;
+  syncProblem: boolean;
 }
 
 export interface UserProfilePatch {
   teamName?: string | undefined;
   timeZone?: string | null | undefined;
   dayResetHour?: number | null | undefined;
+  notifications?: Partial<NotificationPrefs> | undefined;
 }
 
 export interface UpdateUserProfileResponse {

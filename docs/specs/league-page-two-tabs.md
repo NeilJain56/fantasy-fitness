@@ -57,3 +57,41 @@ People wanted to pick a league and then see everything about that one league.
   on the web viewer, personal stats in Settings, and the App source contract.
 - `components/LeagueAndSettings.test.ts`: the Leagues list has no Manage module, plus
   `LeagueManagePanel` for managers and commissioners.
+
+## 4. Round 2: stat cards, Settings sections, notifications, themes
+
+- **No app footer** in any mode ("Fantasy Fitness · Private wearable matchups …" is gone), and the
+  leftover footer, ticker, and chat CSS was deleted.
+- **League stat cards** on the Leagues list (`LeaguesView`, helpers in `lib/league-card.ts`): accent
+  bar (red for commissioner leagues, navy otherwise), badge, name, role, chevron, and three tiles:
+  Managers (`8/12`), Week (`Wk 3 of 16`, kickoff date before Week 1, `Final` after the season),
+  Your rank (`#2`, `—` before kickoff or when unknown). The week is computed from `seasonStartDate`
+  and `totalWeeks` in the league time zone. App loads ranks lazily with `fetchStandings` for
+  signed-in, non-demo leagues (2 at a time, once per session; failures show `—`). The demo league's
+  rank comes from the local demo standings.
+- **Settings sections**, all collapsible (first one open): Profile · Watch and data · Notifications ·
+  Appearance · Help and support · Account. See `docs/DESIGN.md` §5.10.
+- **Notifications:** `UserProfileRecord.notifications = { allyReminder, weeklyResult, syncProblem }`
+  (all default `true`; Firestore reads fill missing fields). `PATCH /api/me/profile` accepts a partial
+  `notifications` object of booleans (unknown keys, non-booleans, or an empty object → 400
+  `INVALID_PAYLOAD`); a notifications-only patch does not touch league member records. Settings
+  saves each switch immediately and reverts on failure. Phone app only: the web viewer shows a pointer
+  to the phone app; the demo host hides the section. **Not built yet:** sending push notifications,
+  permission prompts, and the push plugin (needs the Apple push key, Firebase Android app, and a new
+  app build).
+- **Appearance:** Automatic (follows the device: Classic or Dark), Classic (default), Dark, Cute.
+  Saved per device in `localStorage.ff_theme`; applied as `<html data-theme>` by an inline script in
+  `index.html` (no flash) and by `lib/theme.ts` (`useThemePreference`). Token tables in
+  `docs/DESIGN.md` §8.
+- **Help and support:** How scoring works and Help center (support site; system browser in the native
+  app), Contact support, Report a problem (`mailto:` with only the app version and platform), and
+  App version (`__APP_VERSION__` from `apps/web/package.json`, injected in `vite.config.ts`).
+
+### Tests
+
+- `components/SettingsAndThemes.test.ts`: no footer or dead CSS, stat card tiles (rank `—`,
+  pre-season kickoff, `Final`), Settings section order and collapsed defaults, notifications per mode
+  (switches / phone-app line / hidden), appearance options, help links, and the theme boot script.
+- `lib/theme.test.ts`: `resolveTheme`, storage read/write, `applyTheme`.
+- `apps/api/src/profile.test.ts`: notification defaults, partial patch, strict validation, legacy
+  profiles; `firebase-store.test.ts`: missing switches default to on.

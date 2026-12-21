@@ -1,6 +1,7 @@
 import { SCORING_PRESETS, type ScoringPresetId } from "@fantasy-fitness/scoring-engine";
 import { ChevronRight, Settings, Shield, Ticket, Users, Watch } from "lucide-react";
 import { useState } from "react";
+import { buildLeagueCardStats } from "../lib/league-card.js";
 import {
   formatCalendarDate,
   formatShortLocalDate,
@@ -72,6 +73,10 @@ export interface LeaguesViewProps {
   onRequireSignIn: () => void;
   busy: boolean;
   readOnlyViewer?: boolean | undefined;
+  /** Your rank per leagueId (loaded lazily from standings); missing or null shows "—". */
+  leagueRanks?: Readonly<Record<string, number | null>> | undefined;
+  /** Clock override for deterministic tests. */
+  now?: Date | undefined;
   mobileApps?:
     | {
         iosAppUrl: string | null;
@@ -97,6 +102,8 @@ export function LeaguesView({
   onRequireSignIn,
   busy,
   readOnlyViewer = false,
+  leagueRanks,
+  now,
   mobileApps,
 }: LeaguesViewProps) {
   const detectedTimeZone =
@@ -144,7 +151,7 @@ export function LeaguesView({
             </span>
           )}
         </div>
-        <div className="module-body">
+        <div className={hasLeagues ? "module-body league-cards-body" : "module-body"}>
           {!hasLeagues ? (
             <div className="alert-banner alert-neutral" style={{ marginBottom: 0 }}>
               <span className="small muted">
@@ -154,34 +161,53 @@ export function LeaguesView({
               </span>
             </div>
           ) : (
-            <ul className="league-list">
+            <ul className="league-card-list">
               {leagues.map((lg) => {
                 const isComm = lg.commissionerUid === currentUserId;
+                const role = lg.isDemo ? "DEMO" : isComm ? "COMMISSIONER" : "MANAGER";
+                const stats = buildLeagueCardStats(lg, leagueRanks?.[lg.leagueId], now);
+                const statsLabel = stats
+                  .map((st) => `${st.label} ${st.value}${st.sub ? ` ${st.sub}` : ""}`)
+                  .join(", ");
                 return (
                   <li key={lg.leagueId}>
                     <button
                       type="button"
-                      className="league-list-row"
-                      aria-label={`Open ${lg.name}`}
+                      className={`league-card${isComm && !lg.isDemo ? " is-commissioner" : ""}`}
+                      aria-label={`Open ${lg.name}. ${role.toLowerCase()}. ${statsLabel}`}
                       onClick={() => onOpenLeague(lg.leagueId)}
                     >
-                      <TeamShield userId={lg.leagueId} displayName={lg.name} size="sm" />
-                      <span className="league-list-text">
-                        <span className="league-list-name">{lg.name}</span>
-                        <span className="league-list-meta tabular">
-                          {lg.memberUids.length}/{lg.maxMembers ?? 12} managers
-                        </span>
-                      </span>
-                      <span className="league-list-stamps">
-                        {lg.isDemo ? (
-                          <span className="stamp stamp-navy">DEMO</span>
-                        ) : (
-                          <span className={isComm ? "stamp stamp-navy" : "stamp stamp-upcoming"}>
-                            {isComm ? "COMMISSIONER" : "MANAGER"}
+                      <span className="league-card-head">
+                        <TeamShield userId={lg.leagueId} displayName={lg.name} size="sm" />
+                        <span className="league-card-title">
+                          <span className="league-card-name">{lg.name}</span>
+                          <span
+                            className={
+                              lg.isDemo || isComm
+                                ? "stamp stamp-navy league-card-role"
+                                : "stamp stamp-upcoming league-card-role"
+                            }
+                          >
+                            {role}
                           </span>
-                        )}
+                        </span>
+                        <ChevronRight
+                          size={18}
+                          aria-hidden="true"
+                          className="league-card-chevron"
+                        />
                       </span>
-                      <ChevronRight size={16} aria-hidden="true" className="league-list-chevron" />
+                      <span className="league-card-stats">
+                        {stats.map((st) => (
+                          <span key={st.label} className="league-card-stat">
+                            <span className="league-card-stat-label">{st.label}</span>
+                            <span className="league-card-stat-value tabular">{st.value}</span>
+                            {st.sub ? (
+                              <span className="league-card-stat-sub tabular">{st.sub}</span>
+                            ) : null}
+                          </span>
+                        ))}
+                      </span>
                     </button>
                   </li>
                 );

@@ -279,7 +279,34 @@ export interface UserProfileRecord {
   teamName: string | null;
   timeZone: string | null;
   dayResetHour: number | null;
+  /** Phone-app notification switches (Settings → Notifications). All default on. */
+  notifications: UserNotificationPrefs;
   updatedAt: string;
+}
+
+/** Which push notifications the phone app may send this user. Sending is not implemented yet. */
+export interface UserNotificationPrefs {
+  allyReminder: boolean;
+  weeklyResult: boolean;
+  syncProblem: boolean;
+}
+
+export const NOTIFICATION_PREF_KEYS = ["allyReminder", "weeklyResult", "syncProblem"] as const;
+
+export const DEFAULT_NOTIFICATION_PREFS: Readonly<UserNotificationPrefs> = Object.freeze({
+  allyReminder: true,
+  weeklyResult: true,
+  syncProblem: true,
+});
+
+/** Fills missing or malformed switches with the default (on). */
+export function normalizeNotificationPrefs(raw: unknown): UserNotificationPrefs {
+  const rec = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const out: UserNotificationPrefs = { ...DEFAULT_NOTIFICATION_PREFS };
+  for (const key of NOTIFICATION_PREF_KEYS) {
+    if (typeof rec[key] === "boolean") out[key] = rec[key];
+  }
+  return out;
 }
 
 export interface DeleteUserAccountResult {

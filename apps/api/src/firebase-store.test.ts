@@ -1601,6 +1601,7 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       teamName: "Alice Aces",
       timeZone: "America/Chicago",
       dayResetHour: 4,
+      notifications: { allyReminder: true, weeklyResult: false, syncProblem: true },
       updatedAt: "2026-04-04T12:00:00.000Z",
     };
     await store.upsertUserProfile(profile);
@@ -1615,13 +1616,19 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       dayResetHour: null,
     });
 
-    // Malformed stored data normalizes to nulls / empty updatedAt
-    fake.collections.get("userProfiles")?.set("u-bob", { teamName: 7, dayResetHour: "5" });
+    // Malformed stored data normalizes to nulls / empty updatedAt; missing notification switches
+    // (profiles saved before notifications existed) default to on.
+    fake.collections.get("userProfiles")?.set("u-bob", {
+      teamName: 7,
+      dayResetHour: "5",
+      notifications: { weeklyResult: false, syncProblem: "no" },
+    });
     expect(await store.getUserProfile("u-bob")).toEqual({
       uid: "u-bob",
       teamName: null,
       timeZone: null,
       dayResetHour: null,
+      notifications: { allyReminder: true, weeklyResult: false, syncProblem: true },
       updatedAt: "",
     });
 

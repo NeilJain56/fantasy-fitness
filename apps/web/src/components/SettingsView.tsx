@@ -1,23 +1,39 @@
 import {
+  Bell,
+  ChevronRight,
+  ExternalLink,
   FileText,
+  LifeBuoy,
   LogIn,
   LogOut,
+  Palette,
   Shield,
   Smartphone,
   Trash2,
   UserCheck,
   UserRound,
+  Watch,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type MouseEvent, useEffect, useState } from "react";
+import { APP_VERSION } from "../lib/app-version.js";
 import { getTimeZoneOptions } from "../lib/mvp-helpers.js";
-import { isNativeApp, type NativePlatformName, type WatchBrandId } from "../lib/native-platform.js";
+import {
+  getNativePlatform,
+  isNativeApp,
+  type NativePlatformName,
+  openExternalUrl,
+  type WatchBrandId,
+} from "../lib/native-platform.js";
+import { THEME_OPTIONS, type ThemePreference } from "../lib/theme.js";
 import type {
   BlockedUserRecord,
+  NotificationPrefs,
   SyncVerificationStatus,
   UserProfilePatch,
   UserProfileRecord,
 } from "../lib/types.js";
 import { DataPullCheckCard } from "./DataPullCheckCard.js";
+import { ModuleDisclosure } from "./Disclosure.js";
 import { MobileAppCallout } from "./MobileAppCallout.js";
 import {
   PersonalActivityLedger,
@@ -40,6 +56,54 @@ export const DAY_RESET_HOUR_OPTIONS: readonly { value: number; label: string }[]
   { value: 11, label: "11:00 AM" },
   { value: 12, label: "12:00 PM Noon" },
 ];
+
+export const SUPPORT_URL = "https://fantasyfitness.club/support";
+export const SUPPORT_EMAIL = "support@fantasyfitness.club";
+
+/** Settings sections, top to bottom. Every one is collapsible; the first shown starts open. */
+export const SETTINGS_SECTION_TITLES = [
+  "Profile",
+  "Watch and data",
+  "Notifications",
+  "Appearance",
+  "Help and support",
+  "Account",
+] as const;
+
+export const NOTIFICATION_OPTIONS: readonly {
+  key: keyof NotificationPrefs;
+  label: string;
+  description: string;
+}[] = [
+  {
+    key: "allyReminder",
+    label: "Ally pick reminder",
+    description: "Sunday evening if your Ally pick isn't set before Monday's lock",
+  },
+  {
+    key: "weeklyResult",
+    label: "Weekly result",
+    description: "Monday: your matchup result and score",
+  },
+  {
+    key: "syncProblem",
+    label: "Sync problem",
+    description: "Your watch hasn't synced in 2+ days",
+  },
+];
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  allyReminder: true,
+  weeklyResult: true,
+  syncProblem: true,
+};
+
+/** `mailto:` for "Report a problem": app version and platform only, no personal data. */
+export function buildProblemReportHref(appVersion: string, platform: string): string {
+  const subject = "Problem report";
+  const body = `App version: ${appVersion}\nPlatform: ${platform}\n\nWhat happened?\n`;
+  return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
 
 export interface ProfileSaveResult {
   ok: boolean;
@@ -96,6 +160,16 @@ export interface SettingsViewProps {
   onUnmuteUser?: ((blockedUid: string) => Promise<void>) | undefined;
   onDeleteAccount?: (() => Promise<boolean>) | undefined;
   busy: boolean;
+  /** Settings → Appearance (stored per device). */
+  themePreference?: ThemePreference | undefined;
+  onChangeTheme?: ((pref: ThemePreference) => void) | undefined;
+  /**
+   * Settings → Notifications: switches in the phone app (and staging preview), a pointer to the
+   * phone app on the web viewer, hidden on the demo host.
+   */
+  notificationsVariant?: "app" | "web-viewer" | "hidden" | undefined;
+  /** Saves switches to the account profile; resolves false on failure (the switch reverts). */
+  onSaveNotifications?: ((patch: Partial<NotificationPrefs>) => Promise<boolean>) | undefined;
   /** Optional overrides used for deterministic SSR tests. */
   platformOverride?: NativePlatformName | undefined;
   isNativeOverride?: boolean | undefined;
@@ -134,102 +208,224 @@ export function SettingsView({
   onUnmuteUser,
   onDeleteAccount,
   busy,
+  themePreference = "classic",
+  onChangeTheme,
+  notificationsVariant = "app",
+  onSaveNotifications,
   platformOverride,
   isNativeOverride,
 }: SettingsViewProps) {
   const native = isNativeOverride ?? isNativeApp();
+  const platform = platformOverride ?? getNativePlatform();
   const [deleteStepOpen, setDeleteStepOpen] = useState<boolean>(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState<string>("");
   const canDeleteAccount = deleteConfirmText.trim().toUpperCase() === "DELETE ACCOUNT";
+  const showProfile = Boolean(onSaveProfile);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+    <div className="settings-sections">
       {onSaveProfile ? (
-        <ProfileSection
-          profile={profile}
-          defaultTeamName={defaultTeamName ?? displayName}
-          browserTimeZone={timezone}
-          busy={busy}
-          onSaveProfile={onSaveProfile}
-        />
+        <ModuleDisclosure
+          ariaLabel="Profile"
+          title="Profile"
+          icon={<UserRound size={16} aria-hidden="true" />}
+          sub="Applies to all your leagues"
+          defaultOpen
+        >
+          <ProfileSection
+            profile={profile}
+            defaultTeamName={defaultTeamName ?? displayName}
+            browserTimeZone={timezone}
+            busy={busy}
+            onSaveProfile={onSaveProfile}
+          />
+        </ModuleDisclosure>
       ) : null}
 
-      <DataPullCheckCard
-        timezone={timezone}
-        selectedBrand={selectedBrand}
-        syncStatus={syncStatus}
-        checking={busy || Boolean(nativeWatchState?.syncing)}
-        lastPullNoData={lastPullNoData}
-        lastPullError={lastPullError}
-        permissionDenied={Boolean(nativeWatchState?.permissionDenied)}
-        onCheckDataPull={onCheckDataPull}
-        onOpenHealthSettings={onOpenNativeHealthSettings}
-      />
+      <ModuleDisclosure
+        ariaLabel="Watch and data"
+        title="Watch and data"
+        icon={<Watch size={16} aria-hidden="true" />}
+        defaultOpen={!showProfile}
+      >
+        <div className="settings-stack">
+          <DataPullCheckCard
+            timezone={timezone}
+            selectedBrand={selectedBrand}
+            syncStatus={syncStatus}
+            checking={busy || Boolean(nativeWatchState?.syncing)}
+            lastPullNoData={lastPullNoData}
+            lastPullError={lastPullError}
+            permissionDenied={Boolean(nativeWatchState?.permissionDenied)}
+            onCheckDataPull={onCheckDataPull}
+            onOpenHealthSettings={onOpenNativeHealthSettings}
+          />
 
-      {native || showInlineSyncHub ? (
-        <WatchConnectPanel
-          title={native ? "Manage Watch Connection" : "Select Your Watch"}
-          timezone={timezone}
-          selectedBrand={selectedBrand}
-          onSelectBrand={onSelectBrand}
-          mobileApps={mobileApps}
-          nativeWatchState={nativeWatchState}
-          onConnectNativeWatch={onConnectNativeWatch}
-          onSyncNativeWatch={onSyncNativeWatch}
-          onDisconnectNativeWatch={onDisconnectNativeWatch}
-          onOpenNativeHealthSettings={onOpenNativeHealthSettings}
-          busy={busy}
-          platformOverride={platformOverride}
-          isNativeOverride={native}
-        />
-      ) : (
-        <section className="module" aria-label="Mobile app watch connection">
-          <div className="module-bar">
-            <h2 className="module-bar-title">
-              <Smartphone size={16} aria-hidden="true" />
-              Mobile App Watch Connection
-            </h2>
-            <span className="stamp stamp-navy">WEB VIEWER</span>
-          </div>
-          <div
-            className="module-body"
-            style={{ display: "flex", flexDirection: "column", gap: "10px" }}
-          >
-            <div className="settings-status-row">
-              <span className="small" style={{ color: "var(--ink-primary)", fontWeight: 600 }}>
-                Active source: {formatWatchSourceLabel(syncStatus?.activeSource ?? null)}
-              </span>
-              {syncStatus?.activeDeviceLabel ? (
-                <span className="stamp stamp-dark">{syncStatus.activeDeviceLabel}</span>
-              ) : null}
-            </div>
-            <p className="small muted" style={{ margin: 0 }}>
-              Supported watches: <strong>Apple Watch</strong>, <strong>Garmin</strong>,{" "}
-              <strong>Pixel Watch</strong>, and <strong>WHOOP</strong> via Apple Health (iOS) or
-              Health Connect (Android).
-            </p>
-            <MobileAppCallout
-              compact
-              heading="Manage or Switch Your Watch in the Mobile App"
-              body="Watch linking runs inside the Fantasy Fitness iOS or Android app. Use Check Data Pull above anytime to verify the latest synced totals on web."
+          {native || showInlineSyncHub ? (
+            <WatchConnectPanel
+              title={native ? "Manage Watch Connection" : "Select Your Watch"}
+              timezone={timezone}
+              selectedBrand={selectedBrand}
+              onSelectBrand={onSelectBrand}
               mobileApps={mobileApps}
+              nativeWatchState={nativeWatchState}
+              onConnectNativeWatch={onConnectNativeWatch}
+              onSyncNativeWatch={onSyncNativeWatch}
+              onDisconnectNativeWatch={onDisconnectNativeWatch}
+              onOpenNativeHealthSettings={onOpenNativeHealthSettings}
+              busy={busy}
+              platformOverride={platformOverride}
+              isNativeOverride={native}
             />
-          </div>
-          <div className="sync-module-footer">
-            <span className="small muted">Automatic daily sync · Raw samples stay private.</span>
-          </div>
-        </section>
-      )}
+          ) : (
+            <section className="module" aria-label="Mobile app watch connection">
+              <div className="module-bar">
+                <h2 className="module-bar-title">
+                  <Smartphone size={16} aria-hidden="true" />
+                  Mobile App Watch Connection
+                </h2>
+                <span className="stamp stamp-navy">WEB VIEWER</span>
+              </div>
+              <div
+                className="module-body"
+                style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+              >
+                <div className="settings-status-row">
+                  <span className="small" style={{ color: "var(--ink-primary)", fontWeight: 600 }}>
+                    Active source: {formatWatchSourceLabel(syncStatus?.activeSource ?? null)}
+                  </span>
+                  {syncStatus?.activeDeviceLabel ? (
+                    <span className="stamp stamp-dark">{syncStatus.activeDeviceLabel}</span>
+                  ) : null}
+                </div>
+                <p className="small muted" style={{ margin: 0 }}>
+                  Supported watches: <strong>Apple Watch</strong>, <strong>Garmin</strong>,{" "}
+                  <strong>Pixel Watch</strong>, and <strong>WHOOP</strong> via Apple Health (iOS) or
+                  Health Connect (Android).
+                </p>
+                <MobileAppCallout
+                  compact
+                  heading="Manage or Switch Your Watch in the Mobile App"
+                  body="Watch linking runs inside the Fantasy Fitness iOS or Android app. Use Check Data Pull above anytime to verify the latest synced totals on web."
+                  mobileApps={mobileApps}
+                />
+              </div>
+              <div className="sync-module-footer">
+                <span className="small muted">
+                  Automatic daily sync · Raw samples stay private.
+                </span>
+              </div>
+            </section>
+          )}
 
-      {activity ? <PersonalActivityLedger {...activity} /> : null}
-
-      <section className="module" aria-label="Account settings">
-        <div className="module-bar">
-          <h2 className="module-bar-title">
-            <UserCheck size={16} aria-hidden="true" />
-            Account
-          </h2>
+          {activity ? <PersonalActivityLedger {...activity} /> : null}
         </div>
+      </ModuleDisclosure>
+
+      {notificationsVariant !== "hidden" ? (
+        <ModuleDisclosure
+          ariaLabel="Notifications"
+          title="Notifications"
+          icon={<Bell size={16} aria-hidden="true" />}
+        >
+          <div className="module-body">
+            {notificationsVariant === "web-viewer" ? (
+              <div className="settings-stack-tight">
+                <p className="small" style={{ margin: 0 }}>
+                  Manage notifications in the Fantasy Fitness phone app.
+                </p>
+                <MobileAppCallout
+                  compact
+                  heading="Get the Fantasy Fitness Phone App"
+                  body="Ally pick reminders, weekly results, and sync alerts are delivered to the phone app."
+                  mobileApps={mobileApps}
+                />
+              </div>
+            ) : (
+              <NotificationSwitches saved={profile?.notifications} onSave={onSaveNotifications} />
+            )}
+          </div>
+        </ModuleDisclosure>
+      ) : null}
+
+      <ModuleDisclosure
+        ariaLabel="Appearance"
+        title="Appearance"
+        icon={<Palette size={16} aria-hidden="true" />}
+      >
+        <div className="module-body">
+          <fieldset className="theme-options">
+            <legend className="sr-only">App theme</legend>
+            {THEME_OPTIONS.map((opt) => (
+              <label
+                key={opt.value}
+                className={`theme-option${themePreference === opt.value ? " is-selected" : ""}`}
+              >
+                <input
+                  type="radio"
+                  name="app-theme"
+                  value={opt.value}
+                  checked={themePreference === opt.value}
+                  disabled={!onChangeTheme}
+                  onChange={() => onChangeTheme?.(opt.value)}
+                />
+                <span className={`theme-swatch theme-swatch-${opt.value}`} aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <span className="theme-option-text">
+                  <span className="theme-option-label">{opt.label}</span>
+                  <span className="theme-option-desc">{opt.description}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <p className="small muted" style={{ margin: "10px 0 0" }}>
+            Saved on this device.
+          </p>
+        </div>
+      </ModuleDisclosure>
+
+      <ModuleDisclosure
+        ariaLabel="Help and support"
+        title="Help and support"
+        icon={<LifeBuoy size={16} aria-hidden="true" />}
+      >
+        <ul className="settings-rows">
+          <li>
+            <ExternalRow href={SUPPORT_URL} native={native} label="How scoring works" />
+          </li>
+          <li>
+            <ExternalRow href={SUPPORT_URL} native={native} label="Help center" />
+          </li>
+          <li>
+            <a className="settings-row" href={`mailto:${SUPPORT_EMAIL}`}>
+              <span className="settings-row-label">Contact support</span>
+              <span className="settings-row-meta">{SUPPORT_EMAIL}</span>
+              <ChevronRight size={16} aria-hidden="true" className="settings-row-icon" />
+            </a>
+          </li>
+          <li>
+            <a className="settings-row" href={buildProblemReportHref(APP_VERSION, platform)}>
+              <span className="settings-row-label">Report a problem</span>
+              <ChevronRight size={16} aria-hidden="true" className="settings-row-icon" />
+            </a>
+          </li>
+          <li>
+            <div className="settings-row is-static">
+              <span className="settings-row-label">App version</span>
+              <span className="settings-row-meta tabular">{APP_VERSION}</span>
+            </div>
+          </li>
+        </ul>
+      </ModuleDisclosure>
+
+      <ModuleDisclosure
+        ariaLabel="Account settings"
+        title="Account"
+        icon={<UserCheck size={16} aria-hidden="true" />}
+      >
         <div
           className="module-body"
           style={{ display: "flex", flexDirection: "column", gap: "14px" }}
@@ -324,7 +520,7 @@ export function SettingsView({
               </a>
               <a
                 className="btn btn-secondary btn-sm"
-                href="https://fantasyfitness.club/support"
+                href={SUPPORT_URL}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -371,7 +567,7 @@ export function SettingsView({
                   style={{
                     marginTop: "10px",
                     paddingTop: "10px",
-                    borderTop: "1px solid rgba(204, 0, 0, 0.25)",
+                    borderTop: "1px solid var(--red-border)",
                     display: "flex",
                     flexDirection: "column",
                     gap: "8px",
@@ -426,7 +622,94 @@ export function SettingsView({
             </div>
           ) : null}
         </div>
-      </section>
+      </ModuleDisclosure>
+    </div>
+  );
+}
+
+/** A Help row that opens an https page (system browser in the native app). */
+function ExternalRow({ href, label, native }: { href: string; label: string; native: boolean }) {
+  return (
+    <a
+      className="settings-row"
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e: MouseEvent<HTMLAnchorElement>) => {
+        if (!native) return;
+        e.preventDefault();
+        void openExternalUrl(href).catch(() => undefined);
+      }}
+    >
+      <span className="settings-row-label">{label}</span>
+      <ExternalLink size={15} aria-hidden="true" className="settings-row-icon" />
+    </a>
+  );
+}
+
+/** Three switches saved to the account profile right away (optimistic; reverts on failure). */
+function NotificationSwitches({
+  saved,
+  onSave,
+}: {
+  saved: NotificationPrefs | undefined;
+  onSave: ((patch: Partial<NotificationPrefs>) => Promise<boolean>) | undefined;
+}) {
+  const savedAllyReminder = saved?.allyReminder ?? DEFAULT_NOTIFICATION_PREFS.allyReminder;
+  const savedWeeklyResult = saved?.weeklyResult ?? DEFAULT_NOTIFICATION_PREFS.weeklyResult;
+  const savedSyncProblem = saved?.syncProblem ?? DEFAULT_NOTIFICATION_PREFS.syncProblem;
+  const [prefs, setPrefs] = useState<NotificationPrefs>({
+    allyReminder: savedAllyReminder,
+    weeklyResult: savedWeeklyResult,
+    syncProblem: savedSyncProblem,
+  });
+
+  useEffect(() => {
+    setPrefs({
+      allyReminder: savedAllyReminder,
+      weeklyResult: savedWeeklyResult,
+      syncProblem: savedSyncProblem,
+    });
+  }, [savedAllyReminder, savedWeeklyResult, savedSyncProblem]);
+
+  function toggle(key: keyof NotificationPrefs, value: boolean) {
+    if (!onSave) return;
+    setPrefs((prev) => ({ ...prev, [key]: value }));
+    void onSave({ [key]: value }).then((ok) => {
+      if (!ok) setPrefs((prev) => ({ ...prev, [key]: !value }));
+    });
+  }
+
+  return (
+    <div className="settings-stack-tight">
+      <ul className="settings-switch-list">
+        {NOTIFICATION_OPTIONS.map((opt) => {
+          const id = `notify-${opt.key}`;
+          return (
+            <li key={opt.key}>
+              <label className="settings-switch-row" htmlFor={id}>
+                <span className="settings-switch-text">
+                  <span className="settings-switch-label">{opt.label}</span>
+                  <span className="settings-switch-desc">{opt.description}</span>
+                </span>
+                <input
+                  id={id}
+                  type="checkbox"
+                  role="switch"
+                  className="switch-input"
+                  checked={prefs[opt.key]}
+                  aria-checked={prefs[opt.key]}
+                  disabled={!onSave}
+                  onChange={(e) => toggle(opt.key, e.target.checked)}
+                />
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="small muted" style={{ margin: 0 }}>
+        Notifications are delivered to the Fantasy Fitness phone app.
+      </p>
     </div>
   );
 }
@@ -481,95 +764,86 @@ function ProfileSection({
   const { patch, nameValid, dirty } = buildProfilePatch(profile, { teamName, timeZone, resetHour });
 
   return (
-    <section className="module" aria-label="Profile">
-      <div className="module-bar">
-        <h2 className="module-bar-title">
-          <UserRound size={16} aria-hidden="true" />
-          Profile
-        </h2>
-        <span className="module-bar-sub">Applies to all your leagues</span>
+    <form
+      className="module-body"
+      style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!nameValid || !dirty) return;
+        setLockedNote([]);
+        void onSaveProfile(patch).then((res) => {
+          if (res.ok) setLockedNote(res.lockedLeagueNames);
+        });
+      }}
+    >
+      <div className="field-group">
+        <label className="field-label" htmlFor="profile-team-name">
+          Team Name
+        </label>
+        <input
+          id="profile-team-name"
+          type="text"
+          className="input"
+          minLength={2}
+          maxLength={40}
+          value={teamName}
+          onChange={(e) => setTeamName(e.target.value)}
+          required
+        />
       </div>
-      <form
-        className="module-body"
-        style={{ display: "flex", flexDirection: "column", gap: "12px" }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!nameValid || !dirty) return;
-          setLockedNote([]);
-          void onSaveProfile(patch).then((res) => {
-            if (res.ok) setLockedNote(res.lockedLeagueNames);
-          });
-        }}
-      >
+      <div className="grid-2 form-grid">
         <div className="field-group">
-          <label className="field-label" htmlFor="profile-team-name">
-            Team Name
+          <label className="field-label" htmlFor="profile-time-zone">
+            Time Zone
           </label>
-          <input
-            id="profile-team-name"
-            type="text"
+          <select
+            id="profile-time-zone"
             className="input"
-            minLength={2}
-            maxLength={40}
-            value={teamName}
-            onChange={(e) => setTeamName(e.target.value)}
-            required
-          />
+            value={timeZone}
+            onChange={(e) => setTimeZone(e.target.value)}
+          >
+            <option value="">Use league default</option>
+            {getTimeZoneOptions(timeZone || browserTimeZone).map((tz) => (
+              <option key={tz.value} value={tz.value}>
+                {tz.label}
+              </option>
+            ))}
+          </select>
         </div>
-        <div className="grid-2 form-grid">
-          <div className="field-group">
-            <label className="field-label" htmlFor="profile-time-zone">
-              Time Zone
-            </label>
-            <select
-              id="profile-time-zone"
-              className="input"
-              value={timeZone}
-              onChange={(e) => setTimeZone(e.target.value)}
-            >
-              <option value="">Use league default</option>
-              {getTimeZoneOptions(timeZone || browserTimeZone).map((tz) => (
-                <option key={tz.value} value={tz.value}>
-                  {tz.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field-group">
-            <label className="field-label" htmlFor="profile-reset-hour">
-              Day Reset Hour
-            </label>
-            <select
-              id="profile-reset-hour"
-              className="input tabular"
-              value={resetHour}
-              onChange={(e) => setResetHour(e.target.value)}
-            >
-              {DAY_RESET_HOUR_OPTIONS.map((opt) => (
-                <option key={opt.value} value={String(opt.value)}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="field-group">
+          <label className="field-label" htmlFor="profile-reset-hour">
+            Day Reset Hour
+          </label>
+          <select
+            id="profile-reset-hour"
+            className="input tabular"
+            value={resetHour}
+            onChange={(e) => setResetHour(e.target.value)}
+          >
+            {DAY_RESET_HOUR_OPTIONS.map((opt) => (
+              <option key={opt.value} value={String(opt.value)}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
-        <p className="small muted" style={{ margin: 0 }}>
-          Working nights? A 4:00 AM reset counts overnight activity toward the previous day. Time
-          zone and reset hour only change in leagues whose season hasn&apos;t started.
-        </p>
-        {lockedNote.length > 0 ? (
-          <div className="alert-banner alert-neutral" role="status" style={{ marginBottom: 0 }}>
-            <span className="small">
-              Time zone changes apply from next season in: {lockedNote.join(", ")}
-            </span>
-          </div>
-        ) : null}
-        <div>
-          <button type="submit" className="btn btn-primary" disabled={busy || !nameValid || !dirty}>
-            Save Profile
-          </button>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>
+        Working nights? A 4:00 AM reset counts overnight activity toward the previous day. Time zone
+        and reset hour only change in leagues whose season hasn&apos;t started.
+      </p>
+      {lockedNote.length > 0 ? (
+        <div className="alert-banner alert-neutral" role="status" style={{ marginBottom: 0 }}>
+          <span className="small">
+            Time zone changes apply from next season in: {lockedNote.join(", ")}
+          </span>
         </div>
-      </form>
-    </section>
+      ) : null}
+      <div>
+        <button type="submit" className="btn btn-primary" disabled={busy || !nameValid || !dirty}>
+          Save Profile
+        </button>
+      </div>
+    </form>
   );
 }

@@ -37,6 +37,7 @@ import {
   type LeagueSettingsPatch,
   type MemberPreferencesPatch,
   type MessageReportRecord,
+  normalizeNotificationPrefs,
   type OAuthConnectionRecord,
   type OAuthProvider,
   type OAuthStateNonceRecord,
@@ -1182,11 +1183,14 @@ export class InMemoryAppStore implements AppStore {
 
   async getUserProfile(uid: string): Promise<UserProfileRecord | null> {
     const rec = this.userProfiles.get(uid);
-    return rec ? { ...rec } : null;
+    return rec ? { ...rec, notifications: normalizeNotificationPrefs(rec.notifications) } : null;
   }
 
   async upsertUserProfile(profile: UserProfileRecord): Promise<void> {
-    this.userProfiles.set(profile.uid, { ...profile });
+    this.userProfiles.set(profile.uid, {
+      ...profile,
+      notifications: { ...profile.notifications },
+    });
   }
 
   async deleteUserProfile(uid: string): Promise<boolean> {

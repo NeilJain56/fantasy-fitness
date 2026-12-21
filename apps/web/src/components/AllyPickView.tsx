@@ -173,7 +173,7 @@ export function AllyPickView({
             <label
               htmlFor="ally-week-select"
               className="module-bar-sub"
-              style={{ color: "#E5E7EB" }}
+              style={{ color: "var(--ink-on-chrome-soft)" }}
             >
               Target Week
             </label>
@@ -286,7 +286,11 @@ export function AllyPickView({
                             <span style={{ fontWeight: 800, fontSize: "0.9rem" }}>{name}</span>
                           </span>
                           {isOpponent ? (
-                            <Lock size={15} color="#4B5563" aria-hidden="true" />
+                            <Lock
+                              size={15}
+                              style={{ color: "var(--ink-secondary)" }}
+                              aria-hidden="true"
+                            />
                           ) : isChosen ? (
                             <span className="stamp stamp-navy">SELECTED</span>
                           ) : null}

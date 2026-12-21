@@ -44,8 +44,8 @@ function renderBracketMatchupCard(pm: PlayoffSeedMatchup, profiles: Record<strin
         style={{
           marginBottom: "6px",
           fontWeight: 700,
-          textTransform: "uppercase",
-          letterSpacing: "0.04em",
+          textTransform: "var(--caps)" as "uppercase",
+          letterSpacing: "calc(0.04em * var(--tracking))",
           fontSize: "0.72rem",
         }}
       >
@@ -143,7 +143,7 @@ export function StandingsView({
               minHeight: "44px",
               padding: "4px 11px",
               borderRadius: "var(--radius-sm)",
-              background: "#FFFFFF",
+              background: "var(--bg-surface)",
               border: "1px solid var(--border-strong)",
               color: "var(--ink-primary)",
               fontSize: "0.8rem",

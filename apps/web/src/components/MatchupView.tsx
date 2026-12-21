@@ -993,7 +993,11 @@ export function MatchupView({
                       aria-label="Managers cheering for your metrics"
                     >
                       <div className="cheer-chips">
-                        <Sparkles size={15} color="#B45309" aria-hidden="true" />
+                        <Sparkles
+                          size={15}
+                          style={{ color: "var(--flag-gold)" }}
+                          aria-hidden="true"
+                        />
                         <span className="stamp stamp-correcting">CHEER SQUAD</span>
                         <span className="small" style={{ fontWeight: 600 }}>
                           Rooting for your week:
