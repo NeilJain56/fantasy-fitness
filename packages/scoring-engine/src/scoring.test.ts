@@ -102,6 +102,60 @@ describe("universal scoring curves & bounds", () => {
   });
 });
 
+describe("watch workouts rewritten under new IDs", () => {
+  it("counts a same-source workout once when a copy overlaps it, but keeps back-to-back sessions", () => {
+    const [week] = buildSeasonWeeks({
+      seasonStartDate: "2026-04-06",
+      totalWeeks: 1,
+      timeZone: "UTC",
+    });
+    if (!week) throw new Error("week missing");
+    const workout = (externalId: string, startedAt: string, durationSec: number): WorkoutEvent => ({
+      idempotencyKey: `key-${externalId}`,
+      userId: "u-alice",
+      source: "apple_healthkit",
+      externalId,
+      type: "running",
+      startedAt,
+      durationSec,
+      provenance: "watch",
+    });
+    const snapshot = makeSnapshot({
+      idempotencyKey: "watch-mon",
+      source: "apple_healthkit",
+      provenance: "watch",
+      localDate: "2026-04-06",
+      activeMinutes: 45,
+      workoutCount: 1,
+    });
+
+    const rewritten = scoreUserWeek({
+      userId: "u-alice",
+      window: week,
+      timeZone: "UTC",
+      snapshots: [snapshot],
+      workouts: [
+        workout("garmin-original", "2026-04-06T12:00:00.000Z", 2700),
+        // Garmin Connect re-wrote the same run after the Apple Health link was reset
+        workout("garmin-rewrite", "2026-04-06T12:00:00.000Z", 2700),
+      ],
+    });
+    expect(rewritten.dailyBreakdowns[0]?.qualifyingWorkoutCount).toBe(1);
+
+    const twoSessions = scoreUserWeek({
+      userId: "u-alice",
+      window: week,
+      timeZone: "UTC",
+      snapshots: [snapshot],
+      workouts: [
+        workout("run", "2026-04-06T12:00:00.000Z", 2700),
+        workout("lift", "2026-04-06T12:50:00.000Z", 1800),
+      ],
+    });
+    expect(twoSessions.dailyBreakdowns[0]?.qualifyingWorkoutCount).toBe(2);
+  });
+});
+
 describe("source precedence, simulator isolation & workout deduplication", () => {
   const [week1] = buildSeasonWeeks({
     seasonStartDate: "2026-04-06",

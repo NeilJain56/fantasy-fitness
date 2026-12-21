@@ -30,6 +30,36 @@ export const PROVENANCE_PRECEDENCE: Record<Provenance, number> = {
 };
 
 const FLOAT_EPSILON = 1e-9;
+// Matches the on-device collapse in @fantasy-fitness/connectors: same-source workouts overlapping by at
+// least half of the shorter one are one session (Garmin Connect rewrites workouts under new IDs).
+const WORKOUT_OVERLAP_COLLAPSE_RATIO = 0.5;
+
+interface WorkoutSpan {
+  startMs: number;
+  endMs: number;
+}
+
+function workoutSpan(workout: WorkoutEvent): WorkoutSpan | null {
+  const startMs = Date.parse(workout.startedAt);
+  if (!Number.isFinite(startMs)) return null;
+  return { startMs, endMs: startMs + workout.durationSec * 1000 };
+}
+
+function isOverlappingSpan(a: WorkoutSpan, b: WorkoutSpan): boolean {
+  const overlapMs = Math.min(a.endMs, b.endMs) - Math.max(a.startMs, b.startMs);
+  if (overlapMs <= 0) return false;
+  const minDurationMs = Math.min(a.endMs - a.startMs, b.endMs - b.startMs);
+  return minDurationMs > 0 && overlapMs / minDurationMs >= WORKOUT_OVERLAP_COLLAPSE_RATIO;
+}
+
+/** Longest first at equal start so a duplicate never displaces the fuller session; ties by externalId. */
+function compareWorkoutsForDedup(a: WorkoutEvent, b: WorkoutEvent): number {
+  return (
+    a.startedAt.localeCompare(b.startedAt) ||
+    b.durationSec - a.durationSec ||
+    a.externalId.localeCompare(b.externalId)
+  );
+}
 
 export function roundPoints(value: number): number {
   if (!Number.isFinite(value)) {
@@ -565,7 +595,9 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
   const autoWorkoutDates = new Set<string>();
   const minDurationSec = ruleset.workoutBonusMinMinutes * 60;
 
-  for (const workout of input.workouts ?? []) {
+  const keptSpansBySource = new Map<string, WorkoutSpan[]>();
+  const orderedWorkouts = [...(input.workouts ?? [])].sort(compareWorkoutsForDedup);
+  for (const workout of orderedWorkouts) {
     if (workout.userId !== input.userId) {
       continue;
     }
@@ -586,6 +618,17 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
     }
     seenWorkoutKeys.add(workout.idempotencyKey);
     seenExternalWorkouts.add(compositeExternalKey);
+
+    const span = workoutSpan(workout);
+    if (span) {
+      const spanKey = `${workout.source}\0${workout.provenance}`;
+      const keptSpans = keptSpansBySource.get(spanKey) ?? [];
+      if (keptSpans.some((kept) => isOverlappingSpan(kept, span))) {
+        continue;
+      }
+      keptSpans.push(span);
+      keptSpansBySource.set(spanKey, keptSpans);
+    }
 
     const localDate = hasPersonalClock
       ? getShiftedLocalDateInTimeZone(workout.startedAt, effectiveTz, effectiveResetHour)
