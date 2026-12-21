@@ -793,3 +793,18 @@ select.input {
     padding-top: 20px;
   }
 }
+
+/* iOS WebKit gives date inputs an intrinsic width that ignores width:100% and overflows cards. */
+input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+}
+input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+}
