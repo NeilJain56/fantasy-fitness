@@ -76,7 +76,7 @@ export function PrivacyModal({
         >
           <div className="privacy-callout">
             <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
-              <Lock size={15} color="#0052A5" aria-hidden="true" />
+              <Lock size={15} style={{ color: "var(--navy)" }} aria-hidden="true" />
               <strong>What League Teammates Can &amp; Cannot See</strong>
             </div>
             <p className="small" style={{ margin: "0 0 6px" }}>
@@ -162,7 +162,7 @@ export function PrivacyModal({
                 style={{
                   marginTop: "10px",
                   paddingTop: "10px",
-                  borderTop: "1px solid rgba(204, 0, 0, 0.25)",
+                  borderTop: "1px solid var(--red-border)",
                   display: "flex",
                   flexDirection: "column",
                   gap: "8px",

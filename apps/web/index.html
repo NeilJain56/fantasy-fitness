@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="classic">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -11,6 +11,25 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Fantasy Fitness League</title>
+    <script>
+      // Apply Settings → Appearance before first paint (mirrors src/lib/theme.ts).
+      (() => {
+        const colors = { classic: "#121316", dark: "#16191f", cute: "#d9d2f7" };
+        let theme = "classic";
+        try {
+          const pref = window.localStorage.getItem("ff_theme");
+          if (pref === "classic" || pref === "dark" || pref === "cute") {
+            theme = pref;
+          } else if (pref === "auto" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+            theme = "dark";
+          }
+        } catch {
+          theme = "classic";
+        }
+        document.documentElement.setAttribute("data-theme", theme);
+        document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors[theme]);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

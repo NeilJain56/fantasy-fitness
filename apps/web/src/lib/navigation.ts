@@ -1,7 +1,11 @@
 import type { AppTab } from "./types.js";
 
 /**
- * League-aware navigation helpers (see docs/specs/league-aware-navigation.md).
+ * Two-tab navigation helpers (see docs/specs/league-page-two-tabs.md).
+ *
+ * Every mode shows exactly two primary tabs: Leagues and Settings. Matchup, Standings, and Ally
+ * live inside a league page (sub-tabs) that opens from the Leagues list. Legacy tab ids
+ * (`matchup`, `standings`, `ally-sync`) still parse from old deep links and coerce to Leagues.
  *
  * Pure functions only: no React, storage, or network access, so every rule can be unit tested.
  */
@@ -21,7 +25,7 @@ export type NavMode = "demo-host" | "web-viewer" | "app";
 
 export interface NavInput {
   mode: NavMode;
-  /** Native shell (or a native preview); only changes the demo-host tab set. */
+  /** Native shell (or a native preview). Kept for callers; the tab set no longer depends on it. */
   isNative: boolean;
   signedIn: boolean;
   /** Number of real (non-demo) leagues the signed-in user belongs to. */
@@ -30,85 +34,64 @@ export interface NavInput {
   workspaceLoading: boolean;
 }
 
-export const DEMO_TABS: readonly NavTab[] = [
-  { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
-  { id: "ally-sync", label: "Roster & Sync", mobileLabel: "Roster" },
-  { id: "standings", label: "Standings", mobileLabel: "Standings" },
-  { id: "leagues", label: "League", mobileLabel: "League" },
-];
-
-export const DEMO_MOBILE_TABS: readonly NavTab[] = [
-  { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
-  { id: "ally-sync", label: "Roster & Sync", mobileLabel: "Roster" },
-  { id: "standings", label: "Standings", mobileLabel: "Standings" },
-  { id: "leagues", label: "League", mobileLabel: "League" },
-  { id: "settings", label: "Settings", mobileLabel: "Settings" },
-];
-
-/**
- * Production app order when in a league: Matchup · Standings · Ally · Leagues · Settings.
- * The Leagues tab is the only league switcher (no header toggle): list, join, create, manage.
- */
-export const PROD_TABS: readonly NavTab[] = [
-  { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
-  { id: "standings", label: "Standings", mobileLabel: "Standings" },
-  { id: "ally-sync", label: "Roster & Ally", mobileLabel: "Ally" },
+/** Native app, localhost preview, and demo host: Leagues · Settings. */
+export const APP_TABS: readonly NavTab[] = [
   { id: "leagues", label: "Leagues", mobileLabel: "Leagues" },
   { id: "settings", label: "Settings", mobileLabel: "Settings" },
 ];
 
+/** Read-only web viewer keeps its "Account" label for Settings. */
 export const WEB_VIEWER_TABS: readonly NavTab[] = [
-  { id: "matchup", label: "Matchup", mobileLabel: "Matchup" },
-  { id: "standings", label: "Standings", mobileLabel: "Standings" },
-  { id: "ally-sync", label: "Roster & Ledger", mobileLabel: "Ledger" },
   { id: "leagues", label: "Leagues", mobileLabel: "Leagues" },
   { id: "settings", label: "Watch & Account", mobileLabel: "Account" },
 ];
 
-/** Tabs that only make sense inside a league. */
-const LEAGUE_SCOPED_TABS: ReadonlySet<AppTab> = new Set<AppTab>([
+/** Legacy top-level tabs that now live inside the league page. */
+export const LEGACY_LEAGUE_TABS: ReadonlySet<AppTab> = new Set<AppTab>([
   "matchup",
   "standings",
   "ally-sync",
 ]);
 
-function hasSettledZeroLeagues(input: NavInput): boolean {
-  return input.signedIn && !input.workspaceLoading && input.leagueCount <= 0;
-}
-
 export function computeVisibleTabs(input: NavInput): readonly NavTab[] {
-  if (input.mode === "demo-host") {
-    return input.isNative ? DEMO_MOBILE_TABS : DEMO_TABS;
-  }
-  const base = input.mode === "web-viewer" ? WEB_VIEWER_TABS : PROD_TABS;
-  if (!hasSettledZeroLeagues(input)) {
-    return base;
-  }
-  return base.filter((t) => !LEAGUE_SCOPED_TABS.has(t.id));
+  return input.mode === "web-viewer" ? WEB_VIEWER_TABS : APP_TABS;
 }
 
 /**
- * Returns a tab that is guaranteed to be visible for `input`. Idempotent:
- * `coerceTab(coerceTab(t, i), i) === coerceTab(t, i)`.
+ * Returns a tab that is guaranteed to be visible for `input`: Settings stays Settings, everything
+ * else (including legacy matchup / standings / ally-sync deep links) becomes Leagues. Idempotent.
  */
 export function coerceTab(tab: AppTab, input: NavInput): AppTab {
-  // Demo web has no Settings tab; the sync hub lives inside Roster & Sync.
-  const candidate: AppTab =
-    input.mode === "demo-host" && !input.isNative && tab === "settings" ? "ally-sync" : tab;
   const visible = computeVisibleTabs(input);
-  if (visible.some((t) => t.id === candidate)) {
-    return candidate;
-  }
-  return visible.some((t) => t.id === "leagues") ? "leagues" : (visible[0]?.id ?? "leagues");
+  return visible.some((t) => t.id === tab) ? tab : "leagues";
 }
 
-/** Where to land: a valid URL tab (coerced to a visible one), else Matchup with ≥1 league, else Leagues. */
+/**
+ * Where to land on app open: always the Leagues list (never auto-open a league, even with exactly
+ * one), unless the URL explicitly asks for Settings.
+ */
 export function landingTab(urlTab: AppTab | null | undefined, input: NavInput): AppTab {
-  if (urlTab) {
-    return coerceTab(urlTab, input);
-  }
-  if (input.mode === "demo-host") {
-    return "matchup";
-  }
-  return input.leagueCount > 0 ? "matchup" : "leagues";
+  return urlTab ? coerceTab(urlTab, input) : "leagues";
+}
+
+/** Sub-tabs inside a league page. `manage` is commissioner-only. */
+export type LeagueSubTab = "matchup" | "standings" | "ally" | "manage";
+
+export interface LeagueSubTabDef {
+  id: LeagueSubTab;
+  label: string;
+}
+
+export function leagueSubTabs(showManage: boolean): readonly LeagueSubTabDef[] {
+  const base: LeagueSubTabDef[] = [
+    { id: "matchup", label: "Matchup" },
+    { id: "standings", label: "Standings" },
+    { id: "ally", label: "Ally" },
+  ];
+  return showManage ? [...base, { id: "manage", label: "Manage" }] : base;
+}
+
+/** A sub-tab that exists for this viewer (Manage falls back to Matchup for non-commissioners). */
+export function coerceLeagueSubTab(tab: LeagueSubTab, showManage: boolean): LeagueSubTab {
+  return leagueSubTabs(showManage).some((t) => t.id === tab) ? tab : "matchup";
 }

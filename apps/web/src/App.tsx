@@ -6,7 +6,6 @@ import type {
 } from "@fantasy-fitness/scoring-engine";
 import { onAuthStateChanged } from "firebase/auth";
 import {
-  Award,
   Check,
   Copy,
   LogIn,
@@ -20,22 +19,21 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AllyAndSyncView } from "./components/AllyAndSyncView.js";
+import { AllyPickView } from "./components/AllyPickView.js";
+import { LeagueDetailView, type LeagueRole } from "./components/LeagueDetailView.js";
+import { LeagueManagePanel } from "./components/LeagueManagePanel.js";
 import { LeaguesView } from "./components/LeaguesView.js";
 import { LoginView } from "./components/LoginView.js";
 import { MatchupView } from "./components/MatchupView.js";
 import { MobileAppCallout } from "./components/MobileAppCallout.js";
 import { PrivacyModal } from "./components/PrivacyModal.js";
-import { ScoreboardTicker } from "./components/ScoreboardTicker.js";
 import { type ProfileSaveResult, SettingsView } from "./components/SettingsView.js";
 import { StandingsView } from "./components/StandingsView.js";
 import { SyncOnboardingView } from "./components/SyncOnboardingView.js";
 import {
   ApiClientError,
-  blockUser,
   createPrivateLeague,
   deleteLeague,
-  deleteLeagueMessage,
   deleteMyAccount,
   dropLeagueMember,
   fetchIrPreview,
@@ -50,21 +48,17 @@ import {
   leaveLeague,
   listBlockedUsers,
   listInvites,
-  listLeagueMessages,
   listMyLeagues,
   listSyncTokens,
   lockLeagueSchedule,
   mintInvite,
-  postLeagueMessage,
   postMockWatchSync,
   previewLeagueInvite,
   publishNextRuleset,
   purgeAllMyHealthData,
-  reportLeagueMessage,
   revokeInvite,
   revokeSyncToken,
   saveAllyPick,
-  toggleLeagueMessageReaction,
   triggerIrPass,
   unblockUser,
   updateLeagueSettings,
@@ -74,18 +68,14 @@ import {
   applyDemoIrPass,
   DEMO_USER_ID,
   type DemoState,
-  deleteDemoMessage,
   getDemoIrPreview,
   getDemoLeagueDetail,
   getDemoMatchups,
-  getDemoMessages,
   getDemoStandings,
   loadDemoState,
-  postDemoMessage,
   publishDemoRuleset,
   resetDemoState,
   saveDemoAllyPick,
-  toggleDemoMessageReaction,
 } from "./lib/demo-engine.js";
 import {
   type AuthSession,
@@ -102,6 +92,7 @@ import {
   readLastLeague,
   writeLastLeague,
 } from "./lib/last-league.js";
+import { findMyRank, getLeagueWeekStatus, runWithConcurrency } from "./lib/league-card.js";
 import { setMockWatchHandler } from "./lib/mock-watch.js";
 import {
   buildJoinShareUrl,
@@ -111,7 +102,6 @@ import {
   isDemoHostLocation,
   isInAppWebView,
   runWithFreshToken as runWithFreshTokenHelper,
-  shouldAutoEnterLeague,
 } from "./lib/mvp-helpers.js";
 import {
   checkNativeHealthAvailability,
@@ -133,23 +123,25 @@ import {
   type WatchBrandId,
 } from "./lib/native-platform.js";
 import {
+  coerceLeagueSubTab,
   coerceTab,
   computeVisibleTabs,
+  type LeagueSubTab,
   landingTab,
   type NavInput,
   type NavMode,
 } from "./lib/navigation.js";
+import { useThemePreference } from "./lib/theme.js";
 import type {
-  AllowedMessageReaction,
   AppTab,
   BlockedUserRecord,
   InvitePreviewResponse,
   InviteSummary,
   IrPreviewResponse,
   LeagueDetailResponse,
-  LeagueMessageRecord,
   LeagueRecord,
   MatchupsResponse,
+  NotificationPrefs,
   PersonalSnapshotEntry,
   PersonalWorkoutEntry,
   PublicServerConfig,
@@ -262,24 +254,16 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     { isNative: isNativeOverride ?? isNativeApp() },
   );
   const isWebViewer = !isNative && !isDemoHost;
-  const [activeTab, setActiveTab] = useState<AppTab>(() => {
-    if (typeof window === "undefined") {
-      return isNative ? "leagues" : "matchup";
-    }
-    const fromUrl = extractTabFromSearch(window.location.search);
-    if (fromUrl) {
-      return fromUrl;
-    }
-    if (
-      !isNative ||
-      isDemoHostLocation(window.location.hostname, window.location.search, undefined, {
-        isNative: isNativeOverride ?? isNativeApp(),
-      })
-    ) {
-      return "matchup";
-    }
-    return "leagues";
-  });
+  // Two primary tabs (Leagues · Settings). App open always lands on the Leagues list; old
+  // ?tab=matchup|standings|ally-sync deep links coerce to Leagues (docs/specs/league-page-two-tabs.md).
+  const [activeTab, setActiveTab] = useState<AppTab>(() =>
+    typeof window !== "undefined" && extractTabFromSearch(window.location.search) === "settings"
+      ? "settings"
+      : "leagues",
+  );
+  /** League whose page is open under the Leagues tab (null = the Leagues list). */
+  const [openLeagueId, setOpenLeagueId] = useState<string | null>(null);
+  const [leagueSubTab, setLeagueSubTab] = useState<LeagueSubTab>("matchup");
   const [authSettled, setAuthSettled] = useState<boolean>(false);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [demoState, setDemoState] = useState<DemoState>(() => loadDemoState());
@@ -305,11 +289,19 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [liveMatchups, setLiveMatchups] = useState<MatchupsResponse | null>(null);
   const [liveStandings, setLiveStandings] = useState<StandingsResponse | null>(null);
   const [liveInvites, setLiveInvites] = useState<InviteSummary[]>([]);
-  const [liveChatMessages, setLiveChatMessages] = useState<LeagueMessageRecord[]>([]);
   const [blockedUsers, setBlockedUsers] = useState<BlockedUserRecord[]>([]);
   const [myProfile, setMyProfile] = useState<UserProfileRecord | null>(null);
-  const [chatLoading, setChatLoading] = useState<boolean>(false);
-  const [chatWeekFilter, setChatWeekFilter] = useState<"week" | "all">("week");
+  // Settings → Appearance: per-device theme, applied to <html data-theme>.
+  const [themePreference, setThemePreference] = useThemePreference();
+  // Your rank per league for the Leagues list stat cards (fetched lazily, cached per session).
+  const [leagueRanks, setLeagueRanks] = useState<{
+    uid: string | null;
+    ranks: Record<string, number | null>;
+  }>({ uid: null, ranks: {} });
+  const rankRequestedRef = useRef<{ uid: string | null; ids: Set<string> }>({
+    uid: null,
+    ids: new Set(),
+  });
   const [liveAllyPicks, setLiveAllyPicks] = useState<
     Record<string, { targetUserId: string; metricCategory: MetricCategory }>
   >({});
@@ -324,7 +316,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [invitePreview, setInvitePreview] = useState<InvitePreviewResponse | null>(null);
   const [invitePreviewLoading, setInvitePreviewLoading] = useState<boolean>(false);
   const [pendingJoinTeamName, setPendingJoinTeamName] = useState<string>("");
-  const [launchpadJoinCode, setLaunchpadJoinCode] = useState<string>("");
   const [privacyModalOpen, setPrivacyModalOpen] = useState<boolean>(false);
   const [webViewCopied, setWebViewCopied] = useState<boolean>(false);
   const [watchBannerDismissed, setWatchBannerDismissed] = useState<boolean>(false);
@@ -352,16 +343,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   sessionRef.current = session;
   const includeProvisionalRef = useRef<boolean>(includeProvisional);
   includeProvisionalRef.current = includeProvisional;
-  const isDemoHostRef = useRef<boolean>(isDemoHost);
-  isDemoHostRef.current = isDemoHost;
-  // URL the app was opened with; used once to send signed-in members from the bare root
-  // (e.g. the marketing site's "Log in" button) straight into their league.
-  const initialLandingRef = useRef<{ pathname: string; search: string } | null>(
-    typeof window !== "undefined"
-      ? { pathname: window.location.pathname, search: window.location.search }
-      : null,
-  );
-  const autoEnterLeagueHandledRef = useRef<boolean>(false);
   const mainRef = useRef<HTMLElement>(null);
   const lastFocusedTabRef = useRef<AppTab>(activeTab);
   const nativeSyncEpochRef = useRef<number>(0);
@@ -429,20 +410,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     };
   }, []);
 
-  useEffect(() => {
-    if (
-      serverConfig?.hostMode === "demo" &&
-      typeof window !== "undefined" &&
-      !extractTabFromSearch(window.location.search) &&
-      activeTab === "leagues" &&
-      !session
-    ) {
-      setActiveTab("matchup");
-    }
-  }, [serverConfig?.hostMode, activeTab, session]);
-
-  // League-aware navigation: a hidden tab can never stay active (deep links, leaving the last
-  // league, account switch, demo web "settings" -> "ally-sync"). Primitive deps only.
+  // Two-tab navigation: a hidden tab can never stay active (legacy deep links such as
+  // ?tab=matchup coerce to Leagues). Primitive deps only.
   const navMode: NavMode = isDemoHost ? "demo-host" : isWebViewer ? "web-viewer" : "app";
   const navSignedIn = session !== null;
   const navLeagueCount = liveLeagues.length;
@@ -533,24 +502,13 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     [],
   );
 
-  const loadLeagueChat = useCallback(async (token: string, leagueId: string) => {
-    setChatLoading(true);
+  // Muted managers (Settings) still load with the workspace; league chat was removed from the UI.
+  const loadBlockedUsers = useCallback(async (token: string) => {
     try {
-      const [res, blockedRes] = await Promise.all([
-        listLeagueMessages(token, leagueId, { limit: 60 }),
-        listBlockedUsers(token).catch(() => null),
-      ]);
-      const ordered = [...res.messages].sort((a, b) =>
-        a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0,
-      );
-      setLiveChatMessages(ordered);
-      if (blockedRes !== null) {
-        setBlockedUsers(blockedRes.blockedUsers);
-      }
+      const res = await listBlockedUsers(token);
+      setBlockedUsers(res.blockedUsers);
     } catch {
-      setLiveChatMessages([]);
-    } finally {
-      setChatLoading(false);
+      // Muted list is optional; keep the last known list.
     }
   }, []);
 
@@ -587,7 +545,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         setLiveMatchups(null);
         setLiveStandings(null);
         setLiveInvites([]);
-        setLiveChatMessages([]);
         setActiveLeagueId("lg_demo");
         await runWithFreshToken(currentSession, (tok) =>
           loadPersonalMetricsWindow(tok, fallbackTz),
@@ -625,7 +582,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
               ? fetchWeekMatchups(tok, chosenId, openWk)
               : Promise.resolve(null),
             loadPersonalMetricsWindow(tok, mySyncTimeZone),
-            loadLeagueChat(tok, chosenId),
+            loadBlockedUsers(tok),
           ]),
       );
       if (sessionRef.current?.uid !== currentSession.uid) {
@@ -649,7 +606,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       }
       return leaguesRes.leagues;
     },
-    [recordMatchupPick, loadPersonalMetricsWindow, loadLeagueChat],
+    [recordMatchupPick, loadPersonalMetricsWindow, loadBlockedUsers],
   );
 
   const sessionUid = session?.uid ?? null;
@@ -675,8 +632,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setLiveMatchups(null);
       setLiveStandings(null);
       setLiveInvites([]);
-      setLiveChatMessages([]);
-      setChatLoading(false);
+      setOpenLeagueId(null);
       setLiveAllyPicks({});
       setPersonalMetrics([]);
       setPersonalWorkouts([]);
@@ -706,23 +662,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     setWorkspaceError(null);
     setWorkspaceLoading(true);
     void refreshLiveWorkspace(sessionRef.current)
-      .then((leagues) => {
-        if (autoEnterLeagueHandledRef.current || leagues === null) {
-          return;
-        }
-        autoEnterLeagueHandledRef.current = true;
-        const landing = initialLandingRef.current;
-        if (
-          landing &&
-          shouldAutoEnterLeague({
-            ...landing,
-            isDemoHost: isDemoHostRef.current,
-            leagueCount: leagues.length,
-          })
-        ) {
-          setActiveTab((prev) => (prev === "leagues" ? "matchup" : prev));
-        }
-      })
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : "Failed to load leagues.";
         setWorkspaceError(msg);
@@ -981,7 +920,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         }
         const targetTab = extractTabFromSearch(parsed.search);
         if (targetTab) {
+          // Legacy matchup / standings / ally-sync links are coerced to the Leagues list.
           setActiveTab(targetTab);
+          setOpenLeagueId(null);
         }
       } catch {
         // Ignore malformed deep-link URLs.
@@ -1403,16 +1344,15 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setWorkspaceError(null);
       setActiveLeagueId("lg_demo");
       setSelectedWeek(3);
-      setActiveTab(isDemoHost ? "matchup" : "leagues");
+      setActiveTab("leagues");
+      setOpenLeagueId(null);
       setLiveAllyPicks({});
       setFreshInviteCode(null);
       setAwaitingOnboardingContinue(false);
       setPullCheckResult({ lastPullNoData: false, lastPullError: null });
       prevVerifiedRef.current = null;
       coldLaunchSyncAttemptedRef.current = null;
-      autoEnterLeagueHandledRef.current = false;
       setPendingJoinTeamName("");
-      setLaunchpadJoinCode("");
       dismissPendingInvite();
       setBannerSuccess(
         isDemoHost ? "Signed out. Switched back to Interactive Demo Mode." : "Signed out.",
@@ -1523,6 +1463,38 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
+  /** Bottom / desktop nav: tapping Leagues while already on it pops back to the list. */
+  function handleSelectPrimaryTab(tab: AppTab) {
+    if (tab === "leagues" && activeTab === "leagues") {
+      closeLeaguePage();
+    }
+    setActiveTab(tab);
+  }
+
+  /** Shows the league page for `leagueId` (Matchup sub-tab) under the Leagues tab. */
+  function openLeaguePage(leagueId: string) {
+    setActiveTab("leagues");
+    setOpenLeagueId(leagueId);
+    setLeagueSubTab("matchup");
+  }
+
+  /** Leagues list card tap: open the page and load that league if it is not already loaded. */
+  function handleOpenLeague(leagueId: string) {
+    openLeaguePage(leagueId);
+    const loaded =
+      leagueId === "lg_demo"
+        ? activeLeagueId === "lg_demo"
+        : isLiveAuthenticated && liveDetail?.league.leagueId === leagueId;
+    if (!loaded || (leagueId === "lg_demo" && session !== null && !demoOptIn)) {
+      void handleSelectLeague(leagueId);
+    }
+  }
+
+  function closeLeaguePage() {
+    setOpenLeagueId(null);
+    setLeagueSubTab("matchup");
+  }
+
   async function handleSelectLeague(leagueId: string) {
     clearAlerts();
     setFreshInviteCode(null);
@@ -1567,7 +1539,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       const created = await runWithFreshToken(session, (tok) => createPrivateLeague(tok, payload));
       setDemoOptIn(false);
       await refreshLiveWorkspace(session, created.league.leagueId, 1, includeProvisional);
-      setActiveTab("matchup");
+      openLeaguePage(created.league.leagueId);
       setBannerSuccess(`Created private league "${created.league.name}".`);
       return true;
     } catch (err) {
@@ -1630,7 +1602,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         dismissPendingInvite();
       }
       await refreshLiveWorkspace(session, joined.league.leagueId, undefined, includeProvisional);
-      setActiveTab("matchup");
+      openLeaguePage(joined.league.leagueId);
       setBannerSuccess(`Joined "${joined.league.name}".`);
       return true;
     } catch (err) {
@@ -1684,6 +1656,24 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       return { ok: false, lockedLeagueNames: [] };
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleSaveNotifications(patch: Partial<NotificationPrefs>): Promise<boolean> {
+    if (!session) {
+      return false;
+    }
+    try {
+      const res = await runWithFreshToken(session, (tok) =>
+        updateMyProfile(tok, { notifications: patch }),
+      );
+      setMyProfile(res.profile);
+      return true;
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : "Couldn't save your notification settings.",
+      );
+      return false;
     }
   }
 
@@ -1795,13 +1785,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setFreshInviteCode(null);
       setDemoOptIn(false);
       clearLastLeague(session.uid);
-      const remaining = await refreshLiveWorkspace(
-        session,
-        undefined,
-        undefined,
-        includeProvisional,
-      );
-      setActiveTab((remaining?.length ?? 0) > 0 ? "matchup" : "leagues");
+      await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
+      setActiveTab("leagues");
+      setOpenLeagueId(null);
       setBannerSuccess("Left league.");
       return true;
     } catch (err) {
@@ -1824,13 +1810,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setFreshInviteCode(null);
       setDemoOptIn(false);
       clearLastLeague(session.uid);
-      const remaining = await refreshLiveWorkspace(
-        session,
-        undefined,
-        undefined,
-        includeProvisional,
-      );
-      setActiveTab((remaining?.length ?? 0) > 0 ? "matchup" : "leagues");
+      await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
+      setActiveTab("leagues");
+      setOpenLeagueId(null);
       setBannerSuccess("Deleted league permanently.");
       return true;
     } catch (err) {
@@ -1909,128 +1891,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     return getDemoIrPreview(demoState, weekNumber);
   }
 
-  function handleRefreshChat() {
-    if (!isLiveAuthenticated || !session) {
-      return;
-    }
-    void session
-      .getToken()
-      .then((token) => loadLeagueChat(token, activeLeagueId))
-      .catch(() => undefined);
-  }
-
-  async function handlePostChatMessage(body: string, weekNumber?: number): Promise<boolean> {
-    clearAlerts();
-    setBusy(true);
-    try {
-      if (isLiveAuthenticated && session) {
-        const token = await session.getToken();
-        const res = await postLeagueMessage(token, activeLeagueId, {
-          body,
-          ...(weekNumber !== undefined ? { weekNumber } : {}),
-        });
-        setLiveChatMessages((prev) => [
-          res.message,
-          ...prev.filter((m) => m.messageId !== res.message.messageId),
-        ]);
-      } else {
-        setDemoState(postDemoMessage(demoState, body, weekNumber));
-      }
-      return true;
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Could not post Locker Room message.");
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleToggleChatReaction(
-    messageId: string,
-    emoji: AllowedMessageReaction,
-  ): Promise<void> {
-    clearAlerts();
-    setBusy(true);
-    try {
-      if (isLiveAuthenticated && session) {
-        const token = await session.getToken();
-        const res = await toggleLeagueMessageReaction(token, activeLeagueId, messageId, emoji);
-        setLiveChatMessages((prev) =>
-          prev.map((m) => (m.messageId === messageId ? res.message : m)),
-        );
-      } else {
-        setDemoState(toggleDemoMessageReaction(demoState, messageId, emoji));
-      }
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Could not update reaction.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDeleteChatMessage(messageId: string): Promise<void> {
-    clearAlerts();
-    setBusy(true);
-    try {
-      if (isLiveAuthenticated && session) {
-        const token = await session.getToken();
-        await deleteLeagueMessage(token, activeLeagueId, messageId);
-        setLiveChatMessages((prev) => prev.filter((m) => m.messageId !== messageId));
-      } else {
-        setDemoState(deleteDemoMessage(demoState, messageId));
-      }
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Could not delete message.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleReportChatMessage(messageId: string): Promise<boolean> {
-    clearAlerts();
-    setBusy(true);
-    try {
-      if (isLiveAuthenticated && session) {
-        const token = await session.getToken();
-        await reportLeagueMessage(token, activeLeagueId, messageId);
-        setLiveChatMessages((prev) => prev.filter((m) => m.messageId !== messageId));
-      }
-      setBannerSuccess("Message reported and hidden from your feed.");
-      return true;
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Could not report message.");
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleMuteChatAuthor(authorUid: string, authorName: string): Promise<void> {
-    clearAlerts();
-    setBusy(true);
-    try {
-      if (isLiveAuthenticated && session) {
-        const token = await session.getToken();
-        const res = await blockUser(token, authorUid, authorName);
-        setBlockedUsers((prev) => [
-          res.blockedUser,
-          ...prev.filter((u) => u.blockedUid !== authorUid),
-        ]);
-        setLiveChatMessages((prev) => prev.filter((m) => m.authorUid !== authorUid));
-      } else {
-        setBlockedUsers((prev) => [
-          { blockedUid: authorUid, displayName: authorName, blockedAt: new Date().toISOString() },
-          ...prev.filter((u) => u.blockedUid !== authorUid),
-        ]);
-      }
-      setBannerSuccess(`Muted ${authorName}. Manage muted managers in Settings.`);
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Could not mute manager.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleUnmuteUser(blockedUid: string): Promise<void> {
     clearAlerts();
     setBusy(true);
@@ -2038,7 +1898,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       if (isLiveAuthenticated && session) {
         const token = await session.getToken();
         await unblockUser(token, blockedUid);
-        await loadLeagueChat(token, activeLeagueId);
       }
       setBlockedUsers((prev) => prev.filter((u) => u.blockedUid !== blockedUid));
       setBannerSuccess("Manager unmuted.");
@@ -2075,7 +1934,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setLiveStandings(null);
       setLiveInvites([]);
       setLiveAllyPicks({});
-      setLiveChatMessages([]);
+      setOpenLeagueId(null);
       setSyncStatus(null);
       setWorkspaceError(null);
       setActiveLeagueId("lg_demo");
@@ -2357,6 +2216,89 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     workspaceLoading: navLoading,
   };
   const visibleTabs = computeVisibleTabs(navInput);
+
+  // League page (under the Leagues tab): the league tapped on the list, once it is loaded.
+  const leaguePageLeague =
+    activeTab === "leagues" && openLeagueId
+      ? (effectiveLeagues.find((lg) => lg.leagueId === openLeagueId) ?? null)
+      : null;
+  const showingLeaguesList = activeTab === "leagues" && leaguePageLeague === null;
+
+  useEffect(() => {
+    const currentSession = sessionRef.current;
+    if (!showingLeaguesList || !sessionUid || !currentSession) {
+      return;
+    }
+    if (rankRequestedRef.current.uid !== sessionUid) {
+      // New session: forget what the previous account requested.
+      rankRequestedRef.current = { uid: sessionUid, ids: new Set() };
+    }
+    const requested = rankRequestedRef.current.ids;
+    const pending = liveLeagues.filter(
+      (lg) =>
+        !lg.isDemo && !requested.has(lg.leagueId) && getLeagueWeekStatus(lg).kind !== "preseason",
+    );
+    if (pending.length === 0) {
+      return;
+    }
+    for (const lg of pending) {
+      requested.add(lg.leagueId);
+    }
+    void runWithConcurrency(pending, 2, async (lg) => {
+      let rank: number | null = null;
+      try {
+        const st = await runWithFreshToken(currentSession, (tok) =>
+          fetchStandings(tok, lg.leagueId, false),
+        );
+        rank = findMyRank(st, sessionUid);
+      } catch {
+        rank = null;
+      }
+      if (sessionRef.current?.uid === sessionUid) {
+        setLeagueRanks((prev) => ({
+          uid: sessionUid,
+          ranks: { ...(prev.uid === sessionUid ? prev.ranks : {}), [lg.leagueId]: rank },
+        }));
+      }
+    });
+  }, [showingLeaguesList, sessionUid, liveLeagues]);
+
+  const sessionRanks = leagueRanks.uid === sessionUid ? leagueRanks.ranks : {};
+  const cardRanks: Record<string, number | null> = isDemoHost
+    ? {
+        ...sessionRanks,
+        [demoDetail.league.leagueId]: findMyRank(getDemoStandings(demoState, false), DEMO_USER_ID),
+      }
+    : sessionRanks;
+
+  const leaguePageReady =
+    leaguePageLeague !== null &&
+    effectiveDetail.league.leagueId === leaguePageLeague.leagueId &&
+    (isDemoHost || hasProdLeague);
+  const leaguePageRole: LeagueRole = leaguePageLeague?.isDemo
+    ? "demo"
+    : leaguePageLeague?.commissionerUid === currentUserId
+      ? "commissioner"
+      : "manager";
+  const showManageTab = leaguePageRole === "commissioner" && session !== null && !isWebViewer;
+  const activeLeagueSubTab = coerceLeagueSubTab(leagueSubTab, showManageTab);
+  const leagueManageProps = {
+    detail: effectiveDetail,
+    invites: liveInvites,
+    freshInviteCode,
+    currentUserId,
+    isDemoSession: !session,
+    onMintInvite: handleMintInvite,
+    onRevokeInvite: handleRevokeInvite,
+    onPublishRuleset: handlePublishRuleset,
+    onUpdateLeagueSettings: handleUpdateLeagueSettings,
+    onDropMember: handleDropMember,
+    onLockSchedule: handleLockSchedule,
+    onLeaveLeague: handleLeaveLeague,
+    onDeleteLeague: handleDeleteLeague,
+    busy,
+    readOnlyViewer: isWebViewer,
+  };
   // Sign Out lives in Settings; only surfaces without a Settings tab (demo web) keep it in the header.
   const showHeaderSignOut = !visibleTabs.some((t) => t.id === "settings");
 
@@ -2372,12 +2314,11 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           ? isWebViewer
             ? "Setup on Mobile"
             : "Verify Data Sync"
-          : isProdApp
-            ? (liveDetail?.league.name ??
-              (liveLeagues.length > 0 ? "Loading league..." : "My Leagues"))
-            : isDemoHost && showZeroLeagueLaunchpad
-              ? "No league joined yet"
-              : effectiveDetail.league.name;
+          : leaguePageLeague
+            ? leaguePageLeague.name
+            : activeTab === "settings"
+              ? "Settings"
+              : "My Leagues";
 
   const privacyModalElement = (
     <PrivacyModal
@@ -2627,7 +2568,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                 type="button"
                 className="nav-tab"
                 aria-current={activeTab === t.id ? "page" : undefined}
-                onClick={() => setActiveTab(t.id)}
+                onClick={() => handleSelectPrimaryTab(t.id)}
               >
                 {t.label}
               </button>
@@ -2705,10 +2646,11 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                 onClick={() => {
                   const firstLive = liveLeagues[0];
                   if (firstLive) {
-                    void handleSelectLeague(firstLive.leagueId);
+                    handleOpenLeague(firstLive.leagueId);
                   } else {
                     setDemoOptIn(false);
-                    setActiveTab("matchup");
+                    setActiveTab("leagues");
+                    closeLeaguePage();
                   }
                 }}
               >
@@ -2717,30 +2659,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             ) : null}
           </div>
         </div>
-      ) : null}
-
-      {isDemoHost ? (
-        !showZeroLeagueLaunchpad ? (
-          <ScoreboardTicker
-            selectedWeek={selectedWeek}
-            totalWeeks={effectiveDetail.league.totalWeeks}
-            matchupsData={effectiveMatchups}
-            memberProfiles={effectiveDetail.league.memberProfiles}
-            currentUserId={currentUserId}
-            onSelectWeek={(w) => void handleSelectWeek(w)}
-            onJumpToMatchup={() => setActiveTab("matchup")}
-          />
-        ) : null
-      ) : hasProdLeague && liveDetail && liveMatchups && activeTab !== "settings" ? (
-        <ScoreboardTicker
-          selectedWeek={selectedWeek}
-          totalWeeks={liveDetail.league.totalWeeks}
-          matchupsData={liveMatchups}
-          memberProfiles={liveDetail.league.memberProfiles}
-          currentUserId={currentUserId}
-          onSelectWeek={(w) => void handleSelectWeek(w)}
-          onJumpToMatchup={() => setActiveTab("matchup")}
-        />
       ) : null}
 
       <main id="main-content" ref={mainRef} tabIndex={-1} className="main-container">
@@ -2952,382 +2870,227 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
           </div>
         ) : null}
 
-        {isDemoHost &&
-        showZeroLeagueLaunchpad &&
-        (activeTab === "matchup" || activeTab === "standings") ? (
-          <section className="launchpad-wrap" aria-label="League onboarding launchpad">
-            <div className="module">
-              <div className="module-bar">
-                <h2 className="module-bar-title">
-                  <Trophy size={16} aria-hidden="true" />
-                  <span>Welcome, {session?.displayName ?? "Manager"} — Season Launchpad</span>
-                </h2>
-              </div>
-              <div className="module-body">
-                <div className="grid-2">
-                  <div className="launchpad-panel">
-                    <h3>Create a Private League</h3>
-                    <p className="muted small" style={{ margin: 0 }}>
-                      Configure your Monday kickoff, 16-week schedule, timezone, and private invite
-                      links for your friends.
-                    </p>
-                    <div>
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        onClick={() => setActiveTab("leagues")}
-                      >
-                        Configure New League
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="launchpad-panel join-panel">
-                    <h3>Join with an Invite Code</h3>
-                    <p className="muted small" style={{ margin: 0 }}>
-                      Already got a commissioner link or code? Paste it below to jump straight onto
-                      the roster.
-                    </p>
-                    <form
-                      style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!launchpadJoinCode.trim()) return;
-                        void handleJoinByCode(launchpadJoinCode.trim()).then((ok) => {
-                          if (ok) setLaunchpadJoinCode("");
-                        });
-                      }}
-                    >
-                      <div className="field-group" style={{ flex: "1 1 180px" }}>
-                        <label htmlFor="launchpad-join-code" className="field-label">
-                          Invite code
-                        </label>
-                        <input
-                          id="launchpad-join-code"
-                          type="text"
-                          className="input"
-                          value={launchpadJoinCode}
-                          onChange={(e) => setLaunchpadJoinCode(e.target.value)}
-                          placeholder="ff_inv_..."
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        className="btn btn-turf"
-                        disabled={busy || !launchpadJoinCode.trim()}
-                      >
-                        Join League
-                      </button>
-                    </form>
-                  </div>
-                </div>
-              </div>
-              <div className="launchpad-sandbox-bar">
-                <span className="muted small">
-                  Connect your Apple Watch, Garmin, Pixel Watch, or WHOOP now — or explore the
-                  interactive sandbox first.
-                </span>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setActiveTab("ally-sync")}
-                  >
-                    <Watch size={14} aria-hidden="true" />
-                    Set Up Watch Sync
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-dark btn-sm"
-                    onClick={() => {
-                      setDemoOptIn(true);
-                      setActiveLeagueId("lg_demo");
-                      setSelectedWeek(3);
-                    }}
-                  >
-                    Try 16-Week Demo Sandbox
-                  </button>
-                </div>
+        {activeTab === "leagues" && !leaguePageLeague && showZeroLeagueLaunchpad ? (
+          <section className="module" aria-label="League onboarding launchpad">
+            <div className="module-bar">
+              <h2 className="module-bar-title">
+                <Trophy size={16} aria-hidden="true" />
+                <span>Welcome, {session?.displayName ?? "Manager"} — Season Launchpad</span>
+              </h2>
+            </div>
+            <div className="launchpad-sandbox-bar">
+              <span className="muted small">
+                Join or create a league below. Connect your Apple Watch, Garmin, Pixel Watch, or
+                WHOOP now — or explore the interactive sandbox first.
+              </span>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setActiveTab("settings")}
+                >
+                  <Watch size={14} aria-hidden="true" />
+                  Set Up Watch Sync
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-dark btn-sm"
+                  onClick={() => handleOpenLeague("lg_demo")}
+                >
+                  Try 16-Week Demo Sandbox
+                </button>
               </div>
             </div>
           </section>
         ) : null}
 
-        {isDemoHost &&
-        activeTab === "matchup" &&
-        !showZeroLeagueLaunchpad &&
-        session !== null &&
-        !workspaceLoading &&
-        !watchBannerDismissed &&
-        !(
-          nativeWatchState.connected ||
-          personalMetrics.some(
-            (m) =>
-              m.provenance === "watch" || m.provenance === "shortcut" || m.provenance === "oauth",
-          )
-        ) ? (
-          <aside className="watch-nudge-banner" aria-label="Connect your watch">
-            <div className="watch-nudge-lead">
-              <Watch size={16} color="var(--navy)" aria-hidden="true" />
-              <div className="watch-nudge-copy">
-                <strong className="watch-nudge-title">Connect Your Watch (30 sec)</strong>
-                <span className="watch-nudge-sub">
-                  Apple Watch, Garmin, Pixel Watch, or WHOOP — automatic daily points.
-                </span>
-              </div>
-            </div>
-            <div className="watch-nudge-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm watch-nudge-cta"
-                onClick={() => setActiveTab("ally-sync")}
-              >
-                Connect Watch
-              </button>
-              <button
-                type="button"
-                className="watch-nudge-dismiss"
-                aria-label="Dismiss connect watch banner"
-                onClick={handleDismissWatchBanner}
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-          </aside>
-        ) : null}
-
-        {isProdApp &&
-        !hasProdLeague &&
-        (activeTab === "matchup" || activeTab === "standings" || activeTab === "ally-sync") ? (
-          liveLeagues.length > 0 && (workspaceLoading || busy) ? (
-            <section
-              className="module"
-              role="status"
-              aria-live="polite"
-              aria-busy="true"
-              aria-label="Loading active league"
-            >
-              <div className="module-bar">
-                <h2 className="module-bar-title">
-                  <Trophy size={16} aria-hidden="true" />
-                  <span>Loading Active League</span>
-                </h2>
-              </div>
-              <div className="module-body">
-                <p className="muted small" style={{ margin: 0 }}>
-                  Fetching your league schedule, matchups, and standings...
-                </p>
-              </div>
-            </section>
-          ) : liveLeagues.length > 0 ? (
-            <section className="module" aria-label="Could not load active league">
-              <div className="module-bar">
-                <h2 className="module-bar-title">
-                  <Trophy size={16} aria-hidden="true" />
-                  <span>Could Not Load Active League</span>
-                </h2>
-              </div>
-              <div className="module-body">
-                <p className="muted small" style={{ margin: "0 0 12px" }}>
-                  {bannerError
-                    ? "We couldn't load details for this league right now. Retry below or pick another league."
-                    : (workspaceError ?? "We couldn't load details for this league right now.")}
-                </p>
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => {
-                      const targetId = liveLeagues.some((lg) => lg.leagueId === activeLeagueId)
-                        ? activeLeagueId
-                        : (liveLeagues[0]?.leagueId ?? "");
-                      if (targetId) {
-                        void handleSelectLeague(targetId);
-                      }
-                    }}
-                  >
-                    Retry Loading League
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setActiveTab("leagues")}
-                  >
-                    Go to My Leagues
-                  </button>
-                </div>
-              </div>
-            </section>
-          ) : isWebViewer ? (
-            <section className="module" aria-label="No league joined yet">
-              <div className="module-bar">
-                <h2 className="module-bar-title">
-                  <Trophy size={16} aria-hidden="true" />
-                  <span>No League Joined Yet</span>
-                </h2>
-                <span className="stamp stamp-navy">WEB VIEWER</span>
-              </div>
-              <div className="module-body">
-                <MobileAppCallout
-                  heading="Create or Join a League in the Mobile App"
-                  body="Your watch is verified! Open the Fantasy Fitness iOS or Android app to create a private league or paste an invite code. Once joined, your live matchups and standings appear here automatically."
-                  mobileApps={serverConfig?.features.mobileApps}
-                  pendingJoinCode={pendingJoinCode}
-                />
-              </div>
-            </section>
-          ) : (
-            <section className="module" aria-label="No league selected">
-              <div className="module-bar">
-                <h2 className="module-bar-title">
-                  <Trophy size={16} aria-hidden="true" />
-                  <span>No League Selected Yet</span>
-                </h2>
-              </div>
-              <div className="module-body">
-                <p className="muted small" style={{ margin: "0 0 12px" }}>
-                  Create a new private league or join one with an invite code in{" "}
-                  <strong>My Leagues</strong> to view matchups, standings, and Ally Flex picks.
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => setActiveTab("leagues")}
+        {activeTab === "leagues" && leaguePageLeague ? (
+          <LeagueDetailView
+            leagueName={leaguePageLeague.name}
+            role={leaguePageRole}
+            showManage={showManageTab}
+            activeSubTab={activeLeagueSubTab}
+            onSelectSubTab={setLeagueSubTab}
+            onBack={closeLeaguePage}
+          >
+            {!leaguePageReady ? (
+              workspaceLoading || busy ? (
+                <section
+                  className="module"
+                  role="status"
+                  aria-live="polite"
+                  aria-busy="true"
+                  aria-label="Loading league"
                 >
-                  Go to My Leagues
-                </button>
-              </div>
-            </section>
-          )
-        ) : null}
-
-        {activeTab === "matchup" &&
-        ((isDemoHost && !showZeroLeagueLaunchpad) || (isProdApp && hasProdLeague)) ? (
-          <MatchupView
-            detail={effectiveDetail}
-            matchupsData={effectiveMatchups}
-            standingsData={effectiveStandings}
-            selectedWeek={selectedWeek}
-            onSelectWeek={(w) => void handleSelectWeek(w)}
-            currentUserId={currentUserId}
-            isDemoSession={!isLiveAuthenticated}
-            freshInviteCode={freshInviteCode}
-            inviteCount={liveInvites.filter((inv) => !inv.revokedAt).length}
-            onLoadIrPreview={handleLoadIrPreview}
-            onTriggerIrPass={handleTriggerIrPass}
-            onJumpToAllyTab={() => setActiveTab("ally-sync")}
-            onJumpToLeaguesTab={() => setActiveTab("leagues")}
-            onJumpToSettingsTab={() => setActiveTab("settings")}
-            onMintAndCopyInvite={handleMintAndCopyInvite}
-            onLockSchedule={handleLockSchedule}
-            chatMessages={
-              isLiveAuthenticated
-                ? liveChatMessages
-                : getDemoMessages(demoState).filter(
-                    (m) => !blockedUsers.some((b) => b.blockedUid === m.authorUid),
+                  <div className="module-bar">
+                    <h2 className="module-bar-title">
+                      <Trophy size={16} aria-hidden="true" />
+                      <span>Loading League</span>
+                    </h2>
+                  </div>
+                  <div className="module-body">
+                    <p className="muted small" style={{ margin: 0 }}>
+                      Fetching this league&apos;s matchup, standings, and Ally pick...
+                    </p>
+                  </div>
+                </section>
+              ) : (
+                <section className="module" aria-label="Could not load league">
+                  <div className="module-bar">
+                    <h2 className="module-bar-title">
+                      <Trophy size={16} aria-hidden="true" />
+                      <span>Could Not Load League</span>
+                    </h2>
+                  </div>
+                  <div className="module-body">
+                    <p className="muted small" style={{ margin: "0 0 12px" }}>
+                      {bannerError
+                        ? "We couldn't load details for this league right now. Retry below or pick another league."
+                        : (workspaceError ?? "We couldn't load details for this league right now.")}
+                    </p>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => void handleSelectLeague(leaguePageLeague.leagueId)}
+                      >
+                        Retry Loading League
+                      </button>
+                      <button type="button" className="btn btn-secondary" onClick={closeLeaguePage}>
+                        Back to My Leagues
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )
+            ) : activeLeagueSubTab === "matchup" ? (
+              <>
+                {isDemoHost &&
+                session !== null &&
+                !workspaceLoading &&
+                !watchBannerDismissed &&
+                !(
+                  nativeWatchState.connected ||
+                  personalMetrics.some(
+                    (m) =>
+                      m.provenance === "watch" ||
+                      m.provenance === "shortcut" ||
+                      m.provenance === "oauth",
                   )
-            }
-            chatLoading={chatLoading}
-            chatWeekFilter={chatWeekFilter}
-            onChangeChatWeekFilter={setChatWeekFilter}
-            onRefreshChat={handleRefreshChat}
-            onPostChatMessage={handlePostChatMessage}
-            onToggleChatReaction={handleToggleChatReaction}
-            onDeleteChatMessage={handleDeleteChatMessage}
-            onReportChatMessage={handleReportChatMessage}
-            onMuteChatAuthor={handleMuteChatAuthor}
-            busy={busy}
-            readOnlyViewer={isWebViewer}
-            mobileApps={serverConfig?.features.mobileApps}
-          />
+                ) ? (
+                  <aside className="watch-nudge-banner" aria-label="Connect your watch">
+                    <div className="watch-nudge-lead">
+                      <Watch size={16} color="var(--navy)" aria-hidden="true" />
+                      <div className="watch-nudge-copy">
+                        <strong className="watch-nudge-title">Connect Your Watch (30 sec)</strong>
+                        <span className="watch-nudge-sub">
+                          Apple Watch, Garmin, Pixel Watch, or WHOOP — automatic daily points.
+                        </span>
+                      </div>
+                    </div>
+                    <div className="watch-nudge-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm watch-nudge-cta"
+                        onClick={() => setActiveTab("settings")}
+                      >
+                        Connect Watch
+                      </button>
+                      <button
+                        type="button"
+                        className="watch-nudge-dismiss"
+                        aria-label="Dismiss connect watch banner"
+                        onClick={handleDismissWatchBanner}
+                      >
+                        <X size={16} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </aside>
+                ) : null}
+                <MatchupView
+                  detail={effectiveDetail}
+                  matchupsData={effectiveMatchups}
+                  standingsData={effectiveStandings}
+                  selectedWeek={selectedWeek}
+                  onSelectWeek={(w) => void handleSelectWeek(w)}
+                  currentUserId={currentUserId}
+                  isDemoSession={!isLiveAuthenticated}
+                  freshInviteCode={freshInviteCode}
+                  inviteCount={liveInvites.filter((inv) => !inv.revokedAt).length}
+                  onLoadIrPreview={handleLoadIrPreview}
+                  onTriggerIrPass={handleTriggerIrPass}
+                  onJumpToAllyTab={() => setLeagueSubTab("ally")}
+                  onJumpToManage={showManageTab ? () => setLeagueSubTab("manage") : undefined}
+                  onJumpToSettingsTab={() => setActiveTab("settings")}
+                  onMintAndCopyInvite={handleMintAndCopyInvite}
+                  busy={busy}
+                  readOnlyViewer={isWebViewer}
+                  mobileApps={serverConfig?.features.mobileApps}
+                />
+              </>
+            ) : activeLeagueSubTab === "standings" ? (
+              <>
+                <StandingsView
+                  standingsData={effectiveStandings}
+                  includeProvisional={includeProvisional}
+                  onToggleProvisional={(next) => void handleToggleProvisional(next)}
+                  currentUserId={currentUserId}
+                  useLeagueMedian={effectiveDetail.league.useLeagueMedian}
+                  consolationBracketName={effectiveDetail.league.consolationBracketName}
+                />
+                {!showManageTab ? (
+                  <LeagueManagePanel
+                    key={`${sessionUid ?? "demo"}:${activeLeagueId}:info`}
+                    variant="details"
+                    {...leagueManageProps}
+                  />
+                ) : null}
+              </>
+            ) : activeLeagueSubTab === "ally" ? (
+              <AllyPickView
+                key={`${sessionUid ?? "demo"}:${activeLeagueId}`}
+                detail={effectiveDetail}
+                matchupsData={effectiveMatchups}
+                selectedWeek={selectedWeek}
+                currentUserId={currentUserId}
+                savedAllyPicksByWeek={savedAllyPicksByWeek}
+                playoffMatchups={effectiveStandings.playoffBracket?.matchups}
+                onLoadWeekPicks={handleLoadWeekPicks}
+                onSaveAllyPick={handleSaveAllyPick}
+                busy={busy}
+                readOnlyViewer={isWebViewer}
+              />
+            ) : (
+              <LeagueManagePanel
+                key={`${sessionUid ?? "demo"}:${activeLeagueId}:manage`}
+                variant="manage"
+                {...leagueManageProps}
+              />
+            )}
+          </LeagueDetailView>
         ) : null}
 
-        {activeTab === "ally-sync" && (isDemoHost || (isProdApp && hasProdLeague)) ? (
-          <AllyAndSyncView
-            key={`${sessionUid ?? "demo"}:${activeLeagueId}`}
-            detail={effectiveDetail}
-            matchupsData={effectiveMatchups}
-            selectedWeek={selectedWeek}
-            currentUserId={currentUserId}
-            isDemoSession={!session}
-            inZeroLeagueLaunchpad={showZeroLeagueLaunchpad}
-            showInlineSyncHub={isDemoHost}
-            savedAllyPicksByWeek={savedAllyPicksByWeek}
-            playoffMatchups={effectiveStandings.playoffBracket?.matchups}
-            onLoadWeekPicks={handleLoadWeekPicks}
-            syncStatus={syncStatus}
-            selectedBrand={selectedWatchBrand}
-            onSelectBrand={handleSelectWatchBrand}
-            lastPullNoData={pullCheckResult.lastPullNoData}
-            lastPullError={pullCheckResult.lastPullError}
-            mobileApps={serverConfig?.features.mobileApps}
-            nativeWatchState={nativeWatchState}
-            onConnectNativeWatch={handleConnectNativeWatch}
-            onSyncNativeWatch={handleSyncNativeWatch}
-            onDisconnectNativeWatch={handleDisconnectNativeWatch}
-            onOpenNativeHealthSettings={handleOpenNativeHealthSettings}
-            personalMetrics={personalMetrics}
-            personalWorkouts={personalWorkouts}
-            metricsRange={metricsRange}
-            onCheckDataPull={handleCheckDataPull}
-            onJumpToLeaguesTab={() => setActiveTab("leagues")}
-            onJumpToSettingsTab={() => setActiveTab("settings")}
-            onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
-            onSaveAllyPick={handleSaveAllyPick}
-            busy={busy}
-            readOnlyViewer={isWebViewer}
-          />
-        ) : null}
-
-        {activeTab === "standings" &&
-        ((isDemoHost && !showZeroLeagueLaunchpad) || (isProdApp && hasProdLeague)) ? (
-          <StandingsView
-            standingsData={effectiveStandings}
-            includeProvisional={includeProvisional}
-            onToggleProvisional={(next) => void handleToggleProvisional(next)}
-            currentUserId={currentUserId}
-            useLeagueMedian={effectiveDetail.league.useLeagueMedian}
-            consolationBracketName={effectiveDetail.league.consolationBracketName}
-          />
-        ) : null}
-
-        {activeTab === "leagues" ? (
+        {activeTab === "leagues" && !leaguePageLeague ? (
           <LeaguesView
-            key={`${sessionUid ?? "demo"}:${activeLeagueId}`}
+            key={sessionUid ?? "demo"}
             leagues={effectiveLeagues}
-            activeLeagueId={activeLeagueId}
-            detail={effectiveDetail}
-            hasActiveLeague={isDemoHost ? true : hasProdLeague}
             syncVerified={isDemoHost ? true : Boolean(syncStatus?.verified)}
-            invites={liveInvites}
-            freshInviteCode={freshInviteCode}
             currentUserId={currentUserId}
             isDemoSession={!session}
-            onSelectLeague={(id) => void handleSelectLeague(id)}
-            onOpenMatchup={(id) => {
-              void handleSelectLeague(id);
-              setActiveTab("matchup");
-            }}
+            onOpenLeague={handleOpenLeague}
             onJumpToSettings={() => setActiveTab("settings")}
             syncStatus={isDemoHost ? undefined : syncStatus}
             onCreateLeague={handleCreateLeague}
             onJoinByCode={handleJoinByCode}
-            onMintInvite={handleMintInvite}
-            onRevokeInvite={handleRevokeInvite}
-            onPublishRuleset={handlePublishRuleset}
-            onUpdateLeagueSettings={handleUpdateLeagueSettings}
-            onDropMember={handleDropMember}
-            onLockSchedule={handleLockSchedule}
-            onLeaveLeague={handleLeaveLeague}
-            onDeleteLeague={handleDeleteLeague}
             onRequireSignIn={() => void handleSignIn()}
             busy={busy}
             readOnlyViewer={isWebViewer}
+            leagueRanks={cardRanks}
             mobileApps={serverConfig?.features.mobileApps}
           />
         ) : null}
 
-        {activeTab === "settings" && ((isProdApp && session) || (isDemoHost && isNative)) ? (
+        {activeTab === "settings" ? (
           <SettingsView
             displayName={session?.displayName ?? "Demo Manager"}
             profile={myProfile}
@@ -3351,47 +3114,46 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onOpenNativeHealthSettings={handleOpenNativeHealthSettings}
             onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
             onCheckDataPull={handleCheckDataPull}
-            onSignOut={() => void handleSignOut()}
+            onSignOut={session ? () => void handleSignOut() : undefined}
+            onSignIn={session ? undefined : () => void handleSignIn()}
+            showInlineSyncHub={isDemoHost}
+            activity={{
+              personalMetrics,
+              personalWorkouts,
+              metricsRange,
+              timeZone: activeSyncTimeZone,
+              currentUserId,
+              demoMatchups: isDemoHost && !isLiveAuthenticated ? effectiveMatchups : undefined,
+              onCheckDataPull: handleCheckDataPull,
+              checking: busy || nativeWatchState.syncing,
+            }}
             blockedUsers={blockedUsers}
             onUnmuteUser={handleUnmuteUser}
             onDeleteAccount={session ? handleDeleteAccount : undefined}
             busy={busy}
+            themePreference={themePreference}
+            onChangeTheme={setThemePreference}
+            notificationsVariant={isDemoHost ? "hidden" : isWebViewer ? "web-viewer" : "app"}
+            onSaveNotifications={session ? handleSaveNotifications : undefined}
             isNativeOverride={isNative}
             platformOverride={activePlatform}
           />
         ) : null}
       </main>
 
-      <footer className="app-footer">
-        <div className="app-footer-inner">
-          <span className="small muted">
-            Fantasy Fitness · Private wearable matchups · Only aggregated weekly points are shared
-          </span>
-        </div>
-      </footer>
-
       <nav
         className={`mobile-bottom-nav has-${visibleTabs.length}-tabs`}
         aria-label="Mobile bottom navigation"
       >
         {visibleTabs.map((t) => {
-          const Icon =
-            t.id === "matchup"
-              ? Trophy
-              : t.id === "ally-sync"
-                ? Watch
-                : t.id === "standings"
-                  ? Award
-                  : t.id === "settings"
-                    ? Settings
-                    : Shield;
+          const Icon = t.id === "settings" ? Settings : Shield;
           return (
             <button
               key={t.id}
               type="button"
               className="mobile-tab"
               aria-current={activeTab === t.id ? "page" : undefined}
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => handleSelectPrimaryTab(t.id)}
             >
               <Icon size={18} aria-hidden="true" />
               <span>{t.mobileLabel}</span>

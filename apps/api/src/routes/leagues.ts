@@ -42,10 +42,12 @@ import { HttpError, readJsonBody, sendJson } from "../http.js";
 import {
   type AllyPickRecord,
   type AppStore,
+  DEFAULT_NOTIFICATION_PREFS,
   type LeagueMemberProfile,
   type LeagueRecord,
   type LeagueRulesetRecord,
   type LeagueSettingsPatch,
+  NOTIFICATION_PREF_KEYS,
   resolveRulesetForWeek,
   type StoredMatchupRecord,
   type UserProfileRecord,
@@ -921,7 +923,38 @@ function profilePrefsPatch(profile: UserProfileRecord | null): {
 }
 
 function emptyProfile(uid: string): UserProfileRecord {
-  return { uid, teamName: null, timeZone: null, dayResetHour: null, updatedAt: "" };
+  return {
+    uid,
+    teamName: null,
+    timeZone: null,
+    dayResetHour: null,
+    notifications: { ...DEFAULT_NOTIFICATION_PREFS },
+    updatedAt: "",
+  };
+}
+
+/** Strictly validates a partial `notifications` patch: known keys only, boolean values. */
+function parseNotificationsPatch(raw: unknown): Partial<UserProfileRecord["notifications"]> {
+  if (!isPlainRecord(raw)) {
+    throw new HttpError(400, "INVALID_PAYLOAD", "notifications must be an object of booleans.");
+  }
+  const allowed: readonly string[] = NOTIFICATION_PREF_KEYS;
+  const out: Partial<UserProfileRecord["notifications"]> = {};
+  const entries = Object.entries(raw);
+  if (entries.length === 0) {
+    throw new HttpError(400, "INVALID_PAYLOAD", "notifications must set at least one switch.");
+  }
+  for (const [key, value] of entries) {
+    if (!allowed.includes(key) || typeof value !== "boolean") {
+      throw new HttpError(
+        400,
+        "INVALID_PAYLOAD",
+        `notifications accepts only boolean ${NOTIFICATION_PREF_KEYS.join(", ")}.`,
+      );
+    }
+    out[key as keyof UserProfileRecord["notifications"]] = value;
+  }
+  return out;
 }
 
 export interface LeagueRouteDeps {
@@ -1404,6 +1437,7 @@ export async function handleLeagueRoutes(
     const next: UserProfileRecord = { ...(stored ?? emptyProfile(auth.uid)) };
     let teamNameChanged = false;
     let prefsChanged = false;
+    let notificationsChanged = false;
 
     if (body.teamName !== undefined) {
       next.teamName = sanitizeDisplayName(body.teamName, { required: true });
@@ -1442,11 +1476,18 @@ export async function handleLeagueRoutes(
       }
       prefsChanged = true;
     }
-    if (!teamNameChanged && !prefsChanged) {
+    if (body.notifications !== undefined) {
+      next.notifications = {
+        ...next.notifications,
+        ...parseNotificationsPatch(body.notifications),
+      };
+      notificationsChanged = true;
+    }
+    if (!teamNameChanged && !prefsChanged && !notificationsChanged) {
       throw new HttpError(
         400,
         "INVALID_PAYLOAD",
-        "Provide teamName, timeZone, or dayResetHour to update.",
+        "Provide teamName, timeZone, dayResetHour, or notifications to update.",
       );
     }
 
@@ -1454,7 +1495,9 @@ export async function handleLeagueRoutes(
     next.updatedAt = nowUtcIso;
     await deps.store.upsertUserProfile(next);
 
-    const leagues = await deps.store.listLeaguesForUser(auth.uid);
+    // Notification switches are account-only: they never touch league member records.
+    const leagues =
+      teamNameChanged || prefsChanged ? await deps.store.listLeaguesForUser(auth.uid) : [];
     const lockedLeagueIds: string[] = [];
     for (const league of leagues) {
       const patch: {

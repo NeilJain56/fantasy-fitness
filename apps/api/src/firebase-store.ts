@@ -43,6 +43,7 @@ import {
   type LeagueSettingsPatch,
   type MemberPreferencesPatch,
   type MessageReportRecord,
+  normalizeNotificationPrefs,
   type OAuthConnectionRecord,
   type OAuthProvider,
   type OAuthStateNonceRecord,
@@ -1446,6 +1447,7 @@ export class FirestoreAppStore implements AppStore {
       teamName: typeof d.teamName === "string" ? d.teamName : null,
       timeZone: typeof d.timeZone === "string" ? d.timeZone : null,
       dayResetHour: typeof d.dayResetHour === "number" ? d.dayResetHour : null,
+      notifications: normalizeNotificationPrefs(d.notifications),
       updatedAt: typeof d.updatedAt === "string" ? d.updatedAt : "",
     };
   }
@@ -1454,7 +1456,7 @@ export class FirestoreAppStore implements AppStore {
     await this.db
       .collection("userProfiles")
       .doc(profile.uid)
-      .set({ ...profile });
+      .set({ ...profile, notifications: { ...profile.notifications } });
   }
 
   async deleteUserProfile(uid: string): Promise<boolean> {

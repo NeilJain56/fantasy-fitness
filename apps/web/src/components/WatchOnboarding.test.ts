@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { getDemoLeagueDetail, getDemoMessages, loadDemoState } from "../lib/demo-engine.js";
+import { getDemoLeagueDetail, loadDemoState } from "../lib/demo-engine.js";
 import type { SyncVerificationStatus } from "../lib/types.js";
 import { DataPullCheckCard } from "./DataPullCheckCard.js";
-import { LeagueChatCard } from "./LeagueChatCard.js";
+import { LeagueManagePanel } from "./LeagueManagePanel.js";
 import { LeaguesView } from "./LeaguesView.js";
 import { LoginView } from "./LoginView.js";
 import { SettingsView } from "./SettingsView.js";
@@ -307,31 +307,18 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     expect(webText).toContain("Privacy & Data Control");
   });
 
-  it("gates mutations in read-only LeaguesView and LeagueChatCard on web viewer mode", () => {
+  it("gates mutations in the read-only web viewer LeaguesView and league info panel", () => {
     const demoState = loadDemoState();
     const detail = getDemoLeagueDetail(demoState);
     const leaguesHtml = renderToStaticMarkup(
       createElement(LeaguesView, {
         leagues: [detail.league],
-        activeLeagueId: detail.league.leagueId,
-        detail,
-        hasActiveLeague: true,
         syncVerified: true,
-        invites: [],
-        freshInviteCode: null,
         currentUserId: "u_you",
         isDemoSession: false,
-        onSelectLeague: vi.fn(),
+        onOpenLeague: vi.fn(),
         onCreateLeague: vi.fn(async () => true),
         onJoinByCode: vi.fn(async () => true),
-        onMintInvite: vi.fn(async () => undefined),
-        onRevokeInvite: vi.fn(async () => undefined),
-        onPublishRuleset: vi.fn(async () => undefined),
-        onUpdateLeagueSettings: vi.fn(async () => true),
-        onDropMember: vi.fn(async () => true),
-        onLockSchedule: vi.fn(async () => undefined),
-        onLeaveLeague: vi.fn(async () => true),
-        onDeleteLeague: vi.fn(async () => true),
         onRequireSignIn: vi.fn(),
         busy: false,
         readOnlyViewer: true,
@@ -340,37 +327,43 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     );
     const leaguesText = stripTags(leaguesHtml);
     expect(leaguesText).toContain("Create or Join Leagues in the Mobile App");
-    expect(leaguesText).toContain("Scoring rules");
-    expect(leaguesText).toContain("League Roster");
     expect(leaguesHtml).not.toContain('id="new-lg-name"');
     expect(leaguesHtml).not.toContain('id="join-invite-code"');
 
-    const chatHtml = renderToStaticMarkup(
-      createElement(LeagueChatCard, {
-        messages: getDemoMessages(demoState),
-        selectedWeek: 3,
-        timeZone: detail.league.timezone,
+    const infoHtml = renderToStaticMarkup(
+      createElement(LeagueManagePanel, {
+        detail: {
+          ...detail,
+          league: { ...detail.league, isDemo: false, commissionerUid: "u_you" },
+        },
+        invites: [],
+        freshInviteCode: null,
         currentUserId: "u_you",
-        isCommissioner: true,
-        loading: false,
+        isDemoSession: false,
+        variant: "manage",
+        onMintInvite: vi.fn(async () => undefined),
+        onRevokeInvite: vi.fn(async () => undefined),
+        onPublishRuleset: vi.fn(async () => undefined),
+        onUpdateLeagueSettings: vi.fn(async () => true),
+        onDropMember: vi.fn(async () => true),
+        onLockSchedule: vi.fn(async () => undefined),
+        onLeaveLeague: vi.fn(async () => true),
+        onDeleteLeague: vi.fn(async () => true),
         busy: false,
-        weekFilter: "all",
-        onChangeWeekFilter: vi.fn(),
-        onRefresh: vi.fn(),
-        onPostMessage: vi.fn(async () => true),
-        onToggleReaction: vi.fn(async () => undefined),
-        onDeleteMessage: vi.fn(async () => undefined),
         readOnlyViewer: true,
       }),
     );
-    const chatText = stripTags(chatHtml);
-    expect(chatText).toContain("READ-ONLY ON WEB");
-    expect(chatText).toContain("Read-only on web");
-    expect(chatHtml).not.toContain('id="locker-room-input"');
-    expect(chatHtml).not.toContain("chat-delete-btn");
+    const infoText = stripTags(infoHtml);
+    // Even a commissioner on the web viewer only gets the read-only League Info module.
+    expect(infoText).toContain("League Info");
+    expect(infoText).toContain("Scoring rules");
+    expect(infoText).toContain("League Roster");
+    expect(infoText).not.toContain("Manage League");
+    expect(infoHtml).not.toContain('id="inv-uses"');
+    expect(infoText).not.toContain("Delete League");
   });
 
-  it("renders store compliance controls (Delete Account, Muted Managers, Support links, and chat Report/Mute)", () => {
+  it("renders store compliance controls (Delete Account, Muted Managers, Support links)", () => {
     const settingsHtml = renderToStaticMarkup(
       createElement(SettingsView, {
         displayName: "Neil",
@@ -404,30 +397,6 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     expect(settingsHtml).toContain("https://fantasyfitness.club/privacy");
     expect(settingsHtml).toContain("https://fantasyfitness.club/terms");
 
-    const demoState = loadDemoState();
-    const detail = getDemoLeagueDetail(demoState);
-    const activeChatHtml = renderToStaticMarkup(
-      createElement(LeagueChatCard, {
-        messages: getDemoMessages(demoState),
-        selectedWeek: 3,
-        timeZone: detail.league.timezone,
-        currentUserId: "u_you",
-        isCommissioner: false,
-        loading: false,
-        busy: false,
-        weekFilter: "all",
-        onChangeWeekFilter: vi.fn(),
-        onRefresh: vi.fn(),
-        onPostMessage: vi.fn(async () => true),
-        onToggleReaction: vi.fn(async () => undefined),
-        onDeleteMessage: vi.fn(async () => undefined),
-        onReportMessage: vi.fn(async () => true),
-        onMuteAuthor: vi.fn(async () => undefined),
-      }),
-    );
-    expect(activeChatHtml).toContain("Report message");
-    expect(activeChatHtml).toContain("Mute ");
-
     const emptySettingsHtml = renderToStaticMarkup(
       createElement(SettingsView, {
         displayName: "Neil",
@@ -446,28 +415,5 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     );
     expect(stripTags(emptySettingsHtml)).not.toContain("Muted Managers");
     expect(stripTags(emptySettingsHtml)).not.toContain("Delete Account");
-
-    const readonlyChatHtml = renderToStaticMarkup(
-      createElement(LeagueChatCard, {
-        messages: getDemoMessages(demoState),
-        selectedWeek: 3,
-        timeZone: detail.league.timezone,
-        currentUserId: "u_you",
-        isCommissioner: false,
-        loading: false,
-        busy: false,
-        weekFilter: "all",
-        onChangeWeekFilter: vi.fn(),
-        onRefresh: vi.fn(),
-        onPostMessage: vi.fn(async () => true),
-        onToggleReaction: vi.fn(async () => undefined),
-        onDeleteMessage: vi.fn(async () => undefined),
-        onReportMessage: vi.fn(async () => true),
-        onMuteAuthor: vi.fn(async () => undefined),
-        readOnlyViewer: true,
-      }),
-    );
-    expect(readonlyChatHtml).not.toContain("Report message");
-    expect(readonlyChatHtml).not.toContain("Mute ");
   });
 });

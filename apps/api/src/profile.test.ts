@@ -22,6 +22,7 @@ interface ProfileBody {
     teamName: string | null;
     timeZone: string | null;
     dayResetHour: number | null;
+    notifications: { allyReminder: boolean; weeklyResult: boolean; syncProblem: boolean };
     updatedAt: string;
   };
   leaguesUpdated?: number;
@@ -153,6 +154,7 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
         teamName: null,
         timeZone: null,
         dayResetHour: null,
+        notifications: { allyReminder: true, weeklyResult: true, syncProblem: true },
         updatedAt: "",
       },
     });
@@ -197,6 +199,7 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
       teamName: "Alice's Aces",
       timeZone: "America/Chicago",
       dayResetHour: 4,
+      notifications: { allyReminder: true, weeklyResult: true, syncProblem: true },
       updatedAt: "2026-04-04T12:00:00.000Z",
     });
     expect(okBody.leaguesUpdated).toBe(0);
@@ -422,6 +425,84 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
     expect(carolJoin.league.memberPreferences?.["u-carol"]).toBeUndefined();
   });
 
+  it("notifications: default on, partial PATCH keeps other switches and fields, strict validation", async () => {
+    const { call, store, createLeague } = await startServer();
+    const league = await createLeague("tok-alice");
+
+    const initial = (await (
+      await call("tok-alice", "GET", "/api/me/profile")
+    ).json()) as ProfileBody;
+    expect(initial.profile.notifications).toEqual({
+      allyReminder: true,
+      weeklyResult: true,
+      syncProblem: true,
+    });
+
+    for (const notifications of [
+      null,
+      true,
+      "off",
+      [],
+      {},
+      { allyReminder: "false" },
+      { allyReminder: 0 },
+      { weeklyResult: null },
+      { marketing: true },
+      { allyReminder: false, extra: false },
+    ]) {
+      const res = await call("tok-alice", "PATCH", "/api/me/profile", { notifications });
+      expect(res.status, JSON.stringify(notifications)).toBe(400);
+      await expect(res.json()).resolves.toMatchObject({ code: "INVALID_PAYLOAD" });
+    }
+    expect(await store.getUserProfile("u-alice")).toBeNull();
+
+    // Partial patch: only the given switch changes
+    const off = await call("tok-alice", "PATCH", "/api/me/profile", {
+      notifications: { weeklyResult: false },
+    });
+    expect(off.status).toBe(200);
+    const offBody = (await off.json()) as ProfileBody;
+    expect(offBody.profile.notifications).toEqual({
+      allyReminder: true,
+      weeklyResult: false,
+      syncProblem: true,
+    });
+    // Notification-only saves never touch leagues
+    expect(offBody.leaguesUpdated).toBe(0);
+
+    // Other fields keep the switches, and the switches keep other fields
+    const named = await call("tok-alice", "PATCH", "/api/me/profile", { teamName: "Night Owls" });
+    expect(named.status).toBe(200);
+    const both = await call("tok-alice", "PATCH", "/api/me/profile", {
+      notifications: { syncProblem: false, allyReminder: false },
+    });
+    expect(both.status).toBe(200);
+    const fetched = (await (
+      await call("tok-alice", "GET", "/api/me/profile")
+    ).json()) as ProfileBody;
+    expect(fetched.profile).toMatchObject({
+      teamName: "Night Owls",
+      notifications: { allyReminder: false, weeklyResult: false, syncProblem: false },
+    });
+    const stored = await store.getLeagueById(league.leagueId);
+    expect(stored?.memberProfiles["u-alice"]?.displayName).toBe("Night Owls");
+
+    // Profiles stored before notifications existed read back with the defaults
+    await store.upsertUserProfile({
+      uid: "u-bob",
+      teamName: "Legacy",
+      timeZone: null,
+      dayResetHour: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    } as unknown as Parameters<typeof store.upsertUserProfile>[0]);
+    const legacy = (await (await call("tok-bob", "GET", "/api/me/profile")).json()) as ProfileBody;
+    expect(legacy.profile.notifications).toEqual({
+      allyReminder: true,
+      weeklyResult: true,
+      syncProblem: true,
+    });
+  });
+
   it("DELETE /api/me/account removes the stored profile", async () => {
     const { call, store } = await startServer();
 
@@ -445,6 +526,7 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
       teamName: null,
       timeZone: null,
       dayResetHour: null,
+      notifications: { allyReminder: true, weeklyResult: true, syncProblem: true },
       updatedAt: "",
     });
     // Other users' profiles are untouched
