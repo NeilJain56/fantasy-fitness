@@ -175,11 +175,11 @@ export function StandingsView({
                 <th>RK</th>
                 <th>Team</th>
                 <th className="num">W-L-T</th>
-                <th className="num">Win %</th>
+                <th className="num col-optional">Win %</th>
                 <th className="num">PF</th>
-                <th className="num">PA</th>
-                <th className="num">Diff</th>
-                <th className="num">Strk</th>
+                <th className="num col-optional">PA</th>
+                <th className="num col-optional">Diff</th>
+                <th className="num col-optional">Strk</th>
               </tr>
             </thead>
             <tbody>
@@ -215,11 +215,11 @@ export function StandingsView({
                       <td className="num tabular" style={{ fontWeight: 700 }}>
                         {row.wins}-{row.losses}-{row.ties}
                       </td>
-                      <td className="num tabular">{(row.winPct * 100).toFixed(0)}%</td>
+                      <td className="num tabular col-optional">{(row.winPct * 100).toFixed(0)}%</td>
                       <td className="num tabular">{row.pointsFor.toFixed(1)}</td>
-                      <td className="num tabular">{row.pointsAgainst.toFixed(1)}</td>
+                      <td className="num tabular col-optional">{row.pointsAgainst.toFixed(1)}</td>
                       <td
-                        className="num tabular"
+                        className="num tabular col-optional"
                         style={{
                           fontWeight: 700,
                           color: row.pointDiff >= 0 ? "var(--turf-green)" : "var(--broadcast-red)",
@@ -228,7 +228,7 @@ export function StandingsView({
                         {row.pointDiff >= 0 ? "+" : ""}
                         {row.pointDiff.toFixed(1)}
                       </td>
-                      <td className="num tabular">{row.streak || "—"}</td>
+                      <td className="num tabular col-optional">{row.streak || "—"}</td>
                     </tr>
                     {showCutoffDivider ? (
                       <tr className="playoff-cutoff-row">

@@ -198,11 +198,11 @@ describe("Leagues list: Your leagues · Join · Create (no league tools)", () =>
     expect(detailsOpenTagFor(html, "Advanced options")).not.toContain("open");
   });
 
-  it("zero leagues: Join + Create open, and no sync data on the Leagues list", () => {
+  it("Join + Create start collapsed (even with zero leagues), and no sync data on the Leagues list", () => {
     const html = renderLeagues({ leagues: [] });
     const text = stripTags(html);
-    expect(detailsOpenTagFor(html, "Join a League")).toContain("open");
-    expect(detailsOpenTagFor(html, "Create a League")).toContain("open");
+    expect(detailsOpenTagFor(html, "Join a League")).not.toMatch(/\bopen\b/);
+    expect(detailsOpenTagFor(html, "Create a League")).not.toMatch(/\bopen\b/);
     expect(text).toContain("No leagues yet");
     expect(text).not.toContain("Office Iron League");
     expect(html).not.toContain("sync-strip");

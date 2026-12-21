@@ -213,7 +213,7 @@ export function LeaguesView({
             ariaLabel="Join a league"
             title="Join a League"
             icon={<Ticket size={16} aria-hidden="true" />}
-            defaultOpen={!hasLeagues}
+            defaultOpen={false}
           >
             <div className="module-body">
               <form
@@ -253,7 +253,7 @@ export function LeaguesView({
             ariaLabel="Create a league"
             title="Create a League"
             icon={<Shield size={16} aria-hidden="true" />}
-            defaultOpen={!hasLeagues}
+            defaultOpen={false}
           >
             <div className="module-body">
               <form
