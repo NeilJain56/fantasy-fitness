@@ -21,7 +21,6 @@ import {
   isInAppWebView,
   resolvePersonalLedgerRows,
   runWithFreshToken,
-  shouldAutoEnterLeague,
   sleepMinutesToHoursMinutes,
 } from "./mvp-helpers.js";
 
@@ -232,15 +231,9 @@ describe("MVP web helpers", () => {
     }
   });
 
-  it("auto-enters a league only for signed-in members landing on the bare app root", () => {
-    const base = { pathname: "/", search: "", isDemoHost: false, leagueCount: 2 };
-    expect(shouldAutoEnterLeague(base)).toBe(true);
-    expect(shouldAutoEnterLeague({ ...base, leagueCount: 0 })).toBe(false);
-    expect(shouldAutoEnterLeague({ ...base, isDemoHost: true })).toBe(false);
-    expect(shouldAutoEnterLeague({ ...base, search: "?tab=leagues" })).toBe(false);
-    expect(shouldAutoEnterLeague({ ...base, search: "?join=ff_inv_abc" })).toBe(false);
-    expect(shouldAutoEnterLeague({ ...base, pathname: "/oauth/callback" })).toBe(false);
-    expect(shouldAutoEnterLeague({ ...base, search: "?utm_source=site" })).toBe(true);
+  it("no longer exports the auto-enter-league helper (app open always lands on the Leagues list)", async () => {
+    const helpers = await import("./mvp-helpers.js");
+    expect("shouldAutoEnterLeague" in helpers).toBe(false);
   });
 
   it("extracts allowlisted ?tab= values safely, coexists with ?join=, and rejects unknown/prototype keys", () => {

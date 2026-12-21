@@ -10,12 +10,13 @@ import {
   BookOpen,
   Calendar,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Lock,
   Share2,
   ShieldAlert,
   Sparkles,
-  Trophy,
   Users,
   X,
 } from "lucide-react";
@@ -34,21 +35,18 @@ import {
 import { getPublicAppOrigin } from "../lib/native-platform.js";
 import { buildMatchupSharePayload, exportMatchupShareCard } from "../lib/share-card.js";
 import type {
-  AllowedMessageReaction,
   IrPreviewResponse,
   LeagueDetailResponse,
-  LeagueMessageRecord,
   MatchupsResponse,
   MemberProfile,
   SideScore,
   StandingsResponse,
 } from "../lib/types.js";
 import { useAccessibleModal } from "../lib/useAccessibleModal.js";
-import { LeagueChatCard } from "./LeagueChatCard.js";
 import { MobileAppCallout } from "./MobileAppCallout.js";
 import { formatSleepDuration, LINEUP_SLOTS, TeamShield } from "./TeamShield.js";
 
-interface MatchupViewProps {
+export interface MatchupViewProps {
   detail: LeagueDetailResponse;
   matchupsData: MatchupsResponse;
   standingsData?: StandingsResponse | undefined;
@@ -60,21 +58,12 @@ interface MatchupViewProps {
   inviteCount: number;
   onLoadIrPreview: (weekNumber: number) => Promise<IrPreviewResponse>;
   onTriggerIrPass: (weekNumber: number) => Promise<boolean>;
+  /** Opens the league page's Ally sub-tab. */
   onJumpToAllyTab: () => void;
-  onJumpToLeaguesTab: () => void;
+  /** Opens the league page's Manage sub-tab (commissioner only). */
+  onJumpToManage?: (() => void) | undefined;
   onJumpToSettingsTab?: (() => void) | undefined;
   onMintAndCopyInvite: () => Promise<string | null>;
-  onLockSchedule: () => Promise<void>;
-  chatMessages: LeagueMessageRecord[];
-  chatLoading: boolean;
-  chatWeekFilter: "week" | "all";
-  onChangeChatWeekFilter: (mode: "week" | "all") => void;
-  onRefreshChat: () => void;
-  onPostChatMessage: (body: string, weekNumber?: number) => Promise<boolean>;
-  onToggleChatReaction: (messageId: string, emoji: AllowedMessageReaction) => Promise<void>;
-  onDeleteChatMessage: (messageId: string) => Promise<void>;
-  onReportChatMessage?: ((messageId: string) => Promise<boolean>) | undefined;
-  onMuteChatAuthor?: ((authorUid: string, authorName: string) => Promise<void>) | undefined;
   busy: boolean;
   readOnlyViewer?: boolean | undefined;
   mobileApps?:
@@ -149,6 +138,54 @@ function formatTeamRecordLine(
   return `#${entry.rank} Seed · ${record}`;
 }
 
+/**
+ * Compact "‹ This week (Wk 3) ›" stepper on the matchup card. It replaces the old season
+ * schedule strip and top week ticker: managers step back through past weeks, up to this week.
+ */
+export function WeekStepper({
+  selectedWeek,
+  currentWeekNumber,
+  totalWeeks,
+  regularSeasonWeeks,
+  onSelectWeek,
+}: {
+  selectedWeek: number;
+  currentWeekNumber: number;
+  totalWeeks: number;
+  regularSeasonWeeks: number;
+  onSelectWeek: (week: number) => void;
+}) {
+  const thisWeek = Math.max(1, Math.min(totalWeeks, currentWeekNumber || 1));
+  const maxWeek = Math.max(thisWeek, Math.min(totalWeeks, selectedWeek));
+  const weekLabel = `${selectedWeek > regularSeasonWeeks ? "PO " : ""}Wk ${selectedWeek}`;
+  const label = selectedWeek === thisWeek ? `This week (${weekLabel})` : weekLabel;
+  return (
+    <nav className="week-stepper" aria-label="Matchup week">
+      <button
+        type="button"
+        className="week-stepper-btn"
+        aria-label="Previous week"
+        disabled={selectedWeek <= 1}
+        onClick={() => onSelectWeek(selectedWeek - 1)}
+      >
+        <ChevronLeft size={18} aria-hidden="true" />
+      </button>
+      <span className="week-stepper-label tabular" aria-live="polite">
+        {label}
+      </span>
+      <button
+        type="button"
+        className="week-stepper-btn"
+        aria-label="Next week"
+        disabled={selectedWeek >= maxWeek}
+        onClick={() => onSelectWeek(selectedWeek + 1)}
+      >
+        <ChevronRight size={18} aria-hidden="true" />
+      </button>
+    </nav>
+  );
+}
+
 export function MatchupView({
   detail,
   matchupsData,
@@ -162,20 +199,9 @@ export function MatchupView({
   onLoadIrPreview,
   onTriggerIrPass,
   onJumpToAllyTab,
-  onJumpToLeaguesTab,
+  onJumpToManage,
   onJumpToSettingsTab,
   onMintAndCopyInvite,
-  onLockSchedule,
-  chatMessages,
-  chatLoading,
-  chatWeekFilter,
-  onChangeChatWeekFilter,
-  onRefreshChat,
-  onPostChatMessage,
-  onToggleChatReaction,
-  onDeleteChatMessage,
-  onReportChatMessage,
-  onMuteChatAuthor,
   busy,
   readOnlyViewer = false,
   mobileApps,
@@ -301,6 +327,16 @@ export function MatchupView({
     ? formatCalendarRange(selectedWindowObj.startLocalDate, selectedWindowObj.endLocalDate)
     : `Week ${selectedWeek}`;
 
+  const weekStepper = (
+    <WeekStepper
+      selectedWeek={selectedWeek}
+      currentWeekNumber={detail.currentWeekNumber}
+      totalWeeks={detail.league.totalWeeks}
+      regularSeasonWeeks={detail.league.regularSeasonWeeks}
+      onSelectWeek={onSelectWeek}
+    />
+  );
+
   const lineupRows =
     mySide && oppSide
       ? LINEUP_SLOTS.map((slotDef) => {
@@ -388,7 +424,7 @@ export function MatchupView({
       : [];
 
   const aroundLeagueCard = (
-    <section className="module">
+    <section className="module around-league-module" aria-label="Around the league">
       <div className="module-bar">
         <h3 className="module-bar-title">
           <Users size={16} aria-hidden="true" />
@@ -483,64 +519,8 @@ export function MatchupView({
     </section>
   );
 
-  const chatSection = (
-    <LeagueChatCard
-      messages={chatMessages}
-      selectedWeek={selectedWeek}
-      timeZone={detail.league.timezone}
-      currentUserId={currentUserId}
-      isCommissioner={isCommissioner}
-      loading={chatLoading}
-      busy={busy}
-      weekFilter={chatWeekFilter}
-      onChangeWeekFilter={onChangeChatWeekFilter}
-      onRefresh={onRefreshChat}
-      onPostMessage={onPostChatMessage}
-      onToggleReaction={onToggleChatReaction}
-      onDeleteMessage={onDeleteChatMessage}
-      onReportMessage={onReportChatMessage}
-      onMuteAuthor={onMuteChatAuthor}
-      readOnlyViewer={readOnlyViewer}
-    />
-  );
-
   return (
     <div className="matchup-stack">
-      <section className="module schedule-module">
-        <div className="module-bar">
-          <h2 className="module-bar-title">
-            <Trophy size={16} aria-hidden="true" />
-            Season Schedule · {detail.league.name}
-          </h2>
-          <span className="module-bar-sub tabular">
-            Week {detail.currentWeekNumber} / {detail.league.totalWeeks} · Rules v
-            {matchupsData.rulesetVersion ?? detail.league.activeRulesetVersion}
-          </span>
-        </div>
-        <div className="week-strip">
-          {detail.weeks.map((w) => {
-            const isSelected = w.weekNumber === selectedWeek;
-            const isPlayoff = w.weekNumber > detail.league.regularSeasonWeeks;
-            return (
-              <button
-                key={w.weekNumber}
-                type="button"
-                className="week-tile"
-                aria-pressed={isSelected}
-                onClick={() => onSelectWeek(w.weekNumber)}
-              >
-                <span className="week-tile-label tabular">
-                  {isPlayoff ? `PO W${w.weekNumber}` : `WK ${w.weekNumber}`}
-                </span>
-                <span className="week-tile-dates tabular">
-                  {formatCalendarRange(w.startLocalDate, w.endLocalDate)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
       {matchupsData.schedulePending ||
       (detail.league.memberUids.length >= 2 &&
         !detail.league.lockedSchedule?.length &&
@@ -648,7 +628,7 @@ export function MatchupView({
                     <div className="small muted">
                       {freshInviteCode
                         ? "Send this link to teammates — shows a live preview before signing in."
-                        : `Active invite links on file: ${inviteCount}. Mint a fresh link to copy or manage in Leagues.`}
+                        : `Active invite links on file: ${inviteCount}. Mint a fresh link to copy, or manage invites in Manage.`}
                     </div>
                     {freshInviteCode && typeof window !== "undefined" ? (
                       <div className="code-block break-token" style={{ marginTop: "8px" }}>
@@ -692,48 +672,16 @@ export function MatchupView({
                         Mint &amp; Copy Invite Link
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={onJumpToLeaguesTab}
-                    >
-                      Manage Invites
-                    </button>
+                    {onJumpToManage ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={onJumpToManage}
+                      >
+                        Manage Invites
+                      </button>
+                    ) : null}
                   </div>
-                </div>
-              </div>
-            ) : null}
-
-            {!readOnlyViewer && isCommissioner && !detail.league.isDemo ? (
-              <div className="lobby-section">
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "10px",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: "0.86rem" }}>
-                      {detail.league.memberUids.length < 2
-                        ? "Need at least 2 enrolled managers to generate Week 1 pairings"
-                        : "Ready to freeze pairings for Week 1 kickoff"}
-                    </div>
-                    <div className="small muted">
-                      Locking the schedule seals head-to-head pairings and prevents late joins.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-red btn-sm"
-                    disabled={busy || detail.league.memberUids.length < 2}
-                    onClick={() => void onLockSchedule()}
-                  >
-                    <Lock size={14} aria-hidden="true" />
-                    Lock Week 1 Schedule
-                  </button>
                 </div>
               </div>
             ) : null}
@@ -756,21 +704,19 @@ export function MatchupView({
                   Rules
                 </button>
                 <button type="button" className="btn btn-dark btn-sm" onClick={onJumpToAllyTab}>
-                  {readOnlyViewer ? "View Roster & Ledger" : "Connect Gear & Ally"}
+                  {readOnlyViewer ? "View Ally Pick" : "Ally Pick"}
                 </button>
               </div>
             </div>
+            {weekStepper}
             <div className="module-body">
               <p className="muted" style={{ margin: 0 }}>
                 You do not have an active head-to-head pairing in Week {selectedWeek} (playoff bye
-                or postseason complete). League-wide scores and Locker Room chat appear below.
+                or postseason complete). League-wide scores appear below.
               </p>
             </div>
           </section>
-          <div className="grid-2 matchup-lower-grid">
-            {aroundLeagueCard}
-            {chatSection}
-          </div>
+          {aroundLeagueCard}
         </>
       ) : (
         <>
@@ -782,11 +728,8 @@ export function MatchupView({
                   className="module-bar-title tabular"
                   style={{ fontSize: "0.96rem", fontWeight: 700 }}
                 >
-                  Week {selectedWeek} · {weekDateRangeLabel}
+                  {weekDateRangeLabel}
                 </h2>
-                <span className="stamp stamp-dark tabular hide-mobile-xs">
-                  Rules v{matchupsData.rulesetVersion ?? detail.league.activeRulesetVersion}
-                </span>
               </div>
               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                 <button
@@ -799,6 +742,7 @@ export function MatchupView({
                 </button>
               </div>
             </div>
+            {weekStepper}
 
             <div className="matchup-banner">
               <div className="scoreboard-hero">
@@ -1190,10 +1134,7 @@ export function MatchupView({
             </div>
           </section>
 
-          <div className="grid-2 matchup-lower-grid">
-            {aroundLeagueCard}
-            {chatSection}
-          </div>
+          {aroundLeagueCard}
 
           <section className="module matchup-ledger-module">
             <div className="module-bar">

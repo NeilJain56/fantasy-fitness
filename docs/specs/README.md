@@ -15,4 +15,5 @@ Each non-trivial feature or behavioral change starts with a concise 1-page mini-
 - [`beta-pmf-v2.md`](./beta-pmf-v2.md) — Beta-Ready PMF v2 (`Implemented`)
 - [`seamless-watch-onboarding.md`](./seamless-watch-onboarding.md) — Milestone 7: Seamless 3-Watch Onboarding (`In Progress`)
 - [`marketing-frontsite.md`](./marketing-frontsite.md) — Milestone 9: Standalone Broadcast Marketing Front-Site (`Implemented`)
+- [`league-page-two-tabs.md`](./league-page-two-tabs.md) — Two tabs (Leagues · Settings) + league page sub-tabs (`Implemented`)
 

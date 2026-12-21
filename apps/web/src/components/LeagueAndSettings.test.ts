@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchMyProfile, updateMyProfile } from "../lib/api.js";
 import { getDemoLeagueDetail, loadDemoState } from "../lib/demo-engine.js";
 import type { LeagueRecord, SyncVerificationStatus, UserProfileRecord } from "../lib/types.js";
+import { LeagueManagePanel, type LeagueManagePanelProps } from "./LeagueManagePanel.js";
 import { LeaguesView, type LeaguesViewProps } from "./LeaguesView.js";
 import { buildProfilePatch, SettingsView, type SettingsViewProps } from "./SettingsView.js";
 
@@ -69,24 +70,35 @@ const unverified: SyncVerificationStatus = {
 };
 
 function renderLeagues(overrides: Partial<LeaguesViewProps> = {}): string {
-  const activeId = overrides.activeLeagueId ?? "lg_family";
-  const activeLeague = leagues.find((l) => l.leagueId === activeId) ?? demoDetail.league;
   return renderToStaticMarkup(
     createElement(LeaguesView, {
       leagues,
-      activeLeagueId: activeId,
-      detail: { ...demoDetail, league: activeLeague, currentWeekNumber: 0 },
-      hasActiveLeague: true,
       syncVerified: true,
+      currentUserId: "u_you",
+      isDemoSession: false,
+      onOpenLeague: vi.fn(),
+      onJumpToSettings: vi.fn(),
+      onCreateLeague: vi.fn(async () => true),
+      onJoinByCode: vi.fn(async () => true),
+      onRequireSignIn: vi.fn(),
+      busy: false,
+      ...overrides,
+    }),
+  );
+}
+
+function renderManage(
+  league: LeagueRecord,
+  overrides: Partial<LeagueManagePanelProps> = {},
+): string {
+  return renderToStaticMarkup(
+    createElement(LeagueManagePanel, {
+      detail: { ...demoDetail, league, currentWeekNumber: 0 },
       invites: [],
       freshInviteCode: null,
       currentUserId: "u_you",
       isDemoSession: false,
-      onSelectLeague: vi.fn(),
-      onOpenMatchup: vi.fn(),
-      onJumpToSettings: vi.fn(),
-      onCreateLeague: vi.fn(async () => true),
-      onJoinByCode: vi.fn(async () => true),
+      variant: league.commissionerUid === "u_you" ? "manage" : "details",
       onMintInvite: vi.fn(async () => undefined),
       onRevokeInvite: vi.fn(async () => undefined),
       onPublishRuleset: vi.fn(async () => undefined),
@@ -95,7 +107,6 @@ function renderLeagues(overrides: Partial<LeaguesViewProps> = {}): string {
       onLockSchedule: vi.fn(async () => undefined),
       onLeaveLeague: vi.fn(async () => true),
       onDeleteLeague: vi.fn(async () => true),
-      onRequireSignIn: vi.fn(),
       busy: false,
       ...overrides,
     }),
@@ -122,8 +133,8 @@ function renderSettings(overrides: Partial<SettingsViewProps> = {}): string {
   );
 }
 
-describe("League tab: Your leagues · Join · Create", () => {
-  it("lists leagues with role + active marker; Join and Create are collapsed with ≥1 league", () => {
+describe("Leagues list: Your leagues · Join · Create (no league tools)", () => {
+  it("lists leagues with name, role, member count; Join and Create are collapsed with ≥1 league", () => {
     const html = renderLeagues();
     const text = stripTags(html);
     expect(text).toContain("Your Leagues");
@@ -134,22 +145,37 @@ describe("League tab: Your leagues · Join · Create", () => {
 
     const rows = html.match(/<button[^>]*class="league-list-row[^"]*"[^>]*>[\s\S]*?<\/button>/g);
     expect(rows).toHaveLength(2);
-    const active = rows?.filter((r) => r.includes('aria-current="true"')) ?? [];
-    expect(active).toHaveLength(1);
-    expect(stripTags(active[0] ?? "")).toContain("Family Step Cup");
-    expect(stripTags(active[0] ?? "")).toContain("ACTIVE");
+    expect(rows?.[0]).toContain('aria-label="Open Office Iron League"');
     expect(stripTags(rows?.[0] ?? "")).toContain("COMMISSIONER");
     expect(stripTags(rows?.[1] ?? "")).toContain("MANAGER");
+    expect(stripTags(rows?.[0] ?? "")).toMatch(/\d+\/\d+ managers/);
+    // No "active league" marker: the list never auto-selects a league.
+    expect(text).not.toContain("ACTIVE");
+    expect(html).not.toContain('aria-current="true"');
 
     expect(detailsOpenTagFor(html, "Join a League")).not.toContain("open");
     expect(detailsOpenTagFor(html, "Create a League")).not.toContain("open");
   });
 
+  it("has no Manage League / League Details module (it moved into the league page)", () => {
+    for (const html of [renderLeagues(), renderLeagues({ readOnlyViewer: true })]) {
+      const text = stripTags(html);
+      expect(text).not.toContain("Manage League");
+      expect(text).not.toContain("League Details");
+      expect(text).not.toContain("League Info");
+      expect(text).not.toContain("Delete League");
+      expect(text).not.toContain("Leave League");
+      expect(html).not.toContain('id="inv-uses"');
+      expect(html).not.toContain('id="edit-lg-name"');
+    }
+  });
+
   it("never shows personal team-name / timezone settings (they live in Settings)", () => {
     for (const html of [
       renderLeagues(),
-      renderLeagues({ activeLeagueId: "lg_office" }),
-      renderLeagues({ leagues: [], hasActiveLeague: false }),
+      renderLeagues({ leagues: [] }),
+      renderManage(leagues[0] as LeagueRecord),
+      renderManage(leagues[1] as LeagueRecord),
     ]) {
       const text = stripTags(html);
       expect(html).not.toContain('id="edit-team-name"');
@@ -159,39 +185,6 @@ describe("League tab: Your leagues · Join · Create", () => {
       expect(text).not.toContain("Personal Timezone");
       expect(text).not.toContain("Day Reset Hour");
     }
-  });
-
-  it("manager: collapsed League Details with read-only roster and Leave League, no commissioner tools", () => {
-    const html = renderLeagues({ activeLeagueId: "lg_family" });
-    const text = stripTags(html);
-    expect(text).toContain("League Details");
-    expect(text).toContain("League Roster");
-    expect(text).toContain("Leave League");
-    expect(text).not.toContain("Manage League");
-    expect(html).not.toContain('id="inv-uses"');
-    expect(html).not.toContain('id="edit-lg-name"');
-    expect(text).not.toContain("Delete League");
-    expect(html).not.toContain(">Drop<");
-  });
-
-  it("commissioner: Manage League with each tool group collapsed by default", () => {
-    const html = renderLeagues({ activeLeagueId: "lg_office" });
-    const text = stripTags(html);
-    expect(text).toContain("Manage League");
-    for (const group of ["Invites", "League settings", "Scoring rules", "League Roster"]) {
-      expect(detailsOpenTagFor(html, group), group).toMatch(/class="disclosure-group/);
-      expect(detailsOpenTagFor(html, group), group).not.toContain("open");
-    }
-    expect(detailsOpenTagFor(html, "Delete league")).toContain("is-danger");
-    expect(detailsOpenTagFor(html, "Delete league")).not.toContain("open");
-    expect(detailsOpenTagFor(html, "Manage League")).not.toContain("open");
-    expect(html).toContain('id="inv-uses"');
-    expect(html).toContain('id="edit-lg-name"');
-    expect(text).toContain("Mint Invite Code");
-    expect(text).toContain("Lock Season Schedule");
-    expect(text).toContain("Delete League");
-    // Every <details> on the page starts collapsed for a commissioner with leagues.
-    expect(detailsTags(html).every((tag) => !/\sopen(=|\s|>)/.test(tag))).toBe(true);
   });
 
   it("Create defaults to name + start date + timezone; everything else is under Advanced options", () => {
@@ -212,11 +205,9 @@ describe("League tab: Your leagues · Join · Create", () => {
     expect(detailsOpenTagFor(html, "Advanced options")).not.toContain("open");
   });
 
-  it("zero leagues: Join + Create open, Your Sync strip, no league-scoped manage area", () => {
+  it("zero leagues: Join + Create open, Your Sync strip", () => {
     const html = renderLeagues({
       leagues: [],
-      hasActiveLeague: false,
-      activeLeagueId: "lg_demo",
       syncStatus: { ...unverified, verified: true, lastDeviceSyncAt: "2026-12-18T15:59:00.000Z" },
     });
     const text = stripTags(html);
@@ -224,16 +215,12 @@ describe("League tab: Your leagues · Join · Create", () => {
     expect(detailsOpenTagFor(html, "Create a League")).toContain("open");
     expect(html).toContain('class="sync-strip is-verified"');
     expect(text).toContain("Open Settings");
-    expect(text).not.toContain("League Details");
-    expect(text).not.toContain("Manage League");
     expect(text).not.toContain(demoDetail.league.name);
   });
 
   it("zero leagues + unverified sync: strip says NOT VERIFIED and Join is gated", () => {
     const html = renderLeagues({
       leagues: [],
-      hasActiveLeague: false,
-      activeLeagueId: "lg_demo",
       syncVerified: false,
       syncStatus: unverified,
     });
@@ -243,20 +230,56 @@ describe("League tab: Your leagues · Join · Create", () => {
     expect(html).not.toContain('id="join-invite-code"');
   });
 
-  it("demo session: sign-in prompts instead of forms, read-only league details", () => {
-    const html = renderLeagues({
-      leagues: [demoDetail.league],
-      activeLeagueId: demoDetail.league.leagueId,
-      detail: demoDetail,
-      isDemoSession: true,
-    });
+  it("demo session: sign-in prompts instead of forms", () => {
+    const html = renderLeagues({ leagues: [demoDetail.league], isDemoSession: true });
     const text = stripTags(html);
     expect(text).toContain("Sign In to Create / Join");
+    expect(text).toContain("DEMO");
     expect(html).not.toContain('id="join-invite-code"');
     expect(html).not.toContain('id="new-lg-name"');
-    expect(text).toContain("League Details");
-    expect(text).not.toContain("Leave League");
     expect(html).not.toContain("sync-strip");
+  });
+});
+
+describe("League page tools (LeagueManagePanel)", () => {
+  it("manager: collapsed League Info with read-only roster and Leave League, no commissioner tools", () => {
+    const html = renderManage(leagues[1] as LeagueRecord);
+    const text = stripTags(html);
+    expect(text).toContain("League Info");
+    expect(detailsOpenTagFor(html, "League Info")).not.toContain("open");
+    expect(text).toContain("League Roster");
+    expect(text).toContain("Leave League");
+    expect(text).not.toContain("Manage League");
+    expect(html).not.toContain('id="inv-uses"');
+    expect(html).not.toContain('id="edit-lg-name"');
+    expect(text).not.toContain("Delete League");
+    expect(html).not.toContain(">Drop<");
+  });
+
+  it("commissioner Manage: open module, each tool group collapsed, incl. Lock Season Schedule", () => {
+    const html = renderManage(leagues[0] as LeagueRecord);
+    const text = stripTags(html);
+    expect(text).toContain("Manage League");
+    expect(html).toContain('aria-label="Manage league"');
+    for (const group of ["Invites", "League settings", "Scoring rules", "League Roster"]) {
+      expect(detailsOpenTagFor(html, group), group).toMatch(/class="disclosure-group/);
+      expect(detailsOpenTagFor(html, group), group).not.toContain("open");
+    }
+    expect(detailsOpenTagFor(html, "Delete league")).toContain("is-danger");
+    expect(html).toContain('id="inv-uses"');
+    expect(html).toContain('id="edit-lg-name"');
+    expect(text).toContain("Mint Invite Code");
+    expect(text).toContain("Lock Season Schedule");
+    expect(text).toContain("Delete League");
+    expect(detailsTags(html).every((tag) => !/\sopen(=|\s|>)/.test(tag))).toBe(true);
+  });
+
+  it("demo league: read-only League Info without Leave League", () => {
+    const html = renderManage(demoDetail.league, { isDemoSession: true, variant: "details" });
+    const text = stripTags(html);
+    expect(text).toContain("League Info");
+    expect(text).not.toContain("Leave League");
+    expect(text).not.toContain("Manage League");
   });
 });
 

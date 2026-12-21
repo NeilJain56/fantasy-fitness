@@ -2314,14 +2314,11 @@ table.data-table tbody tr.row-clickable:hover td {
   .matchup-hero-module {
     order: 1;
   }
-  .schedule-module {
+  .matchup-ledger-module {
     order: 2;
   }
-  .matchup-ledger-module {
+  .around-league-module {
     order: 3;
-  }
-  .matchup-lower-grid {
-    order: 4;
   }
   .btn,
   .btn-sm,
@@ -3459,4 +3456,154 @@ table.data-table tbody tr.row-clickable:hover td {
   .sync-strip-action {
     min-height: 44px;
   }
+}
+
+/* ==============================
+   League page (docs/specs/league-page-two-tabs.md)
+   "← Leagues" back · league name · role stamp, then flat underlined sub-tabs
+   (Matchup · Standings · Ally · Manage). Never pills; >= 44px targets.
+   ============================== */
+.league-page {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.league-page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 8px;
+  background: var(--bg-module-bar);
+  color: var(--ink-on-dark);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.league-page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 10px 0 4px;
+  margin-left: -4px;
+  border: none;
+  background: transparent;
+  color: var(--ink-on-dark);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.league-page-back:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.league-page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.league-page-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.league-subtabs {
+  display: flex;
+  overflow-x: auto;
+  background: var(--bg-charcoal);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  margin-bottom: 16px;
+  scrollbar-width: none;
+}
+
+.league-subtab {
+  flex: 1 0 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--ink-on-dark-muted);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.league-subtab:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.league-subtab[aria-selected="true"] {
+  color: #ffffff;
+  border-bottom-color: var(--broadcast-red);
+}
+
+.league-page-back:focus-visible,
+.league-subtab:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: -2px;
+}
+
+.league-subtab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Compact matchup week stepper ("‹ This week (Wk 3) ›") on the matchup card */
+.week-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-zebra);
+}
+
+.week-stepper-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
+.week-stepper-btn:disabled {
+  color: var(--ink-muted);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.week-stepper-btn:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+.week-stepper-btn:hover:not(:disabled) {
+  background: var(--bg-col-header);
+}
+
+.week-stepper-label {
+  min-width: 140px;
+  text-align: center;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink-primary);
 }

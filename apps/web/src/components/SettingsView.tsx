@@ -1,4 +1,13 @@
-import { FileText, LogOut, Shield, Smartphone, Trash2, UserCheck, UserRound } from "lucide-react";
+import {
+  FileText,
+  LogIn,
+  LogOut,
+  Shield,
+  Smartphone,
+  Trash2,
+  UserCheck,
+  UserRound,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { getTimeZoneOptions } from "../lib/mvp-helpers.js";
 import { isNativeApp, type NativePlatformName, type WatchBrandId } from "../lib/native-platform.js";
@@ -10,6 +19,10 @@ import type {
 } from "../lib/types.js";
 import { DataPullCheckCard } from "./DataPullCheckCard.js";
 import { MobileAppCallout } from "./MobileAppCallout.js";
+import {
+  PersonalActivityLedger,
+  type PersonalActivityLedgerProps,
+} from "./PersonalActivityLedger.js";
 import { WatchConnectPanel } from "./WatchConnectPanel.js";
 
 export const DAY_RESET_HOUR_OPTIONS: readonly { value: number; label: string }[] = [
@@ -69,7 +82,16 @@ export interface SettingsViewProps {
   onOpenNativeHealthSettings?: (() => Promise<void>) | undefined;
   onOpenPrivacyModal: () => void;
   onCheckDataPull: () => Promise<void>;
-  onSignOut: () => void;
+  /** Omitted when signed out (demo host): the Account row then offers `onSignIn` instead. */
+  onSignOut?: (() => void) | undefined;
+  onSignIn?: (() => void) | undefined;
+  /**
+   * Your own daily watch stats (steps, sleep, Zone 2, active, workouts), shown under the watch
+   * connection. Moved here from the old Ally tab.
+   */
+  activity?: PersonalActivityLedgerProps | undefined;
+  /** Demo host on web: show the interactive watch picker even outside the native shell. */
+  showInlineSyncHub?: boolean | undefined;
   blockedUsers?: BlockedUserRecord[] | undefined;
   onUnmuteUser?: ((blockedUid: string) => Promise<void>) | undefined;
   onDeleteAccount?: (() => Promise<boolean>) | undefined;
@@ -105,6 +127,9 @@ export function SettingsView({
   onOpenPrivacyModal,
   onCheckDataPull,
   onSignOut,
+  onSignIn,
+  activity,
+  showInlineSyncHub = false,
   blockedUsers = [],
   onUnmuteUser,
   onDeleteAccount,
@@ -141,9 +166,9 @@ export function SettingsView({
         onOpenHealthSettings={onOpenNativeHealthSettings}
       />
 
-      {native ? (
+      {native || showInlineSyncHub ? (
         <WatchConnectPanel
-          title="Manage Watch Connection"
+          title={native ? "Manage Watch Connection" : "Select Your Watch"}
           timezone={timezone}
           selectedBrand={selectedBrand}
           onSelectBrand={onSelectBrand}
@@ -196,6 +221,8 @@ export function SettingsView({
         </section>
       )}
 
+      {activity ? <PersonalActivityLedger {...activity} /> : null}
+
       <section className="module" aria-label="Account settings">
         <div className="module-bar">
           <h2 className="module-bar-title">
@@ -214,10 +241,17 @@ export function SettingsView({
                 One account works across all your private leagues. Raw watch samples stay private.
               </p>
             </div>
-            <button type="button" className="btn btn-dark btn-sm" onClick={onSignOut}>
-              <LogOut size={14} aria-hidden="true" />
-              Sign Out
-            </button>
+            {onSignOut ? (
+              <button type="button" className="btn btn-dark btn-sm" onClick={onSignOut}>
+                <LogOut size={14} aria-hidden="true" />
+                Sign Out
+              </button>
+            ) : onSignIn ? (
+              <button type="button" className="btn btn-red btn-sm" onClick={onSignIn}>
+                <LogIn size={14} aria-hidden="true" />
+                Sign In
+              </button>
+            ) : null}
           </div>
 
           {blockedUsers.length > 0 ? (

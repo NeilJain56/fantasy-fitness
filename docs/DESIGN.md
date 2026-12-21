@@ -82,12 +82,14 @@ All views in Fantasy Fitness MUST enforce these architectural UI patterns:
    - Top `#121316` header topped with a continuous `3px` Broadcast Red `#CC0000` stripe.
    - Left athletic league shield + Barlow Condensed `FANTASY FITNESS` title + league subtitle.
    - Center navigation uses flat bottom-underlined tabs (`3px solid #CC0000` active indicator) — **never pill buttons**.
-2. **League Scoreboard Ticker Strip:**
-   - Slim horizontal broadcast ticker directly under the demo bar / header displaying all matchups for the active week with compact shields, team abbreviations/names, live/final scores, and quick week prev/next arrows.
+2. **League Page Header + Sub-Tabs (`LeagueDetailView`)** *(replaces the old scoreboard ticker strip and season schedule strip)*:
+   - Opening a league from the Leagues list shows a dark `--bg-module-bar` header: a `>= 44px` `← Leagues` back button, the league name in Barlow Condensed, and a role stamp (`COMMISSIONER` / `MANAGER` / `DEMO`).
+   - Directly under it, a flat `--bg-charcoal` `role="tablist"` of sub-tabs: **Matchup · Standings · Ally**, plus **Manage** for the commissioner only. They use `>= 44px` targets and a `3px` Broadcast Red underline on the selected tab (never pills). Arrow, Home, and End keys move between them.
+   - The week is changed only by the compact `‹ This week (Wk N) ›` stepper on the matchup card (`>= 44px` arrow buttons; it steps back through past weeks, up to this week). Never show `Week X / N` or `Rules vN` labels in page chrome.
 3. **Deterministic SVG Team Shields / Monogram Crests (`TeamShield`):**
-   - Each manager receives a consistent, deterministic SVG athletic shield crest derived from `userId` + `displayName` initials across Ticker, Matchup, Standings, Ally Flex, and Playoff Bracket views, using curated athletic colors (Royal Navy, Cardinal, Turf, Burnt Orange, Steel, Maroon; Charcoal `#374151` + `LM` for `LEAGUE_MEDIAN_OPPONENT_ID`).
+   - Each manager receives a consistent, deterministic SVG athletic shield crest derived from `userId` + `displayName` initials across Leagues, Matchup, Standings, Ally Flex, and Playoff Bracket views, using curated athletic colors (Royal Navy, Cardinal, Turf, Burnt Orange, Steel, Maroon; Charcoal `#374151` + `LM` for `LEAGUE_MEDIAN_OPPONENT_ID`).
 4. **ESPN-Style Matchup Center (`MatchupView`):**
-   - Dark `#181A1F` header strip showing `WEEK N · DATE RANGE`, crisp solid status stamp (`LIVE`, `FINAL`, `UPCOMING`, `CORRECTING`), `RULES vN`, and compact action buttons (`Set Ally Flex`, `Apply IR Pass`).
+   - Dark `#181A1F` header strip showing the week's `DATE RANGE`, a crisp solid status stamp (`LIVE`, `FINAL`, `UPCOMING`, `CORRECTING`), and a compact `Scoring Rules` button, followed by the `‹ This week (Wk N) ›` week stepper row. Action buttons (`Set Ally Flex`, `Apply IR Pass`) sit in the strip under the banner. There is no league chat.
    - Crisp white head-to-head banner featuring large shields (`TeamShield size="lg"`), Manager/Team Name, `#Seed · W-L` record (or `W-L-T` when ties exist; omit seed or show unseeded status during `schedulePending`/pre-Week-1), giant Barlow Condensed tabular scores, `IR FLOOR` stamp if active, and center Win Probability split bar (League Navy vs Broadcast Red + point differential).
 5. **Symmetrical Lineup Box Score (`YOUR TEAM | PTS | SLOT | PTS | OPPONENT`):**
    - Seven structured scoring rows anchored by a fixed-width center `SLOT` column:
@@ -99,9 +101,10 @@ All views in Fantasy Fitness MUST enforce these architectural UI patterns:
    - Uppercase `11px` letter-spaced column headers (`#F1F3F6` fill), right-aligned tabular numeric columns, `3px` Turf Green `#157347` left border stripe on playoff-qualifying rows, explicit `PLAYOFF CUTOFF` horizontal divider row, and side-by-side **Championship Bracket** + **Redemption Cup (Consolation Bracket)** tournament tree cards with seed tags and `FIRST-ROUND BYE` stamps.
 7. **Discreet Demo / Sample Strip:**
    - Whenever viewing Demo Mode (`!isLiveAuthenticated`), display a single compact non-interactive `32px` neutral strip explaining Demo sandbox mode (or ensure `>= 44px` mobile height if an interactive button sits inside) — never a loud gradient sandbox banner.
-8. **League Tab (`LeaguesView`) — the only league switcher:**
-   - No league toggle in the top header. The bottom-bar `Leagues` tab holds exactly three things: **Your Leagues** (one `>= 56px` row per league with `TeamShield`, name, `COMMISSIONER`/`MANAGER` stamp, navy left stripe + `ACTIVE` stamp on the current league; tapping a row makes it active and opens its Matchup), **Join a League**, and **Create a League**.
-   - Commissioner tools for the active league (invites, league settings, scoring rules, roster, delete) sit in a collapsed **Manage League** module; managers get a collapsed **League Details** module (roster + Leave League). Personal settings (team name, time zone, day reset) live in Settings → Profile, never in the League tab.
+8. **Two Tabs: Leagues · Settings (`LeaguesView` + league page):**
+   - The bottom bar and desktop nav show exactly two tabs in every mode. App open always lands on the Leagues list.
+   - The Leagues list holds exactly three things: **Your Leagues** (one `>= 56px` row per league with `TeamShield`, name, `N/12 managers`, and a `COMMISSIONER`/`MANAGER`/`DEMO` stamp; tapping a row opens that league's page), **Join a League**, and **Create a League**. It has no league tools and no `ACTIVE` marker.
+   - League tools live in the league page: the commissioner's **Manage** sub-tab (Invites, League settings + Lock Season Schedule, Scoring rules, Roster, Delete) and, for everyone else, a collapsed **League Info** module at the bottom of Standings (roster, scoring rules, Leave League). Personal settings (team name, time zone, day reset) and your 7-day watch activity ledger live in Settings, never in a league.
 9. **Collapsible Sections (native `<details>/<summary>`):**
    - `details.module.module-disclosure > summary.module-bar`: a whole module that collapses; dark bar summary with a CSS chevron (rotates when open), `>= 44px` tall, white `:focus-visible` outline.
    - `details.disclosure-group > summary.disclosure-summary` (+ `.disclosure-title`, `.disclosure-meta`, `.disclosure-body`): flat, full-bleed row groups stacked inside a module with `1px` hairlines (never card-in-card). `>= 48px` summary rows, uppercase `0.8rem` labels, `--bg-col-header` fill when open. `.is-danger` turns the label Broadcast Red; `.is-inset` is the single bordered variant used inside a padded module body (e.g. Create → Advanced options).
@@ -131,5 +134,5 @@ The Design Critic (`designer-critic` / `reviewer-design`) MUST reject (`REQUEST_
 ## 7. Accessibility & Responsive Standards
 
 - **Contrast:** Maintain `>= 4.5:1` contrast (WCAG AA) for all body text, secondary labels, timestamps, and badge text.
-- **Mobile (`390x844`) Touch & Overflow:** Zero horizontal page overflow (`document.documentElement.scrollWidth <= window.innerWidth`); all primary tabs, week buttons, form fields, and action buttons keep `>= 44px` interactive height; fixed obsidian bottom tab bar (in a league: `matchup`, `standings`, `ally-sync`, `leagues`, `settings`; zero leagues: `leagues`, `settings`) stays crisp above iOS safe-area insets.
+- **Mobile (`390x844`) Touch & Overflow:** Zero horizontal page overflow (`document.documentElement.scrollWidth <= window.innerWidth`); all primary tabs, week buttons, form fields, and action buttons keep `>= 44px` interactive height; fixed obsidian bottom tab bar (always exactly `leagues`, `settings`) stays crisp above iOS safe-area insets.
 - **Keyboard Focus:** Clear `2px solid #0052A5` (`:focus-visible`) outline on interactive controls (and high-contrast `#FFFFFF` outline inside dark `#121316` header bars).

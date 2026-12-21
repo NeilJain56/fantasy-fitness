@@ -6,6 +6,10 @@
 - **PR Strategy:** `Single PR` (`feat/league-aware-navigation`)
 - **Owner / PR(s):** `feat/league-aware-navigation`
 
+> **Superseded (`feat/league-page-two-tabs`):** every mode now shows only **Leagues · Settings**;
+> Matchup / Standings / Ally are sub-tabs of a league page, and app open always lands on the Leagues
+> list. See [`league-page-two-tabs.md`](./league-page-two-tabs.md).
+
 > **Update (`feat/league-settings-simplify`):** the header league toggle (`LeagueSwitcher`,
 > `shouldShowLeagueSwitcher`) has been removed. The bottom-bar **Leagues** tab is now the only place to
 > switch leagues. See [`simplified-league-and-settings.md`](./simplified-league-and-settings.md).

@@ -5,6 +5,11 @@
 - **Branch:** `feat/league-settings-simplify`
 - **Supersedes:** the header league toggle from [`league-aware-navigation.md`](./league-aware-navigation.md)
 
+> **Partly superseded (`feat/league-page-two-tabs`):** the active-league Manage League / League
+> Details module and the `ACTIVE` marker left the League tab. League tools now live in the league
+> page (Manage sub-tab, or League Info under Standings). Header Sign Out never shows because every
+> mode has Settings. See [`league-page-two-tabs.md`](./league-page-two-tabs.md).
+
 ## 1. Problem
 
 - The top-of-app league toggle felt disconnected from the rest of the app and made no sense for
