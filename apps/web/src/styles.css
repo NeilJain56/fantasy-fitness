@@ -160,6 +160,7 @@
 
 [data-theme="cute"] {
   color-scheme: light;
+  --tab-indicator: #7b6be0;
 
   /* Lavender chrome with deep-violet ink */
   --bg-obsidian: #d9d2f7;
@@ -393,7 +394,7 @@ textarea {
 
 .nav-tab[aria-current="page"] {
   color: var(--ink-on-chrome);
-  border-bottom-color: var(--broadcast-red);
+  border-bottom-color: var(--tab-indicator, var(--broadcast-red));
 }
 
 .header-actions {
@@ -817,7 +818,7 @@ textarea {
 .week-tile[aria-pressed="true"] {
   background: var(--bg-obsidian);
   border-color: var(--bg-obsidian);
-  border-bottom-color: var(--broadcast-red);
+  border-bottom-color: var(--tab-indicator, var(--broadcast-red));
   color: var(--ink-on-chrome);
 }
 
@@ -1376,7 +1377,7 @@ table.data-table tbody tr.row-clickable:hover td {
 
 .mobile-tab[aria-current="page"] {
   color: var(--ink-on-chrome);
-  border-top-color: var(--broadcast-red);
+  border-top-color: var(--tab-indicator, var(--broadcast-red));
 }
 
 /* ==============================
@@ -1548,7 +1549,7 @@ table.data-table tbody tr.row-clickable:hover td {
 
 .roster-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
   gap: 8px;
 }
 
@@ -1690,7 +1691,7 @@ table.data-table tbody tr.row-clickable:hover td {
 .watch-tab[aria-selected="true"] {
   background: var(--bg-obsidian);
   border-color: var(--bg-obsidian);
-  border-bottom-color: var(--broadcast-red);
+  border-bottom-color: var(--tab-indicator, var(--broadcast-red));
   color: var(--ink-on-chrome);
 }
 
@@ -3415,7 +3416,7 @@ table.data-table tbody tr.row-clickable:hover td {
 
 .league-subtab[aria-selected="true"] {
   color: var(--ink-on-chrome);
-  border-bottom-color: var(--broadcast-red);
+  border-bottom-color: var(--tab-indicator, var(--broadcast-red));
 }
 
 .league-page-back:focus-visible,
