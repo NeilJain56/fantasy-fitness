@@ -816,3 +816,33 @@ input[type="date"]::-webkit-date-and-time-value {
     display: none;
   }
 }
+
+/* iOS zooms the page when a form control with text under 16px gets focus; the zoom then lets the
+   whole app pan sideways and vertically. 16px on every control prevents it on every device. */
+input,
+select,
+textarea,
+.input {
+  font-size: max(16px, 1rem);
+}
+
+/* Green "Data verified" confirmation in the setup walkthrough (matches Settings' verified state). */
+.walkthrough-verified {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--turf-tint);
+  color: var(--turf-green);
+  font-weight: 700;
+}
+
+/* While typing on a touch device, hide the bottom tab bar like native apps do (the keyboard covers that
+   area anyway). Pointer-based, not size-based, so it applies on every phone and never on desktop. */
+@media (pointer: coarse) {
+  body:has(input:focus, select:focus, textarea:focus) .mobile-bottom-nav {
+    display: none;
+  }
+}

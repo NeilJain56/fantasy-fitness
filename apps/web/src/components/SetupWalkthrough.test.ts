@@ -143,6 +143,20 @@ describe("Setup walkthrough: steps", () => {
     expect(text).toContain("Continue");
   });
 
+  it("connect + done: verified data shows a green Data verified check", () => {
+    const verified = {
+      ...unverified,
+      status: "verified",
+      verified: true,
+    } as SyncVerificationStatus;
+    const connectHtml = renderStep("connect", { syncStatus: verified });
+    expect(connectHtml).toContain("walkthrough-verified");
+    expect(stripTags(connectHtml)).toContain("Data verified");
+    expect(stripTags(connectHtml)).not.toContain("Check data pull");
+    expect(renderStep("done", { syncStatus: verified })).toContain("walkthrough-verified");
+    expect(renderStep("connect")).not.toContain("walkthrough-verified");
+  });
+
   it("done: Go to Leagues", () => {
     const text = stripTags(renderStep("done"));
     expect(text).toContain("You're all set");

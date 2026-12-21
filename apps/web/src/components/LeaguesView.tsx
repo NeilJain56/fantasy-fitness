@@ -260,6 +260,7 @@ export function LeaguesView({
                 style={{ display: "flex", flexDirection: "column", gap: "12px" }}
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const disclosure = e.currentTarget.closest("details");
                   const effectiveTz =
                     timezone === "__custom" ? customTimezone.trim() || timezone : timezone.trim();
                   if (!effectiveTz) return;
@@ -284,7 +285,10 @@ export function LeaguesView({
                       : {}),
                     autoRolloverAllyFlex,
                   }).then((ok) => {
-                    if (ok) setLeagueName("");
+                    if (!ok) return;
+                    setLeagueName("");
+                    // Fold the form away so the new league card is what you see next.
+                    if (disclosure) disclosure.open = false;
                   });
                 }}
               >

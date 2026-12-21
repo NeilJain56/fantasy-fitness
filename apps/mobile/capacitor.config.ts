@@ -31,6 +31,12 @@ const config: CapacitorConfig = {
     },
   },
   plugins: {
+    Keyboard: {
+      // Shrink the web view above the keyboard instead of letting iOS slide the whole page up,
+      // which pushed the top bar under the status bar while typing.
+      resize: "native",
+      resizeOnFullScreen: true,
+    },
     FirebaseAuthentication: {
       // Firebase JS SDK owns auth state via signInWithCredential() in apps/web/src/lib/firebase.ts
       skipNativeAuth: true,

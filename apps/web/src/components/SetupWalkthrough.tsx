@@ -234,7 +234,13 @@ export function SetupWalkthrough({
                 ? `${watchBrandName(selectedBrand)} data syncs once a day.`
                 : watchSetupTip(selectedBrand, platform)}
             </p>
-            {connected ? (
+            {connected && pullVerified ? (
+              <p className="walkthrough-verified" role="status">
+                <CheckCircle2 size={18} aria-hidden="true" />
+                Data verified
+              </p>
+            ) : null}
+            {connected && !pullVerified ? (
               <button
                 type="button"
                 className="walkthrough-link"
@@ -242,7 +248,7 @@ export function SetupWalkthrough({
                 onClick={() => void onCheckDataPull()}
               >
                 <RefreshCw size={14} aria-hidden="true" />
-                {working ? "Checking..." : pullVerified ? "Data verified" : "Check data pull"}
+                {working ? "Checking..." : "Check data pull"}
               </button>
             ) : null}
             {nativeWatchState?.permissionDenied ? (
@@ -272,6 +278,12 @@ export function SetupWalkthrough({
             <p className="walkthrough-text">
               {connected ? "Create or join a league to start." : "Connect anytime in Settings."}
             </p>
+            {pullVerified ? (
+              <p className="walkthrough-verified" role="status">
+                <CheckCircle2 size={18} aria-hidden="true" />
+                Data verified
+              </p>
+            ) : null}
           </>
         ) : null}
       </div>
