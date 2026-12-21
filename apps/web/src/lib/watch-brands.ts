@@ -1,0 +1,61 @@
+import type { NativePlatformName, WatchBrandId } from "./native-platform.js";
+
+/**
+ * The four supported watches and their one-line setup tips, shared by the setup walkthrough and
+ * Settings → Watch and data (docs/specs/mobile-walkthrough-and-modern-ui.md). Pure data only.
+ */
+export interface WatchBrandMeta {
+  id: WatchBrandId;
+  name: string;
+}
+
+export const WATCH_BRANDS: readonly WatchBrandMeta[] = [
+  { id: "apple_watch", name: "Apple Watch" },
+  { id: "garmin", name: "Garmin" },
+  { id: "pixel_watch", name: "Pixel Watch" },
+  { id: "whoop", name: "WHOOP" },
+];
+
+export function watchBrandName(brand: WatchBrandId): string {
+  return WATCH_BRANDS.find((b) => b.id === brand)?.name ?? "Watch";
+}
+
+/** The phone's health hub: Apple Health on iOS, Health Connect on Android. */
+export function healthHubName(platform: NativePlatformName): string {
+  return platform === "android" ? "Health Connect" : "Apple Health";
+}
+
+/** Label of the single primary connect button. */
+export function connectButtonLabel(platform: NativePlatformName): string {
+  return `Connect ${healthHubName(platform)}`;
+}
+
+/** True when the watch can't pair with this phone (Apple Watch on Android, Pixel Watch on iOS). */
+export function isBrandPlatformMismatch(
+  brand: WatchBrandId,
+  platform: NativePlatformName,
+): boolean {
+  return (
+    (brand === "apple_watch" && platform === "android") ||
+    (brand === "pixel_watch" && platform === "ios")
+  );
+}
+
+/** One short, brand-specific line shown under the Connect button. */
+export function watchSetupTip(brand: WatchBrandId, platform: NativePlatformName): string {
+  const hub = healthHubName(platform);
+  switch (brand) {
+    case "apple_watch":
+      return platform === "android"
+        ? "Apple Watch pairs with iPhone. Use the iOS app."
+        : "Your Apple Watch already shares with Apple Health.";
+    case "pixel_watch":
+      return platform === "ios"
+        ? "Pixel Watch pairs with Android. Use the Android app."
+        : "Turn on Health Connect sync in the Pixel Watch app.";
+    case "garmin":
+      return `Turn on ${hub} sharing in Garmin Connect.`;
+    case "whoop":
+      return `Turn on ${hub} sharing in the WHOOP app (keep Steps on).`;
+  }
+}

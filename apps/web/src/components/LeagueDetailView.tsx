@@ -15,16 +15,16 @@ export interface LeagueDetailViewProps {
   children?: ReactNode;
 }
 
-const ROLE_STAMP: Record<LeagueRole, { label: string; className: string }> = {
-  commissioner: { label: "COMMISSIONER", className: "stamp stamp-navy" },
-  manager: { label: "MANAGER", className: "stamp stamp-upcoming" },
+const ROLE_STAMP: Record<LeagueRole, { label: string }> = {
+  commissioner: { label: "Commissioner" },
+  manager: { label: "Manager" },
 };
 
 /**
  * One league's page, opened from the Leagues list (docs/specs/league-page-two-tabs.md):
- * league name, role stamp, and Matchup · Standings · Ally (· Manage) sub-tabs. It is still under
- * the Leagues bottom tab: tapping Leagues again, or swiping right from the left edge, returns to
- * the list (there is no on-screen back button).
+ * Matchup · Standings · Ally (· Manage) as a segmented control; the app header shows the league
+ * name and a back chevron. It is still under the Leagues bottom tab: the back chevron, tapping
+ * Leagues again, or swiping right from the left edge returns to the list.
  */
 /** A back swipe must start this close to the left edge, like the iOS back gesture. */
 export const EDGE_SWIPE_START_PX = 32;
@@ -95,12 +95,10 @@ export function LeagueDetailView({
         swipeStart.current = null;
       }}
     >
-      <header className="league-page-header">
-        <div className="league-page-title-row">
-          <h2 className="league-page-title">{leagueName}</h2>
-          <span className={stamp.className}>{stamp.label}</span>
-        </div>
-      </header>
+      {/* The app header shows the league name as the large page title. */}
+      <h2 className="sr-only">
+        {leagueName} · {stamp.label.toLowerCase()}
+      </h2>
 
       <div
         className="league-subtabs"

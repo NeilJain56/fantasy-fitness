@@ -1,14 +1,9 @@
 import { SCORING_PRESETS, type ScoringPresetId } from "@fantasy-fitness/scoring-engine";
-import { ChevronRight, Settings, Shield, Ticket, Users, Watch } from "lucide-react";
+import { ChevronRight, Shield, Ticket, Users } from "lucide-react";
 import { useState } from "react";
 import { buildLeagueCardStats } from "../lib/league-card.js";
-import {
-  formatCalendarDate,
-  formatShortLocalDate,
-  getDefaultSeasonStartMonday,
-  getTimeZoneOptions,
-} from "../lib/mvp-helpers.js";
-import type { LeagueRecord, SyncVerificationStatus } from "../lib/types.js";
+import { getDefaultSeasonStartMonday, getTimeZoneOptions } from "../lib/mvp-helpers.js";
+import type { LeagueRecord } from "../lib/types.js";
 import { DisclosureGroup, ModuleDisclosure } from "./Disclosure.js";
 import { MobileAppCallout } from "./MobileAppCallout.js";
 import { TeamShield } from "./TeamShield.js";
@@ -57,16 +52,9 @@ export interface CreateLeaguePayload {
 
 export interface LeaguesViewProps {
   leagues: LeagueRecord[];
-  syncVerified?: boolean | undefined;
   currentUserId: string;
   /** Opens the league page for `leagueId` (the only way into a league). */
   onOpenLeague: (leagueId: string) => void;
-  onJumpToSettings?: (() => void) | undefined;
-  /**
-   * Signed-in production sync status. When provided (non-undefined) and the user has zero leagues,
-   * the League tab shows a compact "Your Sync" strip linking to Settings.
-   */
-  syncStatus?: SyncVerificationStatus | null | undefined;
   onCreateLeague: (payload: CreateLeaguePayload) => Promise<boolean>;
   onJoinByCode: (inviteCode: string) => Promise<boolean>;
   busy: boolean;
@@ -89,11 +77,8 @@ export interface LeaguesViewProps {
  */
 export function LeaguesView({
   leagues,
-  syncVerified = true,
   currentUserId,
   onOpenLeague,
-  onJumpToSettings,
-  syncStatus,
   onCreateLeague,
   onJoinByCode,
   busy,
@@ -143,13 +128,11 @@ export function LeaguesView({
         </div>
         <div className={hasLeagues ? "module-body league-cards-body" : "module-body"}>
           {!hasLeagues ? (
-            <div className="alert-banner alert-neutral" style={{ marginBottom: 0 }}>
-              <span className="small muted">
-                {readOnlyViewer
-                  ? "You haven't joined a league yet. Create a league or paste an invite code inside the Fantasy Fitness mobile app."
-                  : "You haven't joined a league yet. Join with an invite code or create your own below."}
-              </span>
-            </div>
+            <p className="empty-state small muted">
+              {readOnlyViewer
+                ? "No leagues yet. Join or create one in the mobile app."
+                : "No leagues yet. Join or create one below."}
+            </p>
           ) : (
             <ul className="league-card-list">
               {leagues.map((lg) => {
@@ -207,14 +190,6 @@ export function LeaguesView({
         </div>
       </section>
 
-      {!hasLeagues && syncStatus !== undefined ? (
-        <SyncStrip
-          syncStatus={syncStatus}
-          settingsLabel={readOnlyViewer ? "Open Account" : "Open Settings"}
-          onJumpToSettings={onJumpToSettings}
-        />
-      ) : null}
-
       {/* 2 + 3 · Join and Create */}
       {readOnlyViewer ? (
         <section className="module" aria-label="Join or create a league in the mobile app">
@@ -223,12 +198,11 @@ export function LeaguesView({
               <Ticket size={16} aria-hidden="true" />
               Join or Create a League
             </h2>
-            <span className="stamp stamp-navy">WEB VIEWER</span>
           </div>
           <div className="module-body">
             <MobileAppCallout
-              heading="Create or Join Leagues in the Mobile App"
-              body="Start a private league, redeem an invite code, or manage commissioner settings in the Fantasy Fitness iOS or Android app. Your leagues appear here automatically for web viewing."
+              heading="Create or join in the app"
+              body="Your leagues show up here automatically."
               mobileApps={mobileApps}
             />
           </div>
@@ -242,53 +216,36 @@ export function LeaguesView({
             defaultOpen={!hasLeagues}
           >
             <div className="module-body">
-              {!syncVerified ? (
-                <div className="alert-banner alert-error" style={{ marginBottom: 0 }}>
-                  <span className="small">
-                    Verify your wearable or activity sync before joining a league.
-                  </span>
-                  {onJumpToSettings ? (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={onJumpToSettings}
-                    >
-                      Verify Sync in Settings
-                    </button>
-                  ) : null}
+              <form
+                style={{ display: "flex", gap: "8px", alignItems: "end", flexWrap: "wrap" }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = joinCode.trim();
+                  if (trimmed) {
+                    void onJoinByCode(trimmed).then((ok) => {
+                      if (ok) setJoinCode("");
+                    });
+                  }
+                }}
+              >
+                <div className="field-group" style={{ flex: "1 1 200px" }}>
+                  <label className="field-label" htmlFor="join-invite-code">
+                    Invite Code
+                  </label>
+                  <input
+                    id="join-invite-code"
+                    type="text"
+                    className="input"
+                    placeholder="Paste commissioner invite code"
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(e.target.value)}
+                    required
+                  />
                 </div>
-              ) : (
-                <form
-                  style={{ display: "flex", gap: "8px", alignItems: "end", flexWrap: "wrap" }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const trimmed = joinCode.trim();
-                    if (trimmed) {
-                      void onJoinByCode(trimmed).then((ok) => {
-                        if (ok) setJoinCode("");
-                      });
-                    }
-                  }}
-                >
-                  <div className="field-group" style={{ flex: "1 1 200px" }}>
-                    <label className="field-label" htmlFor="join-invite-code">
-                      Invite Code
-                    </label>
-                    <input
-                      id="join-invite-code"
-                      type="text"
-                      className="input"
-                      placeholder="Paste commissioner invite code"
-                      value={joinCode}
-                      onChange={(e) => setJoinCode(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <button type="submit" className="btn btn-primary" disabled={busy}>
-                    Join
-                  </button>
-                </form>
-              )}
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  Join
+                </button>
+              </form>
             </div>
           </ModuleDisclosure>
 
@@ -585,48 +542,5 @@ export function LeaguesView({
         </>
       )}
     </div>
-  );
-}
-
-function SyncStrip({
-  syncStatus,
-  settingsLabel,
-  onJumpToSettings,
-}: {
-  syncStatus: SyncVerificationStatus | null;
-  settingsLabel: string;
-  onJumpToSettings?: (() => void) | undefined;
-}) {
-  const verified = Boolean(syncStatus?.verified);
-  const lastSyncIso = syncStatus?.lastDeviceSyncAt ?? null;
-  const lastSyncLabel = lastSyncIso
-    ? `Last sync ${formatShortLocalDate(lastSyncIso)}`
-    : syncStatus?.latestSnapshotDate
-      ? `Latest data ${formatCalendarDate(syncStatus.latestSnapshotDate, false)}`
-      : "No sync yet";
-  return (
-    <section
-      className={`sync-strip${verified ? " is-verified" : " is-unverified"}`}
-      aria-label="Your sync status"
-    >
-      <span className="sync-strip-label">
-        <Watch size={15} aria-hidden="true" />
-        Your Sync
-      </span>
-      <span className={verified ? "stamp stamp-turf" : "stamp stamp-correcting"}>
-        {verified ? "VERIFIED" : "NOT VERIFIED"}
-      </span>
-      <span className="sync-strip-meta small tabular">{lastSyncLabel}</span>
-      {onJumpToSettings ? (
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm sync-strip-action"
-          onClick={onJumpToSettings}
-        >
-          <Settings size={14} aria-hidden="true" />
-          {settingsLabel}
-        </button>
-      ) : null}
-    </section>
   );
 }

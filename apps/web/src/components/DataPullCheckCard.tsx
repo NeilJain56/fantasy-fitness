@@ -254,9 +254,7 @@ export function DataPullCheckCard({
               idleHint
             ) : (
               <>
-                Select your watch above and link it through Apple Health (iOS) or Health Connect
-                (Android), then tap <strong>Check Data Pull</strong> anytime to confirm daily stats
-                are flowing in.
+                Tap <strong>Check Data Pull</strong> to confirm your stats are coming in.
               </>
             )}
           </p>

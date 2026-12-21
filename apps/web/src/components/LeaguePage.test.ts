@@ -127,16 +127,14 @@ function renderSettings(overrides: Partial<SettingsViewProps> = {}): string {
 }
 
 describe("League page header + sub-tabs", () => {
-  it("has the league name and a role stamp, and no on-screen back button", () => {
+  it("names the league and role for screen readers (the app header shows the visible title)", () => {
     const html = renderPage({ role: "commissioner", showManage: true });
     const text = stripTags(html);
     expect(html).not.toContain("league-page-back");
-    expect(text).not.toMatch(/←\s*Leagues/);
-    expect(html).toContain('class="league-page-title"');
-    expect(text).toContain("Office Iron League");
-    expect(text).toContain("COMMISSIONER");
+    expect(html).toContain('<h2 class="sr-only">');
+    expect(text).toContain("Office Iron League · commissioner");
     expect(text).toContain("PANEL CONTENT");
-    expect(stripTags(renderPage())).toContain("MANAGER");
+    expect(stripTags(renderPage())).toContain("manager");
   });
 
   it("is an accessible tablist: Matchup · Standings · Ally for managers (no Manage)", () => {
@@ -281,7 +279,7 @@ describe("Settings: personal watch stats live under the watch connection", () =>
     const text = stripTags(html);
     expect(text).toContain("7-Day Watch Activity Ledger");
     expect(text).toContain("12,345");
-    const watch = html.indexOf("Manage Watch Connection");
+    const watch = html.indexOf("Your watch");
     const ledger = html.indexOf("7-Day Watch Activity Ledger");
     const account = html.indexOf('aria-label="Account settings"');
     expect(watch).toBeGreaterThan(-1);

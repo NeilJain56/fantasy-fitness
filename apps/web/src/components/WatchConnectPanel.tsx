@@ -18,6 +18,13 @@ import {
   resolveSafeExternalUrl,
   type WatchBrandId,
 } from "../lib/native-platform.js";
+import {
+  connectButtonLabel,
+  isBrandPlatformMismatch,
+  WATCH_BRANDS,
+  watchBrandName,
+  watchSetupTip,
+} from "../lib/watch-brands.js";
 
 export interface WatchConnectPanelProps {
   title?: string | undefined;
@@ -50,60 +57,21 @@ export interface WatchConnectPanelProps {
   isNativeOverride?: boolean | undefined;
 }
 
-interface WatchBrandMeta {
-  id: WatchBrandId;
-  name: string;
-  hubHint: string;
-}
-
-const WATCH_BRANDS: readonly WatchBrandMeta[] = [
-  { id: "apple_watch", name: "Apple Watch", hubHint: "via Apple Health (iOS)" },
-  { id: "garmin", name: "Garmin", hubHint: "via Garmin Connect" },
-  { id: "pixel_watch", name: "Pixel Watch", hubHint: "via Health Connect (Android)" },
-  { id: "whoop", name: "WHOOP", hubHint: "via WHOOP app sharing" },
-];
-
 function renderBrandIcon(id: WatchBrandId) {
   switch (id) {
     case "apple_watch":
-      return <Watch size={16} aria-hidden="true" />;
+      return <Watch size={18} aria-hidden="true" />;
     case "garmin":
-      return <Activity size={16} aria-hidden="true" />;
+      return <Activity size={18} aria-hidden="true" />;
     case "pixel_watch":
-      return <Watch size={16} aria-hidden="true" />;
+      return <Watch size={18} aria-hidden="true" />;
     case "whoop":
-      return <HeartPulse size={16} aria-hidden="true" />;
+      return <HeartPulse size={18} aria-hidden="true" />;
   }
-}
-
-function getSetupInstruction(
-  brand: WatchBrandId,
-  platform: NativePlatformName,
-  isConnected: boolean,
-): string {
-  const actionLabel = isConnected ? "Sync Now" : "Connect";
-  if (brand === "apple_watch") {
-    if (platform === "android") {
-      return "Apple Watch pairs with iPhone. Sign in to the Fantasy Fitness iOS app to link Apple Health.";
-    }
-    return isConnected
-      ? "Apple Health is linked. We pull your daily totals once a day automatically, or tap Sync Now below."
-      : "Tap Connect to authorize Apple Health. We pull your daily totals once a day automatically.";
-  }
-  if (brand === "pixel_watch") {
-    if (platform === "ios") {
-      return "Pixel Watch pairs with Android. Sign in to the Fantasy Fitness Android app to link Health Connect.";
-    }
-    return `Confirm syncing is on in the Pixel Watch companion app → Health Connect, then tap ${actionLabel} below.`;
-  }
-  if (brand === "garmin") {
-    return `Enable Apple Health (or Health Connect) inside Garmin Connect, then tap ${actionLabel} below.`;
-  }
-  return `Enable Apple Health (or Health Connect) in WHOOP (keep Steps on so daily steps count too), then tap ${actionLabel} below.`;
 }
 
 export function WatchConnectPanel({
-  title = "Select Your Watch",
+  title = "Your watch",
   timezone,
   selectedBrand,
   onSelectBrand,
@@ -124,17 +92,14 @@ export function WatchConnectPanel({
   const isBusy = busy || Boolean(nativeWatchState?.syncing);
   const mockWatchHandler = useMockWatchHandler();
 
-  const isBrandMismatch =
-    native &&
-    ((selectedBrand === "apple_watch" && platform === "android") ||
-      (selectedBrand === "pixel_watch" && platform === "ios"));
+  const isBrandMismatch = native && isBrandPlatformMismatch(selectedBrand, platform);
 
   const iosAppUrl = mobileApps?.iosAppUrl ? resolveSafeExternalUrl(mobileApps.iosAppUrl) : null;
   const androidAppUrl = mobileApps?.androidAppUrl
     ? resolveSafeExternalUrl(mobileApps.androidAppUrl)
     : null;
 
-  const selectedMeta = WATCH_BRANDS.find((b) => b.id === selectedBrand) ?? WATCH_BRANDS[0];
+  const selectedName = watchBrandName(selectedBrand);
 
   return (
     <section className="module" aria-label={title}>
@@ -148,13 +113,7 @@ export function WatchConnectPanel({
             <CheckCircle2 size={12} aria-hidden="true" />
             CONNECTED
           </span>
-        ) : native ? (
-          <span className="stamp stamp-dark">
-            {platform === "ios" ? "APPLE HEALTH" : "HEALTH CONNECT"}
-          </span>
-        ) : (
-          <span className="stamp stamp-dark">MOBILE APP LINKING</span>
-        )}
+        ) : null}
       </div>
 
       <div
@@ -173,18 +132,11 @@ export function WatchConnectPanel({
                 aria-pressed={isSelected}
                 onClick={() => onSelectBrand(brand.id)}
               >
-                <div className="watch-brand-head">
-                  <div className="watch-brand-identity">
-                    <span className="watch-brand-icon">{renderBrandIcon(brand.id)}</span>
-                    <span className="watch-brand-name">{brand.name}</span>
-                  </div>
-                  {showConnected ? (
-                    <span className="stamp stamp-turf">LINKED</span>
-                  ) : isSelected ? (
-                    <span className="stamp stamp-navy">SELECTED</span>
-                  ) : null}
-                </div>
-                <p className="watch-brand-hint">{brand.hubHint}</p>
+                <span className="watch-brand-icon">{renderBrandIcon(brand.id)}</span>
+                <span className="watch-brand-name">{brand.name}</span>
+                {isSelected ? (
+                  <CheckCircle2 size={16} aria-hidden="true" className="watch-brand-check" />
+                ) : null}
               </button>
             );
           })}
@@ -194,11 +146,8 @@ export function WatchConnectPanel({
           {native ? (
             <>
               <div className="watch-setup-copy">
-                <strong style={{ fontSize: "0.88rem" }}>
-                  {selectedMeta?.name ?? "Watch"} Setup
-                </strong>
-                <p className="small" style={{ margin: "2px 0 0", color: "var(--ink-secondary)" }}>
-                  {getSetupInstruction(selectedBrand, platform, isConnected)}
+                <p className="small" style={{ margin: 0, color: "var(--ink-secondary)" }}>
+                  {watchSetupTip(selectedBrand, platform)}
                 </p>
                 {nativeWatchState?.lastSyncedAt ? (
                   <p className="watch-brand-sync tabular" style={{ marginTop: "4px" }}>
@@ -247,9 +196,7 @@ export function WatchConnectPanel({
                       onClick={() => void onConnectNativeWatch()}
                     >
                       <Watch size={14} aria-hidden="true" />
-                      {nativeWatchState?.syncing
-                        ? "Connecting..."
-                        : `Connect ${platform === "ios" ? "Apple Health" : "Health Connect"}`}
+                      {nativeWatchState?.syncing ? "Connecting..." : connectButtonLabel(platform)}
                     </button>
                   ) : null}
 
@@ -273,15 +220,8 @@ export function WatchConnectPanel({
               <div className="watch-setup-copy">
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                   <Smartphone size={15} color="var(--navy)" aria-hidden="true" />
-                  <strong style={{ fontSize: "0.88rem" }}>
-                    Link {selectedMeta?.name ?? "your watch"} in the Mobile App
-                  </strong>
+                  <strong style={{ fontSize: "0.88rem" }}>Connect {selectedName} in the app</strong>
                 </div>
-                <p className="small" style={{ margin: "4px 0 0", color: "var(--ink-secondary)" }}>
-                  Watch linking runs inside the Fantasy Fitness mobile app via Apple Health (iOS) or
-                  Health Connect (Android). Once linked on your phone, your daily totals sync here
-                  automatically.
-                </p>
               </div>
               {iosAppUrl || androidAppUrl ? (
                 <div className="watch-setup-actions">
@@ -310,7 +250,7 @@ export function WatchConnectPanel({
                 </div>
               ) : (
                 <p className="small muted" style={{ margin: "6px 0 0" }}>
-                  Mobile beta builds are distributed directly to invited league members.
+                  The app is invite-only for now.
                 </p>
               )}
               {mockWatchHandler ? (
@@ -332,7 +272,7 @@ export function WatchConnectPanel({
       </div>
 
       <div className="sync-module-footer">
-        <span className="small muted">Automatic daily sync · Raw samples stay private.</span>
+        <span className="small muted">Syncs once a day.</span>
         {onOpenPrivacyModal ? (
           <button
             type="button"
