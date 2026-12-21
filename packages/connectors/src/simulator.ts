@@ -10,14 +10,14 @@ import type { ConnectorContext, NormalizedPayload, WearableConnector } from "./i
 import { buildDailySnapshotKey, buildWorkoutKey } from "./keys.js";
 import { normalizeStandardMetricsPayload } from "./validation.js";
 
-export type DemoArchetype = "runner" | "sleeper" | "balanced" | "lifter";
+export type MockArchetype = "runner" | "sleeper" | "balanced" | "lifter";
 
-export interface GenerateDemoWeekInput {
+export interface GenerateMockWeekInput {
   userId: string;
   localDates: readonly string[];
   timeZone?: string | undefined;
   seed?: number | undefined;
-  archetype?: DemoArchetype | undefined;
+  archetype?: MockArchetype | undefined;
 }
 
 function makeSeededPrng(seedKey: string): () => number {
@@ -31,7 +31,7 @@ function makeSeededPrng(seedKey: string): () => number {
   };
 }
 
-export function generateDeterministicDemoWeek(input: GenerateDemoWeekInput): NormalizedPayload {
+export function generateDeterministicMockWeek(input: GenerateMockWeekInput): NormalizedPayload {
   if (!input.userId || input.userId.includes("\0")) {
     throw new ConnectorValidationError("INVALID_PAYLOAD", "Valid userId is required.", "userId");
   }
@@ -99,7 +99,7 @@ export function generateDeterministicDemoWeek(input: GenerateDemoWeekInput): Nor
     if (!isValidLocalDate(localDate)) {
       throw new ConnectorValidationError(
         "INVALID_DATE",
-        `Invalid localDate "${localDate}" in demo generator.`,
+        `Invalid localDate "${localDate}" in mock week generator.`,
         "localDate",
       );
     }

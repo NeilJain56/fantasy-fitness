@@ -94,13 +94,16 @@ export interface DepartedMemberRecord {
   reason?: string | undefined;
 }
 
+/**
+ * Older league documents may still carry an `isDemo` field from the removed
+ * public demo; it is ignored everywhere and never written for new leagues.
+ */
 export interface LeagueRecord {
   leagueId: string;
   name: string;
   commissionerUid: string;
   memberUids: string[];
   memberProfiles: Record<string, LeagueMemberProfile>;
-  isDemo: boolean;
   timezone: string;
   seasonStartDate: string;
   totalWeeks: number;

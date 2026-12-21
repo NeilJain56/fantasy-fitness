@@ -73,9 +73,9 @@ export {
   normalizeNativeHealthSamples,
 } from "./native-health.js";
 export {
-  type DemoArchetype,
-  type GenerateDemoWeekInput,
-  generateDeterministicDemoWeek,
+  type GenerateMockWeekInput,
+  generateDeterministicMockWeek,
+  type MockArchetype,
   SimulatorConnector,
 } from "./simulator.js";
 export { StravaConnector } from "./strava.js";

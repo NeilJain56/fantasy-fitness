@@ -59,7 +59,6 @@ export interface LeaguesViewProps {
   leagues: LeagueRecord[];
   syncVerified?: boolean | undefined;
   currentUserId: string;
-  isDemoSession: boolean;
   /** Opens the league page for `leagueId` (the only way into a league). */
   onOpenLeague: (leagueId: string) => void;
   onJumpToSettings?: (() => void) | undefined;
@@ -70,7 +69,6 @@ export interface LeaguesViewProps {
   syncStatus?: SyncVerificationStatus | null | undefined;
   onCreateLeague: (payload: CreateLeaguePayload) => Promise<boolean>;
   onJoinByCode: (inviteCode: string) => Promise<boolean>;
-  onRequireSignIn: () => void;
   busy: boolean;
   readOnlyViewer?: boolean | undefined;
   /** Your rank per leagueId (loaded lazily from standings); missing or null shows "—". */
@@ -93,13 +91,11 @@ export function LeaguesView({
   leagues,
   syncVerified = true,
   currentUserId,
-  isDemoSession,
   onOpenLeague,
   onJumpToSettings,
   syncStatus,
   onCreateLeague,
   onJoinByCode,
-  onRequireSignIn,
   busy,
   readOnlyViewer = false,
   leagueRanks,
@@ -141,15 +137,9 @@ export function LeaguesView({
             <Users size={16} aria-hidden="true" />
             Your Leagues
           </h2>
-          {isDemoSession ? (
-            <button type="button" className="btn btn-red btn-sm" onClick={onRequireSignIn}>
-              Sign In to Create / Join
-            </button>
-          ) : (
-            <span className="module-bar-sub tabular">
-              {leagues.length} {leagues.length === 1 ? "league" : "leagues"}
-            </span>
-          )}
+          <span className="module-bar-sub tabular">
+            {leagues.length} {leagues.length === 1 ? "league" : "leagues"}
+          </span>
         </div>
         <div className={hasLeagues ? "module-body league-cards-body" : "module-body"}>
           {!hasLeagues ? (
@@ -164,7 +154,7 @@ export function LeaguesView({
             <ul className="league-card-list">
               {leagues.map((lg) => {
                 const isComm = lg.commissionerUid === currentUserId;
-                const role = lg.isDemo ? "DEMO" : isComm ? "COMMISSIONER" : "MANAGER";
+                const role = isComm ? "COMMISSIONER" : "MANAGER";
                 const stats = buildLeagueCardStats(lg, leagueRanks?.[lg.leagueId], now);
                 const statsLabel = stats
                   .map((st) => `${st.label} ${st.value}${st.sub ? ` ${st.sub}` : ""}`)
@@ -173,7 +163,7 @@ export function LeaguesView({
                   <li key={lg.leagueId}>
                     <button
                       type="button"
-                      className={`league-card${isComm && !lg.isDemo ? " is-commissioner" : ""}`}
+                      className={`league-card${isComm ? " is-commissioner" : ""}`}
                       aria-label={`Open ${lg.name}. ${role.toLowerCase()}. ${statsLabel}`}
                       onClick={() => onOpenLeague(lg.leagueId)}
                     >
@@ -183,7 +173,7 @@ export function LeaguesView({
                           <span className="league-card-name">{lg.name}</span>
                           <span
                             className={
-                              lg.isDemo || isComm
+                              isComm
                                 ? "stamp stamp-navy league-card-role"
                                 : "stamp stamp-upcoming league-card-role"
                             }
@@ -217,7 +207,7 @@ export function LeaguesView({
         </div>
       </section>
 
-      {!hasLeagues && !isDemoSession && syncStatus !== undefined ? (
+      {!hasLeagues && syncStatus !== undefined ? (
         <SyncStrip
           syncStatus={syncStatus}
           settingsLabel={readOnlyViewer ? "Open Account" : "Open Settings"}
@@ -249,21 +239,10 @@ export function LeaguesView({
             ariaLabel="Join a league"
             title="Join a League"
             icon={<Ticket size={16} aria-hidden="true" />}
-            defaultOpen={!hasLeagues && !isDemoSession}
+            defaultOpen={!hasLeagues}
           >
             <div className="module-body">
-              {isDemoSession ? (
-                <div className="alert-banner alert-neutral" style={{ marginBottom: 0 }}>
-                  <span className="small muted">Sign in to redeem a private invite code.</span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={onRequireSignIn}
-                  >
-                    Sign In
-                  </button>
-                </div>
-              ) : !syncVerified ? (
+              {!syncVerified ? (
                 <div className="alert-banner alert-error" style={{ marginBottom: 0 }}>
                   <span className="small">
                     Verify your wearable or activity sync before joining a league.
@@ -317,303 +296,290 @@ export function LeaguesView({
             ariaLabel="Create a league"
             title="Create a League"
             icon={<Shield size={16} aria-hidden="true" />}
-            defaultOpen={!hasLeagues && !isDemoSession}
+            defaultOpen={!hasLeagues}
           >
             <div className="module-body">
-              {isDemoSession ? (
-                <div className="alert-banner alert-neutral" style={{ marginBottom: 0 }}>
-                  <span className="small muted">Sign in to start your own private league.</span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={onRequireSignIn}
-                  >
-                    Sign In
-                  </button>
+              <form
+                style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const effectiveTz =
+                    timezone === "__custom" ? customTimezone.trim() || timezone : timezone.trim();
+                  if (!effectiveTz) return;
+                  const parsedCap = Math.max(
+                    4,
+                    Math.min(24, Math.round(parseNumberInput(maxMembers, 12))),
+                  );
+                  const parsedConsolation = consolationBracketName.trim();
+                  void onCreateLeague({
+                    name: leagueName.trim(),
+                    timezone: effectiveTz,
+                    seasonStartDate: seasonStartDate || undefined,
+                    totalWeeks: parseNumberInput(totalWeeks, 16),
+                    regularSeasonWeeks: parseNumberInput(regularSeasonWeeks, 13),
+                    statCorrectionHours: parseNumberInput(statCorrectionHours, 36),
+                    irPassesPerSeason: parseNumberInput(irPassesPerSeason, 1),
+                    useLeagueMedian,
+                    scoringPreset,
+                    maxMembers: parsedCap,
+                    ...(parsedConsolation.length >= 2
+                      ? { consolationBracketName: parsedConsolation }
+                      : {}),
+                    autoRolloverAllyFlex,
+                  }).then((ok) => {
+                    if (ok) setLeagueName("");
+                  });
+                }}
+              >
+                <div className="field-group">
+                  <label className="field-label" htmlFor="new-lg-name">
+                    League Name
+                  </label>
+                  <input
+                    id="new-lg-name"
+                    type="text"
+                    className="input"
+                    value={leagueName}
+                    onChange={(e) => setLeagueName(e.target.value)}
+                    placeholder="Bay Area Pacers"
+                    minLength={2}
+                    maxLength={64}
+                    required
+                  />
                 </div>
-              ) : (
-                <form
-                  style={{ display: "flex", flexDirection: "column", gap: "12px" }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const effectiveTz =
-                      timezone === "__custom" ? customTimezone.trim() || timezone : timezone.trim();
-                    if (!effectiveTz) return;
-                    const parsedCap = Math.max(
-                      4,
-                      Math.min(24, Math.round(parseNumberInput(maxMembers, 12))),
-                    );
-                    const parsedConsolation = consolationBracketName.trim();
-                    void onCreateLeague({
-                      name: leagueName.trim(),
-                      timezone: effectiveTz,
-                      seasonStartDate: seasonStartDate || undefined,
-                      totalWeeks: parseNumberInput(totalWeeks, 16),
-                      regularSeasonWeeks: parseNumberInput(regularSeasonWeeks, 13),
-                      statCorrectionHours: parseNumberInput(statCorrectionHours, 36),
-                      irPassesPerSeason: parseNumberInput(irPassesPerSeason, 1),
-                      useLeagueMedian,
-                      scoringPreset,
-                      maxMembers: parsedCap,
-                      ...(parsedConsolation.length >= 2
-                        ? { consolationBracketName: parsedConsolation }
-                        : {}),
-                      autoRolloverAllyFlex,
-                    }).then((ok) => {
-                      if (ok) setLeagueName("");
-                    });
-                  }}
-                >
+                <div className="grid-2 form-grid">
                   <div className="field-group">
-                    <label className="field-label" htmlFor="new-lg-name">
-                      League Name
+                    <label className="field-label" htmlFor="new-lg-start">
+                      Season Start (Week 1 Monday)
                     </label>
                     <input
-                      id="new-lg-name"
-                      type="text"
-                      className="input"
-                      value={leagueName}
-                      onChange={(e) => setLeagueName(e.target.value)}
-                      placeholder="Bay Area Pacers"
-                      minLength={2}
-                      maxLength={64}
+                      id="new-lg-start"
+                      type="date"
+                      className="input tabular"
+                      value={seasonStartDate}
+                      onChange={(e) => setSeasonStartDate(e.target.value)}
                       required
                     />
                   </div>
-                  <div className="grid-2 form-grid">
-                    <div className="field-group">
-                      <label className="field-label" htmlFor="new-lg-start">
-                        Season Start (Week 1 Monday)
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="new-lg-tz">
+                      League Timezone
+                    </label>
+                    <select
+                      id="new-lg-tz"
+                      className="input"
+                      value={timezone}
+                      onChange={(e) => {
+                        const nextTz = e.target.value;
+                        setTimezone(nextTz);
+                        if (nextTz !== "__custom") {
+                          setSeasonStartDate(getDefaultSeasonStartMonday(nextTz));
+                        }
+                      }}
+                    >
+                      {tzOptions.map((tz) => (
+                        <option key={tz.value} value={tz.value}>
+                          {tz.label}
+                        </option>
+                      ))}
+                      <option value="__custom">Other (Custom IANA)…</option>
+                    </select>
+                  </div>
+                  {timezone === "__custom" ? (
+                    <div className="field-group" style={{ gridColumn: "1 / -1" }}>
+                      <label className="field-label" htmlFor="new-lg-tz-custom">
+                        Custom IANA Timezone
                       </label>
                       <input
-                        id="new-lg-start"
-                        type="date"
-                        className="input tabular"
-                        value={seasonStartDate}
-                        onChange={(e) => setSeasonStartDate(e.target.value)}
+                        id="new-lg-tz-custom"
+                        type="text"
+                        className="input"
+                        value={customTimezone}
+                        onChange={(e) => setCustomTimezone(e.target.value)}
+                        placeholder="e.g. Europe/Berlin"
                         required
                       />
                     </div>
-                    <div className="field-group">
-                      <label className="field-label" htmlFor="new-lg-tz">
-                        League Timezone
-                      </label>
-                      <select
-                        id="new-lg-tz"
-                        className="input"
-                        value={timezone}
-                        onChange={(e) => {
-                          const nextTz = e.target.value;
-                          setTimezone(nextTz);
-                          if (nextTz !== "__custom") {
-                            setSeasonStartDate(getDefaultSeasonStartMonday(nextTz));
-                          }
-                        }}
-                      >
-                        {tzOptions.map((tz) => (
-                          <option key={tz.value} value={tz.value}>
-                            {tz.label}
-                          </option>
-                        ))}
-                        <option value="__custom">Other (Custom IANA)…</option>
-                      </select>
+                  ) : null}
+                </div>
+                <span className="small muted">
+                  Defaults: 16 weeks (13 + 3 playoff), Balanced scoring, 12 managers.
+                </span>
+
+                <DisclosureGroup inset title="Advanced options">
+                  <fieldset className="preset-grid-fieldset">
+                    <legend className="field-label" style={{ marginBottom: "6px" }}>
+                      Scoring Preset
+                    </legend>
+                    <div className="preset-grid">
+                      {presetList.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className="preset-card"
+                          aria-pressed={scoringPreset === preset.id}
+                          onClick={() => setScoringPreset(preset.id)}
+                        >
+                          <div className="preset-card-title">{preset.name}</div>
+                          <div className="preset-card-sub">{preset.subtitle}</div>
+                        </button>
+                      ))}
                     </div>
-                    {timezone === "__custom" ? (
-                      <div className="field-group" style={{ gridColumn: "1 / -1" }}>
-                        <label className="field-label" htmlFor="new-lg-tz-custom">
-                          Custom IANA Timezone
-                        </label>
-                        <input
-                          id="new-lg-tz-custom"
-                          type="text"
-                          className="input"
-                          value={customTimezone}
-                          onChange={(e) => setCustomTimezone(e.target.value)}
-                          placeholder="e.g. Europe/Berlin"
-                          required
-                        />
-                      </div>
-                    ) : null}
+                  </fieldset>
+
+                  <div className="field-group">
+                    <span className="field-label">Season Length</span>
+                    <div className="quick-preset-row">
+                      {SEASON_LENGTH_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.total}
+                          type="button"
+                          className={`btn btn-sm ${
+                            parseNumberInput(totalWeeks, 16) === opt.total &&
+                            parseNumberInput(regularSeasonWeeks, 13) === opt.regular
+                              ? "btn-navy"
+                              : "btn-secondary"
+                          }`}
+                          onClick={() => {
+                            setTotalWeeks(String(opt.total));
+                            setRegularSeasonWeeks(String(opt.regular));
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <span className="small muted">
-                    Defaults: 16 weeks (13 + 3 playoff), Balanced scoring, 12 managers.
-                  </span>
 
-                  <DisclosureGroup inset title="Advanced options">
-                    <fieldset className="preset-grid-fieldset">
-                      <legend className="field-label" style={{ marginBottom: "6px" }}>
-                        Scoring Preset
-                      </legend>
-                      <div className="preset-grid">
-                        {presetList.map((preset) => (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            className="preset-card"
-                            aria-pressed={scoringPreset === preset.id}
-                            onClick={() => setScoringPreset(preset.id)}
-                          >
-                            <div className="preset-card-title">{preset.name}</div>
-                            <div className="preset-card-sub">{preset.subtitle}</div>
-                          </button>
-                        ))}
-                      </div>
-                    </fieldset>
-
+                  <div className="grid-2 form-grid">
                     <div className="field-group">
-                      <span className="field-label">Season Length</span>
+                      <label className="field-label" htmlFor="new-lg-total">
+                        Total Weeks (2–26)
+                      </label>
+                      <input
+                        id="new-lg-total"
+                        type="number"
+                        min={2}
+                        max={26}
+                        className="input tabular"
+                        value={totalWeeks}
+                        onChange={(e) => setTotalWeeks(e.target.value)}
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="new-lg-reg">
+                        Regular Weeks
+                      </label>
+                      <input
+                        id="new-lg-reg"
+                        type="number"
+                        min={1}
+                        max={26}
+                        className="input tabular"
+                        value={regularSeasonWeeks}
+                        onChange={(e) => setRegularSeasonWeeks(e.target.value)}
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="new-lg-cap">
+                        Max Managers (4–24)
+                      </label>
                       <div className="quick-preset-row">
-                        {SEASON_LENGTH_OPTIONS.map((opt) => (
+                        {LEAGUE_CAP_OPTIONS.map((cap) => (
                           <button
-                            key={opt.total}
+                            key={cap}
                             type="button"
                             className={`btn btn-sm ${
-                              parseNumberInput(totalWeeks, 16) === opt.total &&
-                              parseNumberInput(regularSeasonWeeks, 13) === opt.regular
+                              parseNumberInput(maxMembers, 12) === cap
                                 ? "btn-navy"
                                 : "btn-secondary"
                             }`}
-                            onClick={() => {
-                              setTotalWeeks(String(opt.total));
-                              setRegularSeasonWeeks(String(opt.regular));
-                            }}
+                            onClick={() => setMaxMembers(String(cap))}
                           >
-                            {opt.label}
+                            {cap}
                           </button>
                         ))}
                       </div>
-                    </div>
-
-                    <div className="grid-2 form-grid">
-                      <div className="field-group">
-                        <label className="field-label" htmlFor="new-lg-total">
-                          Total Weeks (2–26)
-                        </label>
-                        <input
-                          id="new-lg-total"
-                          type="number"
-                          min={2}
-                          max={26}
-                          className="input tabular"
-                          value={totalWeeks}
-                          onChange={(e) => setTotalWeeks(e.target.value)}
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label className="field-label" htmlFor="new-lg-reg">
-                          Regular Weeks
-                        </label>
-                        <input
-                          id="new-lg-reg"
-                          type="number"
-                          min={1}
-                          max={26}
-                          className="input tabular"
-                          value={regularSeasonWeeks}
-                          onChange={(e) => setRegularSeasonWeeks(e.target.value)}
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label className="field-label" htmlFor="new-lg-cap">
-                          Max Managers (4–24)
-                        </label>
-                        <div className="quick-preset-row">
-                          {LEAGUE_CAP_OPTIONS.map((cap) => (
-                            <button
-                              key={cap}
-                              type="button"
-                              className={`btn btn-sm ${
-                                parseNumberInput(maxMembers, 12) === cap
-                                  ? "btn-navy"
-                                  : "btn-secondary"
-                              }`}
-                              onClick={() => setMaxMembers(String(cap))}
-                            >
-                              {cap}
-                            </button>
-                          ))}
-                        </div>
-                        <input
-                          id="new-lg-cap"
-                          type="number"
-                          min={4}
-                          max={24}
-                          className="input tabular"
-                          value={maxMembers}
-                          onChange={(e) => setMaxMembers(e.target.value)}
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label className="field-label" htmlFor="new-lg-consolation">
-                          Consolation Bracket Name
-                        </label>
-                        <input
-                          id="new-lg-consolation"
-                          type="text"
-                          className="input"
-                          minLength={2}
-                          maxLength={48}
-                          value={consolationBracketName}
-                          onChange={(e) => setConsolationBracketName(e.target.value)}
-                          placeholder="Redemption Cup"
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label className="field-label" htmlFor="new-lg-corr">
-                          Stat Correction (hrs)
-                        </label>
-                        <input
-                          id="new-lg-corr"
-                          type="number"
-                          min={0}
-                          max={168}
-                          className="input tabular"
-                          value={statCorrectionHours}
-                          onChange={(e) => setStatCorrectionHours(e.target.value)}
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label className="field-label" htmlFor="new-lg-ir">
-                          IR Passes / Season
-                        </label>
-                        <input
-                          id="new-lg-ir"
-                          type="number"
-                          min={0}
-                          max={4}
-                          className="input tabular"
-                          value={irPassesPerSeason}
-                          onChange={(e) => setIrPassesPerSeason(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                    <label style={CHECKBOX_ROW_STYLE}>
                       <input
-                        type="checkbox"
-                        checked={useLeagueMedian}
-                        onChange={(e) => setUseLeagueMedian(e.target.checked)}
+                        id="new-lg-cap"
+                        type="number"
+                        min={4}
+                        max={24}
+                        className="input tabular"
+                        value={maxMembers}
+                        onChange={(e) => setMaxMembers(e.target.value)}
                       />
-                      League Median Ghost for odd member counts
-                    </label>
-                    <label style={CHECKBOX_ROW_STYLE}>
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="new-lg-consolation">
+                        Consolation Bracket Name
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={autoRolloverAllyFlex}
-                        onChange={(e) => setAutoRolloverAllyFlex(e.target.checked)}
+                        id="new-lg-consolation"
+                        type="text"
+                        className="input"
+                        minLength={2}
+                        maxLength={48}
+                        value={consolationBracketName}
+                        onChange={(e) => setConsolationBracketName(e.target.value)}
+                        placeholder="Redemption Cup"
                       />
-                      Auto-carry last Ally Flex pick when eligible
-                    </label>
-                  </DisclosureGroup>
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="new-lg-corr">
+                        Stat Correction (hrs)
+                      </label>
+                      <input
+                        id="new-lg-corr"
+                        type="number"
+                        min={0}
+                        max={168}
+                        className="input tabular"
+                        value={statCorrectionHours}
+                        onChange={(e) => setStatCorrectionHours(e.target.value)}
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="new-lg-ir">
+                        IR Passes / Season
+                      </label>
+                      <input
+                        id="new-lg-ir"
+                        type="number"
+                        min={0}
+                        max={4}
+                        className="input tabular"
+                        value={irPassesPerSeason}
+                        onChange={(e) => setIrPassesPerSeason(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <label style={CHECKBOX_ROW_STYLE}>
+                    <input
+                      type="checkbox"
+                      checked={useLeagueMedian}
+                      onChange={(e) => setUseLeagueMedian(e.target.checked)}
+                    />
+                    League Median Ghost for odd member counts
+                  </label>
+                  <label style={CHECKBOX_ROW_STYLE}>
+                    <input
+                      type="checkbox"
+                      checked={autoRolloverAllyFlex}
+                      onChange={(e) => setAutoRolloverAllyFlex(e.target.checked)}
+                    />
+                    Auto-carry last Ally Flex pick when eligible
+                  </label>
+                </DisclosureGroup>
 
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={busy || leagueName.trim().length < 2}
-                  >
-                    Create League
-                  </button>
-                </form>
-              )}
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={busy || leagueName.trim().length < 2}
+                >
+                  Create League
+                </button>
+              </form>
             </div>
           </ModuleDisclosure>
         </>

@@ -1,5 +1,7 @@
 # Feature Spec: League-Aware Navigation (0 / 1 / Many Leagues)
 
+> **Update (2026-12-20):** The public demo (demo host, demo leagues, client demo engine) was removed in favor of staging; see [`remove-demo.md`](./remove-demo.md). Demo references below are historical.
+
 - **Slug:** `league-aware-navigation`
 - **Status:** `Implemented`
 - **Milestone:** `Milestone 11 — Seamless League-Aware Navigation`

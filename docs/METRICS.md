@@ -50,6 +50,8 @@ Maintained by the **Metrics & Workflow Retro Team** ([`metrics-analyst`](../.age
 
 ## Workflow Evolution Log
 
+> **2026-12-20:** The public demo sandbox (and the client demo engine referenced in older rows below) was removed in favor of staging; see [`specs/remove-demo.md`](./specs/remove-demo.md). Older entries are kept as history.
+
 Records surgical, right-sized updates made by `workflow-retro` (including both added guardrails and removed prompt complexity):
 
 - **2026-12-17 (PR #2):** Established Stage 1 Think Tank Swarm, Stacked PR decomposition, fail-if-broken tests, 5-round Dev/QA/Review loops, native CI (`main` + `stack/**`), zero-impact CVE auto-merge, Metrics Retro loop, and updated autonomy to `AUTO_MERGE_ON_GREEN` per user authorization.

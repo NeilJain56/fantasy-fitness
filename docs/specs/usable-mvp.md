@@ -1,5 +1,7 @@
 # Feature Spec: Fantasy Fitness Real-World Usable MVP
 
+> **Update (2026-12-20):** The public demo (demo host, demo leagues, client demo engine) was removed in favor of staging; see [`remove-demo.md`](./remove-demo.md). Demo references below are historical.
+
 - **Slug:** `usable-mvp`
 - **Status:** `Complete` (`Slice 03/03`)
 - **Milestone:** `Milestone 5 — Real-World Usable MVP`

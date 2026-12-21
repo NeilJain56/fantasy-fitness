@@ -246,7 +246,6 @@ describe("createMarketingServer", () => {
     const { distDir } = createFixtureDist();
     const baseUrl = await startServer(distDir, {
       APP_BASE_URL: "https://staging.fantasy-fitness.cloud.run/extra?q=1",
-      DEMO_BASE_URL: "https://demo.staging.example/extra?x=2",
     });
 
     const healthGet = await fetch(`${baseUrl}/healthz`);
@@ -274,13 +273,11 @@ describe("createMarketingServer", () => {
     vm.runInNewContext(cfgBody, sandbox);
     const cfgObj = sandbox.window.__FF_MARKETING_CONFIG__ as {
       appBaseUrl: string;
-      demoBaseUrl: string;
       iosAppUrl: string | null;
       androidAppUrl: string | null;
     };
     expect(cfgObj).toEqual({
       appBaseUrl: "https://staging.fantasy-fitness.cloud.run",
-      demoBaseUrl: "https://demo.staging.example",
       iosAppUrl: null,
       androidAppUrl: null,
     });
@@ -348,7 +345,6 @@ describe("createMarketingServer", () => {
     const baseUrl = await startServer(distDir, {
       K_SERVICE: "fantasy-fitness-site",
       APP_BASE_URL: "http://127.0.0.1:8080",
-      DEMO_BASE_URL: "http://127.0.0.1:8081",
       IOS_APP_URL: "https://apps.apple.com/app/id1234567890",
       ANDROID_APP_URL: "http://insecure.example/app",
     });
@@ -364,7 +360,6 @@ describe("createMarketingServer", () => {
     vm.runInNewContext(await cfgRes.text(), sandbox);
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
       appBaseUrl: "https://app.fantasyfitness.club",
-      demoBaseUrl: "https://demo.fantasyfitness.club",
       iosAppUrl: "https://apps.apple.com/app/id1234567890",
       androidAppUrl: null,
     });
@@ -470,7 +465,6 @@ describe("createMarketingServer", () => {
     vm.runInNewContext(await cfgFallback.text(), sandbox);
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
       appBaseUrl: "https://app.fantasyfitness.club",
-      demoBaseUrl: "https://demo.fantasyfitness.club",
       iosAppUrl: null,
       androidAppUrl: null,
     });

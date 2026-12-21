@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { getDemoLeagueDetail, loadDemoState } from "../lib/demo-engine.js";
 import { buildLeagueCardStats, findMyRank, getLeagueWeekStatus } from "../lib/league-card.js";
+import { fixtureLeague } from "../lib/test-league-fixture.js";
 import type { LeagueRecord, SyncVerificationStatus, UserProfileRecord } from "../lib/types.js";
 import { LeaguesView, type LeaguesViewProps } from "./LeaguesView.js";
 import {
@@ -27,12 +27,9 @@ const appSource = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
 const stylesSource = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 const indexHtml = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
 
-const demoDetail = getDemoLeagueDetail(loadDemoState());
-
 function league(overrides: Partial<LeagueRecord>): LeagueRecord {
   return {
-    ...demoDetail.league,
-    isDemo: false,
+    ...fixtureLeague,
     timezone: "UTC",
     totalWeeks: 16,
     maxMembers: 12,
@@ -69,11 +66,9 @@ function renderLeagues(overrides: Partial<LeaguesViewProps> = {}): string {
     createElement(LeaguesView, {
       leagues: [inSeason, preSeason, finished],
       currentUserId: "u_you",
-      isDemoSession: false,
       onOpenLeague: vi.fn(),
       onCreateLeague: vi.fn(async () => true),
       onJoinByCode: vi.fn(async () => true),
-      onRequireSignIn: vi.fn(),
       busy: false,
       now: NOW,
       ...overrides,
@@ -221,10 +216,9 @@ describe("Leagues list stat cards", () => {
     expect(findMyRank(null, "u_you")).toBeNull();
   });
 
-  it("App loads ranks lazily from standings for signed-in, non-demo leagues", () => {
+  it("App loads ranks lazily from standings for signed-in leagues", () => {
     expect(appSource).toContain("leagueRanks={cardRanks}");
     expect(appSource).toContain("runWithConcurrency(pending, 2");
-    expect(appSource).toMatch(/!lg\.isDemo &&/);
   });
 });
 
@@ -235,7 +229,7 @@ describe("Settings: collapsible sections", () => {
     expect(list.map((s) => s.open)).toEqual([true, false, false, false, false, false]);
   });
 
-  it("without a profile form (demo host) Watch and data comes first and opens", () => {
+  it("without a profile form (signed out) Watch and data comes first and opens", () => {
     const list = sections(
       renderSettings({
         onSaveProfile: undefined,
@@ -309,7 +303,7 @@ describe("Settings: notifications", () => {
     expect(html).toContain("mobile-app-callout");
   });
 
-  it("demo host: no Notifications section", () => {
+  it("hidden variant: no Notifications section", () => {
     const html = renderSettings({ notificationsVariant: "hidden" });
     expect(sections(html).map((s) => s.title)).not.toContain("Notifications");
     expect(html).not.toContain('role="switch"');

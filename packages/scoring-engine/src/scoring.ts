@@ -136,7 +136,6 @@ export interface ResolveSnapshotsInput {
   userId: string;
   window: WeekWindow;
   snapshots: readonly DailyMetricSnapshot[];
-  isDemoLeague?: boolean | undefined;
 }
 
 export interface MergedDailySnapshotRecord {
@@ -275,7 +274,6 @@ function mergeCandidatesForLocalDate(
 export function mergeDailySnapshotsForWeek(
   input: ResolveSnapshotsInput,
 ): MergedDailySnapshotRecord[] {
-  const isDemoLeague = input.isDemoLeague ?? false;
   const weekDates = new Set(input.window.localDates);
   const candidatesByDate = new Map<string, DailyMetricSnapshot[]>();
 
@@ -287,7 +285,7 @@ export function mergeDailySnapshotsForWeek(
       continue;
     }
     validateSnapshotFields(snapshot);
-    if (!isDemoLeague && isSimulatorEntry(snapshot.source, snapshot.provenance)) {
+    if (isSimulatorEntry(snapshot.source, snapshot.provenance)) {
       continue;
     }
     const existingList = candidatesByDate.get(snapshot.localDate) ?? [];
@@ -314,7 +312,6 @@ export interface ComputeTrailingBaselineInput {
   currentWeekStartLocalDate: string;
   snapshots: readonly DailyMetricSnapshot[];
   lookbackDays?: number | undefined;
-  isDemoLeague?: boolean | undefined;
 }
 
 export function computeTrailingCardioBaseline(
@@ -351,7 +348,6 @@ export function computeTrailingCardioBaseline(
     userId: input.userId,
     window: pseudoWindow,
     snapshots: input.snapshots,
-    isDemoLeague: input.isDemoLeague,
   });
 
   let vo2Sum = 0;
@@ -536,12 +532,10 @@ export interface ScoreUserWeekInput {
   workouts?: readonly WorkoutEvent[] | undefined;
   baseline?: CardioBaseline | undefined;
   ruleset?: ScoringRuleset | undefined;
-  isDemoLeague?: boolean | undefined;
 }
 
 export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdown {
   const ruleset = input.ruleset ?? DEFAULT_SCORING_RULESET;
-  const isDemoLeague = input.isDemoLeague ?? false;
   validateScoringRuleset(ruleset);
 
   const effectiveTz = input.memberTimeZone ?? input.timeZone;
@@ -555,7 +549,6 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
     userId: input.userId,
     window: effectiveWindow,
     snapshots: input.snapshots,
-    isDemoLeague,
   });
 
   const mergedByDate = new Map<string, MergedDailySnapshotRecord>();
@@ -578,7 +571,7 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
     }
     assertValidProvenance(workout.provenance, "workout.provenance");
     assertNonNegativeFinite(workout.durationSec, "workout.durationSec");
-    if (!isDemoLeague && isSimulatorEntry(workout.source, workout.provenance)) {
+    if (isSimulatorEntry(workout.source, workout.provenance)) {
       continue;
     }
     const compositeExternalKey = `${workout.userId}\0${workout.source}\0${workout.externalId}`;

@@ -117,7 +117,7 @@ export interface SettingsViewProps {
   profile?: UserProfileRecord | null | undefined;
   /** Prefill for the team name when the profile has none yet (active league name, then session). */
   defaultTeamName?: string | undefined;
-  /** When omitted (demo / signed-out), the Profile form is not rendered. */
+  /** When omitted (signed out), the Profile form is not rendered. */
   onSaveProfile?: ((patch: UserProfilePatch) => Promise<ProfileSaveResult>) | undefined;
   timezone: string;
   syncStatus: SyncVerificationStatus | null;
@@ -146,7 +146,7 @@ export interface SettingsViewProps {
   onOpenNativeHealthSettings?: (() => Promise<void>) | undefined;
   onOpenPrivacyModal: () => void;
   onCheckDataPull: () => Promise<void>;
-  /** Omitted when signed out (demo host): the Account row then offers `onSignIn` instead. */
+  /** Omitted when signed out: the Account row then offers `onSignIn` instead. */
   onSignOut?: (() => void) | undefined;
   onSignIn?: (() => void) | undefined;
   /**
@@ -154,8 +154,6 @@ export interface SettingsViewProps {
    * connection. Moved here from the old Ally tab.
    */
   activity?: PersonalActivityLedgerProps | undefined;
-  /** Demo host on web: show the interactive watch picker even outside the native shell. */
-  showInlineSyncHub?: boolean | undefined;
   blockedUsers?: BlockedUserRecord[] | undefined;
   onUnmuteUser?: ((blockedUid: string) => Promise<void>) | undefined;
   onDeleteAccount?: (() => Promise<boolean>) | undefined;
@@ -165,7 +163,7 @@ export interface SettingsViewProps {
   onChangeTheme?: ((pref: ThemePreference) => void) | undefined;
   /**
    * Settings → Notifications: switches in the phone app (and staging preview), a pointer to the
-   * phone app on the web viewer, hidden on the demo host.
+   * phone app on the web viewer, or hidden entirely.
    */
   notificationsVariant?: "app" | "web-viewer" | "hidden" | undefined;
   /** Saves switches to the account profile; resolves false on failure (the switch reverts). */
@@ -203,7 +201,6 @@ export function SettingsView({
   onSignOut,
   onSignIn,
   activity,
-  showInlineSyncHub = false,
   blockedUsers = [],
   onUnmuteUser,
   onDeleteAccount,
@@ -261,9 +258,9 @@ export function SettingsView({
             onOpenHealthSettings={onOpenNativeHealthSettings}
           />
 
-          {native || showInlineSyncHub ? (
+          {native ? (
             <WatchConnectPanel
-              title={native ? "Manage Watch Connection" : "Select Your Watch"}
+              title="Manage Watch Connection"
               timezone={timezone}
               selectedBrand={selectedBrand}
               onSelectBrand={onSelectBrand}

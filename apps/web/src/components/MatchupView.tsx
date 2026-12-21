@@ -53,7 +53,6 @@ export interface MatchupViewProps {
   selectedWeek: number;
   onSelectWeek: (week: number) => void;
   currentUserId: string;
-  isDemoSession: boolean;
   freshInviteCode: string | null;
   inviteCount: number;
   onLoadIrPreview: (weekNumber: number) => Promise<IrPreviewResponse>;
@@ -115,7 +114,7 @@ function provenanceLabel(provenance: string | null): string {
   if (provenance === "watch" || provenance === "shortcut") return "Watch";
   if (provenance === "oauth") return "Synced";
   if (provenance === "manual") return "Manual";
-  if (provenance === "simulator") return "Demo";
+  if (provenance === "simulator") return "Simulated";
   return "Empty";
 }
 
@@ -193,7 +192,6 @@ export function MatchupView({
   selectedWeek,
   onSelectWeek,
   currentUserId,
-  isDemoSession,
   freshInviteCode,
   inviteCount,
   onLoadIrPreview,
@@ -524,8 +522,7 @@ export function MatchupView({
       {matchupsData.schedulePending ||
       (detail.league.memberUids.length >= 2 &&
         !detail.league.lockedSchedule?.length &&
-        detail.currentWeekNumber === 0 &&
-        !detail.league.isDemo) ? (
+        detail.currentWeekNumber === 0) ? (
         <section className="module matchup-hero-module" aria-label="Pre-season league lobby">
           <div className="module-bar">
             <h2 className="module-bar-title">
@@ -556,7 +553,7 @@ export function MatchupView({
 
           <div className="module-body">
             <div className="lobby-section">
-              {!readOnlyViewer && !isDemoSession && onJumpToSettingsTab ? (
+              {!readOnlyViewer && onJumpToSettingsTab ? (
                 <p className="small muted" style={{ margin: "0 0 10px" }}>
                   Your team name is set once for all your leagues in{" "}
                   <button type="button" className="link-inline" onClick={onJumpToSettingsTab}>
@@ -610,7 +607,7 @@ export function MatchupView({
               </div>
             ) : null}
 
-            {!readOnlyViewer && isCommissioner && !detail.league.isDemo ? (
+            {!readOnlyViewer && isCommissioner ? (
               <div className="lobby-section">
                 <div
                   style={{

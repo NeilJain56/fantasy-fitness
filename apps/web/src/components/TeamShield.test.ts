@@ -20,15 +20,15 @@ const VALID_SHIELD_COLORS = new Set([
 
 describe("Broadcast TeamShield, Lineup Slots & Playoff Bye Display", () => {
   it("hashes userIds deterministically across curated WCAG-safe athletic colors and strips parentheticals", () => {
-    const first = getTeamIdentity("demo-maya", "Maya Lin");
-    const second = getTeamIdentity("demo-maya", "Maya Lin");
+    const first = getTeamIdentity("u-maya", "Maya Lin");
+    const second = getTeamIdentity("u-maya", "Maya Lin");
     expect(first).toEqual(second);
     expect(first.initials).toBe("ML");
     expect(first.bg).toMatch(/^#[0-9A-F]{6}$/);
     expect(first.trim).toMatch(/^#[0-9A-F]{6}$/);
     expect(VALID_SHIELD_COLORS.has(first.bg)).toBe(true);
 
-    const sampleUsers = ["demo-maya", "demo-liam", "demo-zoe", "demo-noah", "demo-kai", "demo-you"];
+    const sampleUsers = ["u-maya", "u-liam", "u-zoe", "u-noah", "u-kai", "u-you"];
     const uniqueBackgrounds = new Set(
       sampleUsers.map((uid) => {
         const id = getTeamIdentity(uid, uid);
@@ -39,7 +39,7 @@ describe("Broadcast TeamShield, Lineup Slots & Playoff Bye Display", () => {
     // Reject hardcoded single-color implementations
     expect(uniqueBackgrounds.size).toBeGreaterThanOrEqual(4);
 
-    expect(extractShieldInitials("You (Beta Captain)", "demo-you")).toBe("YO");
+    expect(extractShieldInitials("You (Beta Captain)", "u-you")).toBe("YO");
     expect(extractShieldInitials("Alice", "u-alice")).toBe("AL");
     expect(extractShieldInitials("   ", "u-bob")).toBe("UB");
     expect(extractShieldInitials("---", "!")).toBe("FF");

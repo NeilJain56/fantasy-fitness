@@ -14,7 +14,9 @@ Matchup, Standings, and Ally were top-level tabs that silently followed whicheve
 "active". The top week ticker (`‹ WK 1 › Schedule pending…`) and season schedule strip added noise.
 People wanted to pick a league and then see everything about that one league.
 
-## 2. Behavior (native app, web viewer, and demo host)
+## 2. Behavior (native app and web viewer)
+
+> The public demo host was removed on 2026-12-20 (see [`remove-demo.md`](./remove-demo.md)).
 
 - **Two primary tabs:** Leagues · Settings (web viewer keeps the "Account" label). Applies to the
   bottom bar and the desktop nav. `lib/navigation.ts` returns the same two tabs in every mode and
@@ -25,7 +27,7 @@ People wanted to pick a league and then see everything about that one league.
 - **Leagues list** (`LeaguesView`): Your Leagues (card = shield, name, `N/12 managers`, role stamp;
   tap opens the league page), Join a League, Create a League. No league tools on the list.
 - **League page** (`LeagueDetailView`, still under the Leagues tab): no on-screen back button (tap the Leagues tab again or swipe right from the left edge to return), league
-  name, role stamp (`COMMISSIONER` / `MANAGER` / `DEMO`), then an accessible tablist (≥ 44px,
+  name, role stamp (`COMMISSIONER` / `MANAGER`), then an accessible tablist (≥ 44px,
   arrow-key navigation): **Matchup · Standings · Ally**, plus **Manage** for the commissioner only.
   Tapping the Leagues tab again while on a league page returns to the list.
   - **Matchup:** this week's matchup with a compact `‹ This week (Wk 3) ›` stepper on the matchup
@@ -44,8 +46,7 @@ People wanted to pick a league and then see everything about that one league.
   App chat state, handlers, and loading). The API chat endpoints are unchanged. Muted managers still
   load for Settings.
 - **Settings:** your 7-day watch activity ledger (`PersonalActivityLedger`) sits under the watch
-  connection. On the demo host, Settings has the inline watch picker, Data Pull Check, a demo
-  ledger, and Sign In (Sign Out when signed in).
+  connection.
 - **Header subtitle:** the league name only inside a league page. Otherwise it shows "My Leagues" (or
   "Settings").
 
@@ -67,8 +68,7 @@ People wanted to pick a league and then see everything about that one league.
   Managers (`8/12`), Week (`Wk 3 of 16`, kickoff date before Week 1, `Final` after the season),
   Your rank (`#2`, `—` before kickoff or when unknown). The week is computed from `seasonStartDate`
   and `totalWeeks` in the league time zone. App loads ranks lazily with `fetchStandings` for
-  signed-in, non-demo leagues (2 at a time, once per session; failures show `—`). The demo league's
-  rank comes from the local demo standings.
+  signed-in leagues (2 at a time, once per session; failures show `—`).
 - **Settings sections**, all collapsible (first one open): Profile · Watch and data · Notifications ·
   Appearance · Help and support · Account. See `docs/DESIGN.md` §5.10.
 - **Notifications:** `UserProfileRecord.notifications = { allyReminder, weeklyResult, syncProblem }`
@@ -76,7 +76,7 @@ People wanted to pick a league and then see everything about that one league.
   `notifications` object of booleans (unknown keys, non-booleans, or an empty object → 400
   `INVALID_PAYLOAD`); a notifications-only patch does not touch league member records. Settings
   saves each switch immediately and reverts on failure. Phone app only: the web viewer shows a pointer
-  to the phone app; the demo host hides the section. **Not built yet:** sending push notifications,
+  to the phone app. **Not built yet:** sending push notifications,
   permission prompts, and the push plugin (needs the Apple push key, Firebase Android app, and a new
   app build).
 - **Appearance:** Automatic (follows the device: Classic or Dark), Classic (default), Dark, Cute.

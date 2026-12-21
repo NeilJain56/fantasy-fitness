@@ -606,29 +606,23 @@ describe("createAppServer", () => {
     expect(fallbackRes.body).toContain("Real Workouts. Official Fantasy Matchups.");
     expect(fallbackRes.body).toContain("https://app.fantasyfitness.club");
 
-    // demo subdomain exposes hostMode: "demo" for API callers but redirects every page (and /?join=) to the app host
-    const demoConfigRes = await rawRequest("/api/config/public", {
-      "x-forwarded-host": "demo.fantasyfitness.club",
-    });
-    expect(demoConfigRes.status).toBe(200);
-    expect(JSON.parse(demoConfigRes.body)).toMatchObject({
-      hostMode: "demo",
-      urls: {
-        appUrl: "https://app.fantasyfitness.club",
-        demoUrl: "https://demo.fantasyfitness.club",
-        siteUrl: "https://fantasyfitness.club",
-      },
-    });
+    // Public config no longer carries any demo fields
     const appConfigRes = await rawRequest("/api/config/public", {
       "x-forwarded-host": "app.fantasyfitness.club",
     });
     expect(appConfigRes.status).toBe(200);
-    expect(JSON.parse(appConfigRes.body)).toMatchObject({ hostMode: "app" });
+    const appConfig = JSON.parse(appConfigRes.body);
+    expect(appConfig.urls).toEqual({
+      appUrl: "https://app.fantasyfitness.club",
+      siteUrl: "https://fantasyfitness.club",
+    });
+    expect(appConfig).not.toHaveProperty("hostMode");
+    expect(appConfig.features).not.toHaveProperty("demoMode");
 
     const demoRootRes = await rawRequest("/", {
       "x-forwarded-host": "demo.fantasyfitness.club",
     });
-    // Demo sandbox is retired: demo host pages redirect to the real app sign-in
+    // The demo was removed: every request on an old demo host redirects to the app
     expect(demoRootRes.status).toBe(302);
     expect(demoRootRes.headers.location).toBe("https://app.fantasyfitness.club/");
     expect(demoRootRes.body).not.toContain("APP_SPA");
@@ -648,15 +642,13 @@ describe("createAppServer", () => {
     const demoCloudRunCfg = await rawRequest("/api/config/public", {
       "x-forwarded-host": "demo-fantasy-fitness.cloud.run",
     });
-    expect(demoCloudRunCfg.status).toBe(200);
-    expect(JSON.parse(demoCloudRunCfg.body)).toMatchObject({ hostMode: "demo" });
+    expect(demoCloudRunCfg.status).toBe(302);
+    expect(demoCloudRunCfg.headers.location).toBe("https://app.fantasyfitness.club/");
 
     // Strict exact-origin CORS allows canonical HTTPS origins (without PUBLIC_BASE_URL set) and blocks lookalikes/subdomains/http
     for (const okOrigin of [
       "https://fantasyfitness.club",
       "https://app.fantasyfitness.club",
-      "https://demo.fantasyfitness.club",
-      "https://try-fantasy-fitness.cloud.run",
       "https://fantasy-fitness.cloud.run",
     ]) {
       const pre = await rawRequest(
@@ -673,8 +665,8 @@ describe("createAppServer", () => {
       "https://fantasyfitness.club.evil.com",
       "http://fantasyfitness.club",
       "http://app.fantasyfitness.club",
-      "http://demo.fantasyfitness.club",
-      "http://try-fantasy-fitness.cloud.run",
+      "https://demo.fantasyfitness.club",
+      "https://try-fantasy-fitness.cloud.run",
     ]) {
       const blocked = await rawRequest(
         "/api/config/public",
@@ -686,7 +678,7 @@ describe("createAppServer", () => {
     }
   });
 
-  it("serves marketingStaticDir on apex, /app-config.js, try-fantasy-fitness.cloud.run demo mode, GET/HEAD /api/health, and /favicon.ico fallback", async () => {
+  it("serves marketingStaticDir on apex, /app-config.js, legacy demo host redirect, GET/HEAD /api/health, and /favicon.ico fallback", async () => {
     const http = await import("node:http");
     const webDir = mkdtempSync(join(tmpdir(), "ff-web-"));
     const mktDir = mkdtempSync(join(tmpdir(), "ff-mkt-"));
@@ -703,7 +695,6 @@ describe("createAppServer", () => {
       env: {
         K_SERVICE: "fantasy-fitness",
         PUBLIC_APP_URL: "https://app.fantasyfitness.club",
-        PUBLIC_DEMO_URL: "https://try-fantasy-fitness.cloud.run",
         PUBLIC_IOS_APP_URL: "https://apps.apple.com/app/id1234567890",
         PUBLIC_ANDROID_APP_URL: "http://insecure.example/app",
       },
@@ -751,25 +742,14 @@ describe("createAppServer", () => {
     // /app-config.js works on apex and is 404 on api host
     const cfgJs = await req("/app-config.js", { "x-forwarded-host": "fantasyfitness.club" });
     expect(cfgJs.status).toBe(200);
-    expect(cfgJs.body).toContain("https:\\/\\/try-fantasy-fitness.cloud.run");
+    expect(cfgJs.body).not.toContain("demoBaseUrl");
     expect(cfgJs.body).toContain("https:\\/\\/app.fantasyfitness.club");
     expect(cfgJs.body).toContain("https:\\/\\/apps.apple.com\\/app\\/id1234567890");
     expect(cfgJs.body).toContain('"androidAppUrl":null');
     const apiCfgJs = await req("/app-config.js", { "x-forwarded-host": "api.fantasyfitness.club" });
     expect(apiCfgJs.status).toBe(404);
 
-    // try-fantasy-fitness.cloud.run behaves as demo host
-    const tryCfg = await req("/api/config/public", {
-      "x-forwarded-host": "try-fantasy-fitness.cloud.run",
-    });
-    expect(tryCfg.status).toBe(200);
-    expect(JSON.parse(tryCfg.body)).toMatchObject({
-      hostMode: "demo",
-      urls: {
-        appUrl: "https://app.fantasyfitness.club",
-        demoUrl: "https://try-fantasy-fitness.cloud.run",
-      },
-    });
+    // The old try-fantasy-fitness.cloud.run demo URL redirects to the app (keeping ?join=)
     const tryJoin = await req("/?join=INV99", {
       "x-forwarded-host": "try-fantasy-fitness.cloud.run",
     });

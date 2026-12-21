@@ -2,7 +2,8 @@
 
 ## Current Focus
 
-- **Active Milestones:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & `demo.fantasyfitness.club` Edge Routing (`in progress`)
+- **Active Milestones:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & Edge Routing (`in progress`)
+- **2026-12-20:** The public demo sandbox was removed; staging (sample data) and production replace it. Old demo URLs 302 to `app.fantasyfitness.club` ([`specs/remove-demo.md`](./specs/remove-demo.md)).
 - **Latest Production Release:** Auth fix, Demo host routing & Login → Verified Sync → My Leagues + Settings (`PR #34`, `683a6c7`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run` / `https://app.fantasyfitness.club`) · Standalone marketing site `fantasy-fitness-site` (`PR #30`, `PR #32`, `PR #34`) live at `https://get-fantasy-fitness.cloud.run`
 
 ---
@@ -65,7 +66,7 @@
 - [x] Rename permanent iOS Bundle ID & Android Package Name from `run.cloud.fantasyfitness` to `club.fantasyfitness.app` (+ Health Connect privacy URL -> `https://fantasyfitness.club/privacy`)
 - [x] Add broadcast-styled public frontsite (`apps/web/frontsite.html`), host-based routing & strict exact-origin CORS (`apps/api/src/server.ts`), and updated web/share-card defaults
 - [x] Live domains active (`fantasyfitness.club`, `www.fantasyfitness.club` 301 → apex, `app.fantasyfitness.club`, `api.fantasyfitness.club`, `try-fantasy-fitness.cloud.run` dedicated Demo Mode), `PUBLIC_BASE_URL=https://app.fantasyfitness.club` and `PUBLIC_DEMO_URL=https://try-fantasy-fitness.cloud.run` live on `fantasy-fitness`, `PR #34` & `PR #35` shipped Starter Tier auth fix (`checkRevoked: false` default), full sync verification gates (`POST /api/leagues` + `POST /api/leagues/join`), Login → Verified Sync → My Leagues + Settings flow, `apps/marketing/dist` served on `fantasyfitness.club`, `GET/HEAD /api/health`, and `/favicon.ico` SVG fallback
-- [ ] Optional: attach `demo.fantasyfitness.club` DNS & `fantasy-fitness-edge-router` Worker route in Cloudflare later (pre-wired in server, CORS, and Firebase Auth)
+- [x] ~~Optional: attach `demo.fantasyfitness.club`~~ Dropped: the public demo was removed (2026-12-20); old demo hosts now 302 to the app
 
 ## Milestone 9: Standalone Broadcast Marketing Front-Site (`done` — PR #30, #32 & #34)
 

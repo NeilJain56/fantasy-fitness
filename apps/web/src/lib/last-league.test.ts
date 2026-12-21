@@ -52,7 +52,7 @@ describe("pickLeagueId", () => {
   it("ignores a non-member target and falls back to remembered, then first", () => {
     expect(pickLeagueId(leagues, "lg_other", "lg_b")).toBe("lg_b");
     expect(pickLeagueId(leagues, "lg_other", null)).toBe("lg_a");
-    expect(pickLeagueId(leagues, "lg_demo", null)).toBe("lg_a");
+    expect(pickLeagueId(leagues, "lg_gone", null)).toBe("lg_a");
   });
 
   it("returns undefined for an empty list", () => {
@@ -94,18 +94,13 @@ describe("remembered league storage", () => {
     expect(readLastLeague("uid_1")).toBeNull();
   });
 
-  it("never writes the demo league and ignores lg_demo or empty values on read", () => {
+  it("never writes an empty league id and ignores empty values on read", () => {
     const store = memoryStorage();
     writeLastLeague("uid_1", "lg_a", store);
-    writeLastLeague("uid_1", "lg_demo", store);
+    writeLastLeague("uid_1", "", store);
     expect(readLastLeague("uid_1", store)).toBe("lg_a");
-    const empty = memoryStorage();
-    writeLastLeague("uid_1", "lg_demo", empty);
-    expect(empty.data.size).toBe(0);
 
-    store.data.set(lastLeagueKey("uid_demo"), "lg_demo");
     store.data.set(lastLeagueKey("uid_empty"), "");
-    expect(readLastLeague("uid_demo", store)).toBeNull();
     expect(readLastLeague("uid_empty", store)).toBeNull();
   });
 

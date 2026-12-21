@@ -8,7 +8,7 @@ import {
   buildWorkoutKey,
   ConnectorValidationError,
   FitbitConnector,
-  generateDeterministicDemoWeek,
+  generateDeterministicMockWeek,
   HealthAutoExportConnector,
   hashSecretToken,
   MAX_DAYS_PER_PAYLOAD,
@@ -275,7 +275,7 @@ describe("wearable connectors validation & anti-forgery", () => {
     expect(() => simulator.normalize({}, ctx)).toThrow(ConnectorValidationError);
   });
 
-  it("produces deterministic timezone-aware demo payloads and builds Apple Shortcut guide", () => {
+  it("produces deterministic timezone-aware mock payloads and builds Apple Shortcut guide", () => {
     const [week1] = buildSeasonWeeks({
       seasonStartDate: "2026-04-06",
       totalWeeks: 1,
@@ -283,22 +283,22 @@ describe("wearable connectors validation & anti-forgery", () => {
     });
     if (!week1) throw new Error("week1 missing");
 
-    const run1 = generateDeterministicDemoWeek({
-      userId: "demo-user-1",
+    const run1 = generateDeterministicMockWeek({
+      userId: "mock-user-1",
       localDates: week1.localDates,
       timeZone: "Pacific/Auckland",
       seed: 7,
       archetype: "runner",
     });
-    const run2 = generateDeterministicDemoWeek({
-      userId: "demo-user-1",
+    const run2 = generateDeterministicMockWeek({
+      userId: "mock-user-1",
       localDates: week1.localDates,
       timeZone: "Pacific/Auckland",
       seed: 7,
       archetype: "runner",
     });
-    const sleeper = generateDeterministicDemoWeek({
-      userId: "demo-user-1",
+    const sleeper = generateDeterministicMockWeek({
+      userId: "mock-user-1",
       localDates: week1.localDates,
       timeZone: "Pacific/Auckland",
       seed: 7,

@@ -76,7 +76,6 @@ export interface LeagueManagePanelProps {
   invites: InviteSummary[];
   freshInviteCode: string | null;
   currentUserId: string;
-  isDemoSession: boolean;
   /**
    * `manage`: the commissioner's Manage sub-tab (always-open module).
    * `details`: a collapsed read-only "League Info" module (roster, scoring rules, Leave League).
@@ -109,7 +108,6 @@ export function LeagueManagePanel({
   invites,
   freshInviteCode,
   currentUserId,
-  isDemoSession,
   variant,
   onMintInvite,
   onRevokeInvite,
@@ -124,7 +122,7 @@ export function LeagueManagePanel({
 }: LeagueManagePanelProps) {
   const league = detail.league;
   const isCommissioner = league.commissionerUid === currentUserId;
-  const isRealLeague = !isDemoSession && !league.isDemo && !readOnlyViewer;
+  const isRealLeague = !readOnlyViewer;
   const canManage = isRealLeague && isCommissioner;
   const presetList = Object.values(SCORING_PRESETS);
 
@@ -210,8 +208,7 @@ export function LeagueManagePanel({
   const seasonLocked = scheduleLocked || detail.currentWeekNumber > 0;
   const activeInviteCount = invites.filter((inv) => !inv.revokedAt).length;
   const isMultiActiveReal =
-    league.memberUids.length > 1 &&
-    (scheduleLocked || (detail.currentWeekNumber > 0 && !league.isDemo));
+    league.memberUids.length > 1 && (scheduleLocked || detail.currentWeekNumber > 0);
   const showLeave = !isCommissioner || league.memberUids.length <= 1;
   const canLeave = showLeave && !isMultiActiveReal;
   const canDelete = isCommissioner && !isMultiActiveReal;

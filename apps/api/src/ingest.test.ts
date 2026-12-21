@@ -495,7 +495,7 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(badWeek.status).toBe(400);
   });
 
-  it("isolates simulator ingest from non-demo scoring in GET /api/me/metrics", async () => {
+  it("always isolates simulator ingest from scoring in GET /api/me/metrics", async () => {
     const { baseUrl } = await startTestServer("2026-04-08T14:00:00.000Z");
 
     const simIngest = await fetch(`${baseUrl}/api/ingest/metrics`, {
@@ -513,27 +513,15 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(simIngest.status).toBe(200);
     await expect(simIngest.json()).resolves.toMatchObject({ provenance: "simulator" });
 
-    const realMetrics = await fetch(
-      `${baseUrl}/api/me/metrics?weekStart=2026-04-06&timeZone=UTC&isDemo=false`,
-      { headers: { authorization: "Bearer tok-alice" } },
-    );
+    const realMetrics = await fetch(`${baseUrl}/api/me/metrics?weekStart=2026-04-06&timeZone=UTC`, {
+      headers: { authorization: "Bearer tok-alice" },
+    });
     const realJson = (await realMetrics.json()) as {
       snapshots: unknown[];
       breakdown: { ownTotalPoints: number };
     };
     expect(realJson.snapshots).toHaveLength(0);
     expect(realJson.breakdown.ownTotalPoints).toBe(0);
-
-    const demoMetrics = await fetch(
-      `${baseUrl}/api/me/metrics?weekStart=2026-04-06&timeZone=UTC&isDemo=true`,
-      { headers: { authorization: "Bearer tok-alice" } },
-    );
-    const demoJson = (await demoMetrics.json()) as {
-      snapshots: unknown[];
-      breakdown: { ownTotalPoints: number };
-    };
-    expect(demoJson.snapshots).toHaveLength(1);
-    expect(demoJson.breakdown.ownTotalPoints).toBeGreaterThan(0);
   });
 
   it("blocks cross-week workout externalId overwrites across finalized windows and purges all user collections safely on DELETE /api/me/data", async () => {

@@ -135,13 +135,11 @@ describe("source precedence, simulator isolation & workout deduplication", () =>
       userId: "u-alice",
       window: week1,
       snapshots: [manual, shortcut, oauth],
-      isDemoLeague: false,
     });
     const resolvedB = resolveDailySnapshotsForWeek({
       userId: "u-alice",
       window: week1,
       snapshots: [oauth, manual, shortcut],
-      isDemoLeague: false,
     });
 
     expect(resolvedA).toHaveLength(1);
@@ -159,12 +157,11 @@ describe("source precedence, simulator isolation & workout deduplication", () =>
       userId: "u-alice",
       window: week1,
       snapshots: [oauth, fitbit],
-      isDemoLeague: false,
     });
     expect(tieWinner[0]?.source).toBe("fitbit");
   });
 
-  it("excludes simulator provenance AND simulator source outside demo leagues, and rejects prototype provenance", () => {
+  it("always excludes simulator provenance AND simulator source, and rejects prototype provenance", () => {
     if (!week1) throw new Error("week1 missing");
 
     const simProvenance = makeSnapshot({
@@ -185,18 +182,8 @@ describe("source precedence, simulator isolation & workout deduplication", () =>
         userId: "u-alice",
         window: week1,
         snapshots: [simProvenance, sneakySimSource],
-        isDemoLeague: false,
       }),
     ).toEqual([]);
-
-    const demoResolved = resolveDailySnapshotsForWeek({
-      userId: "u-alice",
-      window: week1,
-      snapshots: [simProvenance],
-      isDemoLeague: true,
-    });
-    expect(demoResolved).toHaveLength(1);
-    expect(demoResolved[0]?.steps).toBe(14000);
 
     const protoSnap = makeSnapshot({
       provenance: "toString" as unknown as Provenance,
@@ -361,7 +348,6 @@ describe("source precedence, simulator isolation & workout deduplication", () =>
       snapshots,
       workouts,
       ruleset: customRuleset,
-      isDemoLeague: false,
     });
 
     expect(breakdown.rulesetVersion).toBe(2);

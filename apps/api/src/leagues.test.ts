@@ -164,7 +164,6 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       ["POST", `/api/leagues/${leagueId}/weeks/1/ir-pass`, undefined],
       ["GET", `/api/leagues/${leagueId}/weeks/1/matchups`, undefined],
       ["GET", `/api/leagues/${leagueId}/standings`, undefined],
-      ["POST", `/api/leagues/${leagueId}/demo/simulate`, undefined],
     ] as const) {
       const idorRes = await fetch(`${baseUrl}${path}`, {
         method,
@@ -275,14 +274,6 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       });
       expect(badRes.status).toBe(400);
     }
-
-    // Real leagues strictly block demo/simulate even for the commissioner
-    const realSimAttempt = await fetch(`${baseUrl}/api/leagues/${leagueId}/demo/simulate`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice" },
-    });
-    expect(realSimAttempt.status).toBe(403);
-    await expect(realSimAttempt.json()).resolves.toMatchObject({ code: "DEMO_ONLY" });
   });
 
   it("enforces invite redaction, invalid codes (404), maxUses exhaustion (409), 12-member cap (409 LEAGUE_FULL), revocation (410), and expiration (410)", async () => {
@@ -846,7 +837,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     expect(aliceW5?.ownBreakdown.ownTotalPoints).toBe(30);
   });
 
-  it("supports Demo League bootstrap seeding, commissioner-only simulation, and public Firebase config loading/fallbacks without leaking secrets", async () => {
+  it("loads public Firebase config with fallbacks without leaking secrets and always excludes simulator metrics from scoring", async () => {
     const emptyDir = mkdtempSync(join(tmpdir(), "ff-empty-"));
     tempDirs.push(emptyDir);
     expect(loadFirebaseAppConfig(emptyDir, {})).toEqual({ enabled: false, publicConfig: null });
@@ -881,9 +872,9 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     writeFileSync(
       join(dir, "firebase-applet-config.json"),
       JSON.stringify({
-        projectId: "demo-proj",
+        projectId: "test-proj",
         apiKey: "pub-key",
-        authDomain: "demo-proj.firebaseapp.com",
+        authDomain: "test-proj.firebaseapp.com",
         appId: "1:123:web:abc",
         firestoreDatabaseId: "fantasy-fitness-db",
       }),
@@ -900,14 +891,11 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     await expect(disabledPublicRes.json()).resolves.toEqual({
       authEnabled: false,
       firebase: null,
-      hostMode: "app",
       urls: {
         appUrl: "https://app.fantasyfitness.club",
-        demoUrl: "https://demo.fantasyfitness.club",
         siteUrl: "https://fantasyfitness.club",
       },
       features: {
-        demoMode: true,
         appleWatchShortcuts: false,
         appleShortcutUrl: null,
         oauth: { strava: false, fitbit: false },
@@ -927,14 +915,11 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     await expect(enabledPublicRes.json()).resolves.toEqual({
       authEnabled: true,
       firebase: cfg.publicConfig,
-      hostMode: "app",
       urls: {
         appUrl: "https://app.fantasyfitness.club",
-        demoUrl: "https://demo.fantasyfitness.club",
         siteUrl: "https://fantasyfitness.club",
       },
       features: {
-        demoMode: true,
         appleWatchShortcuts: false,
         appleShortcutUrl: null,
         oauth: { strava: false, fitbit: false },
@@ -943,74 +928,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       },
     });
 
-    const demoCreate = await fetch(`${baseUrl}/api/leagues`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ name: "Demo Sandlot", isDemo: true, timezone: "UTC" }),
-    });
-    expect(demoCreate.status).toBe(201);
-    const demo = (await demoCreate.json()) as {
-      league: { leagueId: string; memberUids: string[] };
-    };
-    expect(demo.league.memberUids.length).toBe(6);
-
-    // Commissioner can trigger demo/simulate -> 200; non-commissioner member -> 403 FORBIDDEN_COMMISSIONER
-    const simOk = await fetch(`${baseUrl}/api/leagues/${demo.league.leagueId}/demo/simulate`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice" },
-    });
-    expect(simOk.status).toBe(200);
-    const simBody = (await simOk.json()) as { ok: boolean; recordsWritten: number };
-    expect(simBody.ok).toBe(true);
-    expect(simBody.recordsWritten).toBeGreaterThan(0);
-
-    const demoMatchups = await fetch(
-      `${baseUrl}/api/leagues/${demo.league.leagueId}/weeks/2/matchups`,
-      { headers: { authorization: "Bearer tok-alice" } },
-    );
-    expect(demoMatchups.status).toBe(200);
-    const demoJson = (await demoMatchups.json()) as {
-      matchups: { home: { totalPoints: number }; away: { totalPoints: number } }[];
-    };
-    expect(demoJson.matchups).toHaveLength(3);
-    expect(demoJson.matchups.some((m) => m.home.totalPoints > 0 || m.away.totalPoints > 0)).toBe(
-      true,
-    );
-
-    const demoInvRes = await fetch(`${baseUrl}/api/leagues/${demo.league.leagueId}/invites`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ maxUses: 2 }),
-    });
-    const demoInv = (await demoInvRes.json()) as { inviteCode: string };
-    await fetch(`${baseUrl}/api/leagues/join`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
-      body: JSON.stringify({ inviteCode: demoInv.inviteCode }),
-    });
-    const bobSimAttempt = await fetch(
-      `${baseUrl}/api/leagues/${demo.league.leagueId}/demo/simulate`,
-      {
-        method: "POST",
-        headers: { authorization: "Bearer tok-bob" },
-      },
-    );
-    expect(bobSimAttempt.status).toBe(403);
-    await expect(bobSimAttempt.json()).resolves.toMatchObject({ code: "FORBIDDEN_COMMISSIONER" });
-
-    // Odd 7-member count adds League Median ghost -> 4 matchups
-    const demoOddMatchups = await fetch(
-      `${baseUrl}/api/leagues/${demo.league.leagueId}/weeks/2/matchups`,
-      { headers: { authorization: "Bearer tok-alice" } },
-    );
-    expect(demoOddMatchups.status).toBe(200);
-    const demoOddJson = (await demoOddMatchups.json()) as {
-      matchups: { away: { isLeagueMedian: boolean } }[];
-    };
-    expect(demoOddJson.matchups).toHaveLength(4);
-    expect(demoOddJson.matchups.some((m) => m.away.isLeagueMedian)).toBe(true);
-
-    // Simulator metrics ingested via API score in Demo Leagues (isDemo: true) but MUST be excluded in Real Leagues (isDemo: false)
+    // Simulator metrics ingested via API are always excluded from league scoring
     for (const tok of ["tok-alice", "tok-bob"]) {
       const simIngest = await fetch(`${baseUrl}/api/ingest/metrics`, {
         method: "POST",
@@ -1020,27 +938,11 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       expect(simIngest.status).toBe(200);
     }
 
-    const demoWithSim = await fetch(
-      `${baseUrl}/api/leagues/${demo.league.leagueId}/weeks/2/matchups`,
-      { headers: { authorization: "Bearer tok-alice" } },
-    );
-    const demoWithSimJson = (await demoWithSim.json()) as {
-      matchups: {
-        home: { userId: string; ownBreakdown: { ownTotalPoints: number } };
-        away: { userId: string; ownBreakdown: { ownTotalPoints: number } };
-      }[];
-    };
-    const aliceDemoSide = demoWithSimJson.matchups
-      .flatMap((m) => [m.home, m.away])
-      .find((s) => s.userId === "u-alice");
-    expect(aliceDemoSide?.ownBreakdown.ownTotalPoints).toBeGreaterThan(0);
-
     const realCreate = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
       body: JSON.stringify({
         name: "Real League Control",
-        isDemo: false,
         timezone: "UTC",
         seasonStartDate: "2026-03-30",
         totalWeeks: 6,
@@ -1218,7 +1120,6 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       timezone: "UTC",
       totalWeeks: 6,
       regularSeasonWeeks: 4,
-      isDemo: false,
     });
     expect(validPreview.leagueId).toBeUndefined();
     expect(validPreview.memberUids).toBeUndefined();
@@ -1846,7 +1747,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       ).status,
     ).toBe(200);
 
-    // 6. Week 1 final auto-lock + solo delete & demo lock-schedule 409 / delete succeed
+    // 6. Week 1 final auto-lock + solo leave/delete
     const w1AutoRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
@@ -1883,7 +1784,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     ).json()) as { league: { lockedSchedule?: unknown[] } };
     expect(afterFinalDetail.league.lockedSchedule?.length).toBeGreaterThan(0);
 
-    // Solo leave/delete & demo league lock-schedule rejection + delete
+    // Solo leave/delete
     const soloRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
@@ -1905,29 +1806,6 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         })
       ).status,
     ).toBe(404);
-
-    const demoDelRes = await fetch(`${baseUrl}/api/leagues`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
-      body: JSON.stringify({ name: "Disposable Demo", isDemo: true, timezone: "UTC" }),
-    });
-    const demoDel = (await demoDelRes.json()) as { league: { leagueId: string } };
-    const demoLockAttempt = await fetch(
-      `${baseUrl}/api/leagues/${demoDel.league.leagueId}/lock-schedule`,
-      {
-        method: "POST",
-        headers: { authorization: "Bearer tok-eve" },
-      },
-    );
-    expect(demoLockAttempt.status).toBe(409);
-    await expect(demoLockAttempt.json()).resolves.toMatchObject({ code: "DEMO_SCHEDULE_DYNAMIC" });
-
-    const deletedDemo = await fetch(`${baseUrl}/api/leagues/${demoDel.league.leagueId}`, {
-      method: "DELETE",
-      headers: { authorization: "Bearer tok-eve" },
-    });
-    expect(deletedDemo.status).toBe(200);
-    await expect(deletedDemo.json()).resolves.toMatchObject({ ok: true, deleted: true });
   });
 
   it("enforces zero write-on-GET quota hardening, IR Sunday lock, own-points trailing avg, Week-1 median fallback, and /ir-preview", async () => {
@@ -3438,7 +3316,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       preverifyTestUsers: false,
     });
 
-    // Unverified Alice cannot create a non-demo league
+    // Unverified Alice cannot create a league
     const blockedAliceCreate = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },

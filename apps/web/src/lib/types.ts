@@ -66,16 +66,13 @@ export interface PublicFirebaseConfig {
 export interface PublicServerConfig {
   authEnabled: boolean;
   firebase: PublicFirebaseConfig | null;
-  hostMode?: "app" | "demo" | undefined;
   urls?:
     | {
         appUrl: string;
-        demoUrl: string;
         siteUrl: string;
       }
     | undefined;
   features: {
-    demoMode: boolean;
     appleWatchShortcuts: boolean;
     appleShortcutUrl?: string | null | undefined;
     /** Staging/local only: server allows mock watch data (ENABLE_MOCK_WATCH). */
@@ -119,7 +116,6 @@ export interface LeagueRecord {
   commissionerUid: string;
   memberUids: string[];
   memberProfiles: Record<string, MemberProfile>;
-  isDemo: boolean;
   timezone: string;
   seasonStartDate: string;
   totalWeeks: number;
@@ -195,7 +191,6 @@ export interface InvitePreviewResponse {
   timezone?: string | undefined;
   totalWeeks?: number | undefined;
   regularSeasonWeeks?: number | undefined;
-  isDemo?: boolean | undefined;
 }
 
 export interface LeagueDetailResponse {

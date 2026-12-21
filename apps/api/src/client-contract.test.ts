@@ -269,7 +269,7 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       status: "INVITE_INVALID",
     });
 
-    // Unverified Carol cannot create a non-demo league, while demo sandbox creation remains allowed
+    // Unverified Carol cannot create a league
     const blockedCreateRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
@@ -286,23 +286,6 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       code: "SYNC_VERIFICATION_REQUIRED",
     });
 
-    const demoCreateRes = await fetch(`${baseUrl}/api/leagues`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
-      body: JSON.stringify({
-        name: "Demo Preview League",
-        timezone: "America/New_York",
-        seasonStartDate: "2026-12-21",
-        totalWeeks: 16,
-        regularSeasonWeeks: 13,
-        isDemo: true,
-      }),
-    });
-    expect(demoCreateRes.status).toBe(201);
-    const demoCreated = (await demoCreateRes.json()) as { league: { isDemo: boolean } };
-    expect(demoCreated.league.isDemo).toBe(true);
-
-    // Demo league seeding uses simulator provenance and must NOT self-verify the caller
     const stillBlockedCreateRes = await fetch(`${baseUrl}/api/leagues`, {
       method: "POST",
       headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
@@ -312,6 +295,7 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
         seasonStartDate: "2026-12-21",
         totalWeeks: 16,
         regularSeasonWeeks: 13,
+        isDemo: true,
       }),
     });
     expect(stillBlockedCreateRes.status).toBe(403);
