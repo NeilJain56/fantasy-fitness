@@ -75,6 +75,20 @@ export interface NativeHealthAvailability {
   reason?: string | undefined;
 }
 
+/** What one health data type returned from the OS on the last sync (counts only, never values). */
+export interface NativeHealthReadReportEntry {
+  type: NativeHealthReadType;
+  /** Raw records the OS returned (day buckets for steps). */
+  count: number;
+  /** Apps that wrote the records, e.g. "Connect" (Garmin) or "Apple Watch". */
+  sources: string[];
+  /** Set when the read failed; the sync carries on with the other types. */
+  error?: string | undefined;
+}
+
+export type NativeHealthReadType =
+  "steps" | "sleep" | "workouts" | "heartRate" | "restingHeartRate" | "exerciseTime" | "vo2Max";
+
 export interface NativeHealthSyncSummary {
   skipped: boolean;
   skipReason?: "not_native" | "throttled" | "no_data" | "cancelled" | undefined;
@@ -83,6 +97,8 @@ export interface NativeHealthSyncSummary {
   workoutsSynced: number;
   skippedLockedCount: number;
   syncedAt: string | null;
+  /** Per-type read results from this sync; absent when the sync never read the OS. */
+  readReport?: NativeHealthReadReportEntry[] | undefined;
 }
 
 export interface NativeHealthSyncDeps {
@@ -324,12 +340,20 @@ async function collectRawHealthWindow(
   startIso: string,
   endIso: string,
   dayWindows: Array<{ startIso: string; endIso: string }>,
-): Promise<{ raw: NativeHealthRawData; hadReadError: boolean }> {
+): Promise<{
+  raw: NativeHealthRawData;
+  hadReadError: boolean;
+  readReport: NativeHealthReadReportEntry[];
+}> {
   let readErrors = 0;
-  const recordReadError = <T>(fallback: T) => {
-    readErrors += 1;
-    return fallback;
-  };
+  const errorsByType = new Map<NativeHealthReadType, string>();
+  const recordReadError =
+    <T>(type: NativeHealthReadType, fallback: T) =>
+    (err: unknown): T => {
+      readErrors += 1;
+      if (!errorsByType.has(type)) errorsByType.set(type, describeReadError(err));
+      return fallback;
+    };
 
   type AggResult = Awaited<ReturnType<HealthPlugin["queryAggregated"]>>;
   const emptyAgg: AggResult = { samples: [] };
@@ -343,7 +367,7 @@ async function collectRawHealthWindow(
         bucket: "day",
         aggregation: "sum",
       })
-      .catch(() => recordReadError(emptyAgg)),
+      .catch(recordReadError("steps", emptyAgg)),
     // iOS Health.swift rejects queryAggregated for exerciseTime; Android omits exerciseTime altogether
     platform === "ios"
       ? deps.healthPlugin
@@ -354,17 +378,18 @@ async function collectRawHealthWindow(
             limit: 5000,
             ascending: true,
           })
-          .catch(() => recordReadError({ samples: [] as HealthSample[] }))
+          .catch(recordReadError("exerciseTime", { samples: [] as HealthSample[] }))
       : Promise.resolve({ samples: [] as HealthSample[] }),
     deps.healthPlugin
       .readSamples({
         dataType: "sleep",
         startDate: startIso,
         endDate: endIso,
-        limit: 500,
+        // Apple Watch + Garmin + iPhone in-bed samples can exceed 100/night; a low cap drops the newest nights.
+        limit: 5000,
         ascending: true,
       })
-      .catch(() => recordReadError({ samples: [] as HealthSample[] })),
+      .catch(recordReadError("sleep", { samples: [] as HealthSample[] })),
     // Query heart rate per local calendar day descending so newest workouts/Zone 2 never truncate
     Promise.all(
       dayWindows.map((win) =>
@@ -376,7 +401,7 @@ async function collectRawHealthWindow(
             limit: 5000,
             ascending: false,
           })
-          .catch(() => recordReadError({ samples: [] as HealthSample[] })),
+          .catch(recordReadError("heartRate", { samples: [] as HealthSample[] })),
       ),
     ),
     deps.healthPlugin
@@ -387,7 +412,7 @@ async function collectRawHealthWindow(
         limit: 50,
         ascending: true,
       })
-      .catch(() => recordReadError({ samples: [] as HealthSample[] })),
+      .catch(recordReadError("restingHeartRate", { samples: [] as HealthSample[] })),
     deps.healthPlugin
       .readSamples({
         dataType: "vo2Max",
@@ -396,7 +421,7 @@ async function collectRawHealthWindow(
         limit: 50,
         ascending: true,
       })
-      .catch(() => recordReadError({ samples: [] as HealthSample[] })),
+      .catch(recordReadError("vo2Max", { samples: [] as HealthSample[] })),
   ]);
 
   const allHeartRateSamples: HealthSample[] = [];
@@ -416,9 +441,10 @@ async function collectRawHealthWindow(
         ascending: true,
         ...(anchor ? { anchor } : {}),
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         workoutPageFailed = true;
         readErrors += 1;
+        if (!errorsByType.has("workouts")) errorsByType.set("workouts", describeReadError(err));
         return { workouts: [] as Workout[], anchor: undefined };
       });
     if (workoutPageFailed) break;
@@ -427,8 +453,34 @@ async function collectRawHealthWindow(
     anchor = workoutRes.anchor;
   }
 
+  const entry = (
+    type: NativeHealthReadType,
+    records: ReadonlyArray<{ sourceName?: string | undefined }>,
+    count = records.length,
+  ): NativeHealthReadReportEntry => {
+    const sources = [
+      ...new Set(
+        records
+          .map((r) => (typeof r.sourceName === "string" ? r.sourceName.trim() : ""))
+          .filter((name) => name.length > 0),
+      ),
+    ].slice(0, 5);
+    const error = errorsByType.get(type);
+    return { type, count, sources, ...(error !== undefined ? { error } : {}) };
+  };
+  const readReport: NativeHealthReadReportEntry[] = [
+    entry("steps", [], stepsRes.samples.filter((s) => (s.values?.sum ?? s.value) > 0).length),
+    entry("sleep", sleepRes.samples),
+    entry("workouts", allWorkouts),
+    entry("heartRate", allHeartRateSamples),
+    entry("restingHeartRate", rhrRes.samples),
+    ...(platform === "ios" ? [entry("exerciseTime", exerciseRes.samples)] : []),
+    entry("vo2Max", vo2Res.samples),
+  ];
+
   return {
     hadReadError: readErrors > 0,
+    readReport,
     raw: {
       steps: stepsRes.samples.map((s) => ({
         startDate: s.startDate,
@@ -449,6 +501,11 @@ async function collectRawHealthWindow(
       vo2Max: mapQuantitySamples(vo2Res.samples),
     },
   };
+}
+
+function describeReadError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  return msg.trim().slice(0, 160) || "Read failed";
 }
 
 function cancelledSummary(source: NativeHealthSource): NativeHealthSyncSummary {
@@ -533,7 +590,7 @@ export async function syncNativeWatchHealth(params: {
     params.timeZone,
     params.dayResetHour,
   );
-  const { raw, hadReadError } = await collectRawHealthWindow(
+  const { raw, hadReadError, readReport } = await collectRawHealthWindow(
     deps,
     platform,
     startIso,
@@ -560,6 +617,7 @@ export async function syncNativeWatchHealth(params: {
       workoutsSynced: 0,
       skippedLockedCount: 0,
       syncedAt: null,
+      readReport,
     };
   }
 
@@ -627,5 +685,6 @@ export async function syncNativeWatchHealth(params: {
     workoutsSynced,
     skippedLockedCount,
     syncedAt,
+    readReport,
   };
 }

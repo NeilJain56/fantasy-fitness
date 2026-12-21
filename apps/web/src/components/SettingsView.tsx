@@ -17,6 +17,7 @@ import {
 import { type MouseEvent, useEffect, useState } from "react";
 import { APP_VERSION } from "../lib/app-version.js";
 import { getTimeZoneOptions } from "../lib/mvp-helpers.js";
+import type { NativeHealthReadReportEntry } from "../lib/native-health.js";
 import {
   getNativePlatform,
   isNativeApp,
@@ -140,6 +141,7 @@ export interface SettingsViewProps {
     | undefined;
   lastPullNoData?: boolean | undefined;
   lastPullError?: string | null | undefined;
+  lastPullReadReport?: NativeHealthReadReportEntry[] | undefined;
   onConnectNativeWatch?: (() => Promise<void>) | undefined;
   onSyncNativeWatch?: (() => Promise<void>) | undefined;
   onDisconnectNativeWatch?: (() => Promise<void>) | undefined;
@@ -194,6 +196,7 @@ export function SettingsView({
   nativeWatchState,
   lastPullNoData = false,
   lastPullError = null,
+  lastPullReadReport,
   onConnectNativeWatch,
   onSyncNativeWatch,
   onDisconnectNativeWatch,
@@ -300,6 +303,7 @@ export function SettingsView({
             checking={busy || Boolean(nativeWatchState?.syncing)}
             lastPullNoData={lastPullNoData}
             lastPullError={lastPullError}
+            readReport={lastPullReadReport}
             permissionDenied={Boolean(nativeWatchState?.permissionDenied)}
             onCheckDataPull={onCheckDataPull}
             onOpenHealthSettings={onOpenNativeHealthSettings}
