@@ -48,6 +48,8 @@ describe("DataPullCheckCard diagnostics", () => {
             latestAt: "2026-12-17T23:00:00.000Z",
           },
           { type: "heartRate", count: 0, sources: [] },
+          { type: "exerciseTime", count: 0, sources: [] },
+          { type: "vo2Max", count: 0, sources: [] },
         ],
         days: [
           {
@@ -76,6 +78,17 @@ describe("DataPullCheckCard diagnostics", () => {
     expect(out).toContain("newest");
     expect(out).toContain("Steps came only from your phone");
     expect(out).toContain("Garmin Connect");
+    // Raw per-type list sits behind a closed toggle; unscored types are left out
+    expect(html).toMatch(/<details class="advanced-sync-details pull-read-report">/);
+    expect(html).not.toMatch(/<details[^>]*\bopen\b/);
+    expect(out).toContain("What your watch sent");
+    expect(out).not.toContain("Exercise minutes");
+    expect(out).not.toContain("VO2 Max");
+    // The 7-day table and warnings come before the toggle
+    expect(out.indexOf("Synced days")).toBeLessThan(out.indexOf("What your watch sent"));
+    expect(out.indexOf("Steps came only from your phone")).toBeLessThan(
+      out.indexOf("What your watch sent"),
+    );
     // Newest day listed first
     expect(out.indexOf("1,464")).toBeLessThan(out.indexOf("6,032"));
   });

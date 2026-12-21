@@ -40,8 +40,8 @@ const READ_TYPE_LABELS: Record<NativeHealthReadType, string> = {
   vo2Max: "VO2 Max",
 };
 
-// Types a watch may legitimately never write (Garmin sends no exercise minutes or VO2 Max to Apple Health).
-const OPTIONAL_READ_TYPES = new Set<NativeHealthReadType>(["exerciseTime", "vo2Max"]);
+// Read but not scored (most watches never write them), so the card leaves them out.
+const UNSCORED_READ_TYPES = new Set<NativeHealthReadType>(["exerciseTime", "vo2Max"]);
 
 function formatReadCount(entry: NativeHealthReadReportEntry): string {
   if (entry.type === "steps") return `${entry.count} day${entry.count === 1 ? "" : "s"}`;
@@ -131,6 +131,7 @@ export function DataPullCheckCard({
   readReport,
   days,
 }: DataPullCheckCardProps) {
+  const visibleReport = (readReport ?? []).filter((e) => !UNSCORED_READ_TYPES.has(e.type));
   const isErrorState = Boolean(permissionDenied || lastPullError);
   const isNoDataState =
     !isErrorState && (lastPullNoData || syncStatus?.status === "token_only_no_data");
@@ -319,58 +320,6 @@ export function DataPullCheckCard({
           </p>
         ) : null}
 
-        {readReport && readReport.length > 0 ? (
-          <div className="pull-read-report">
-            <div className="pull-kpi-caption tabular">
-              Last read from{" "}
-              {syncStatus?.activeSource === "health_connect" ? "Health Connect" : "Apple Health"} ·
-              last 7 days
-            </div>
-            <ul className="small tabular" style={{ listStyle: "none", margin: 0, padding: 0 }}>
-              {readReport.map((entry) => {
-                const missing = entry.count === 0 && !OPTIONAL_READ_TYPES.has(entry.type);
-                return (
-                  <li
-                    key={entry.type}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      gap: "8px",
-                      padding: "2px 0",
-                    }}
-                  >
-                    <span>{READ_TYPE_LABELS[entry.type]}</span>
-                    <span
-                      className={missing || entry.error ? undefined : "muted"}
-                      style={{ textAlign: "right" }}
-                    >
-                      {entry.error ? `Read failed: ${entry.error}` : formatReadCount(entry)}
-                      {!entry.error && entry.sources.length > 0
-                        ? ` · ${entry.sources.join(", ")}`
-                        : ""}
-                      {!entry.error ? formatLatest(entry.latestAt, timezone) : ""}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            {readReport.some(
-              (e) => (e.count === 0 && !OPTIONAL_READ_TYPES.has(e.type)) || e.error !== undefined,
-            ) ? (
-              <p className="small muted" style={{ margin: "6px 0 0" }}>
-                {getEmptyTypeHint(syncStatus?.activeSource ?? null, selectedBrand)}
-              </p>
-            ) : null}
-            {isPhoneOnlySteps(readReport.find((e) => e.type === "steps")) ? (
-              <p className="small muted" style={{ margin: "6px 0 0" }}>
-                Steps came only from your phone, so steps taken without it aren't counted. Make sure
-                your watch app is allowed to write Steps to{" "}
-                {syncStatus?.activeSource === "health_connect" ? "Health Connect" : "Apple Health"}.
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-
         {days && days.length > 0 ? (
           <div className="pull-read-report">
             <div className="pull-kpi-caption tabular">Synced days · last 7 days</div>
@@ -399,6 +348,60 @@ export function DataPullCheckCard({
               </tbody>
             </table>
           </div>
+        ) : null}
+
+        {visibleReport.length > 0 ? (
+          <>
+            {visibleReport.some((e) => e.count === 0 || e.error !== undefined) ? (
+              <p className="small muted" style={{ margin: "10px 0 0" }}>
+                {getEmptyTypeHint(syncStatus?.activeSource ?? null, selectedBrand)}
+              </p>
+            ) : null}
+            {isPhoneOnlySteps(visibleReport.find((e) => e.type === "steps")) ? (
+              <p className="small muted" style={{ margin: "6px 0 0" }}>
+                Steps came only from your phone, so steps taken without it aren't counted. Make sure
+                your watch app is allowed to write Steps to{" "}
+                {syncStatus?.activeSource === "health_connect" ? "Health Connect" : "Apple Health"}.
+              </p>
+            ) : null}
+            <details className="advanced-sync-details pull-read-report">
+              <summary className="advanced-sync-summary">What your watch sent</summary>
+              <div className="advanced-sync-body">
+                <div className="pull-kpi-caption tabular">
+                  From{" "}
+                  {syncStatus?.activeSource === "health_connect"
+                    ? "Health Connect"
+                    : "Apple Health"}{" "}
+                  · last 7 days
+                </div>
+                <ul className="small tabular" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                  {visibleReport.map((entry) => (
+                    <li
+                      key={entry.type}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        padding: "2px 0",
+                      }}
+                    >
+                      <span>{READ_TYPE_LABELS[entry.type]}</span>
+                      <span
+                        className={entry.count === 0 || entry.error ? undefined : "muted"}
+                        style={{ textAlign: "right" }}
+                      >
+                        {entry.error ? `Read failed: ${entry.error}` : formatReadCount(entry)}
+                        {!entry.error && entry.sources.length > 0
+                          ? ` · ${entry.sources.join(", ")}`
+                          : ""}
+                        {!entry.error ? formatLatest(entry.latestAt, timezone) : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </details>
+          </>
         ) : null}
 
         {showContinueBar && isVerifiedState && onContinue ? (
