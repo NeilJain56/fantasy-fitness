@@ -1,8 +1,14 @@
 import { ChevronRight, Shield, Ticket, Users } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { previewLeagueInvite } from "../lib/api.js";
 import { buildLeagueCardStats } from "../lib/league-card.js";
-import { getDefaultSeasonStartMonday, getTimeZoneOptions } from "../lib/mvp-helpers.js";
-import type { LeagueRecord } from "../lib/types.js";
+import {
+  formatCalendarDate,
+  getDefaultSeasonStartMonday,
+  getTimeZoneOptions,
+  isCompleteInviteInput,
+} from "../lib/mvp-helpers.js";
+import type { InvitePreviewResponse, LeagueRecord } from "../lib/types.js";
 import { DisclosureGroup, ModuleDisclosure } from "./Disclosure.js";
 import { MobileAppCallout } from "./MobileAppCallout.js";
 import { TeamShield } from "./TeamShield.js";
@@ -93,6 +99,7 @@ export function LeaguesView({
 
   // Join / create
   const [joinCode, setJoinCode] = useState<string>("");
+  const [joinPreview, setJoinPreview] = useState<InvitePreviewResponse | null>(null);
   const [leagueName, setLeagueName] = useState<string>("");
   const [timezone, setTimezone] = useState<string>(detectedTimeZone);
   const [customTimezone, setCustomTimezone] = useState<string>("");
@@ -105,6 +112,25 @@ export function LeaguesView({
   const [statCorrectionHours, setStatCorrectionHours] = useState<string>("36");
   const [irPassesPerSeason, setIrPassesPerSeason] = useState<string>("1");
   const [useLeagueMedian, setUseLeagueMedian] = useState<boolean>(true);
+
+  // Look the league up as soon as a whole code or link is in the box, so people see what they're
+  // joining before they tap Join.
+  useEffect(() => {
+    setJoinPreview(null);
+    if (!isCompleteInviteInput(joinCode)) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void previewLeagueInvite(joinCode.trim())
+        .then((preview) => {
+          if (active) setJoinPreview(preview);
+        })
+        .catch(() => undefined);
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [joinCode]);
 
   return (
     <div className="leagues-home">
@@ -223,21 +249,50 @@ export function LeaguesView({
               >
                 <div className="field-group" style={{ flex: "1 1 200px" }}>
                   <label className="field-label" htmlFor="join-invite-code">
-                    Invite Code
+                    Invite code or link
                   </label>
                   <input
                     id="join-invite-code"
                     type="text"
                     className="input"
-                    placeholder="Paste commissioner invite code"
+                    placeholder="K7QX-2MXP"
+                    autoCapitalize="characters"
+                    autoCorrect="off"
+                    autoComplete="off"
+                    spellCheck={false}
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value)}
                     required
                   />
                 </div>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
-                  Join
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={busy || joinPreview?.valid === false}
+                >
+                  Join league
                 </button>
+                {joinPreview ? (
+                  <p
+                    className={`small join-preview${joinPreview.valid ? "" : " is-invalid"}`}
+                    role="status"
+                  >
+                    {joinPreview.valid ? (
+                      <>
+                        <strong>{joinPreview.leagueName}</strong>
+                        {joinPreview.commissionerName
+                          ? ` · ${joinPreview.commissionerName} is commissioner`
+                          : ""}
+                        {` · ${joinPreview.memberCount ?? 1} of ${joinPreview.maxMembers ?? 12} managers`}
+                        {joinPreview.seasonStartDate
+                          ? ` · Starts ${formatCalendarDate(joinPreview.seasonStartDate)}`
+                          : ""}
+                      </>
+                    ) : (
+                      (joinPreview.message ?? "That invite doesn't work.")
+                    )}
+                  </p>
+                ) : null}
               </form>
             </div>
           </ModuleDisclosure>

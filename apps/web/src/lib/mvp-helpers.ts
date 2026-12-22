@@ -233,6 +233,17 @@ export function sleepMinutesToHoursMinutes(totalMinutes: number): {
   };
 }
 
+/**
+ * True once typed or pasted join input could be a whole invite: a link with `?join=`, a legacy
+ * `ff_inv_` code, or an 8-character short code in any case or spacing ("k7qx 2mxp").
+ */
+export function isCompleteInviteInput(input: string): boolean {
+  const trimmed = input.trim();
+  if (/[?&]join=[^&#\s]+/.test(trimmed)) return true;
+  if (trimmed.startsWith("ff_inv_")) return trimmed.length >= 20;
+  return /^[A-Z0-9]{8}$/.test(trimmed.toUpperCase().replace(/[\s-]+/g, ""));
+}
+
 export function extractJoinCodeFromSearch(search: string): string | null {
   try {
     const raw = new URLSearchParams(search).get("join");

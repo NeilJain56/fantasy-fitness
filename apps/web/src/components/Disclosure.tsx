@@ -37,6 +37,7 @@ export function DisclosureGroup({
   meta,
   tone,
   inset = false,
+  defaultOpen = false,
   children,
 }: {
   title: string;
@@ -44,6 +45,7 @@ export function DisclosureGroup({
   meta?: ReactNode;
   tone?: "danger" | undefined;
   inset?: boolean;
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
   const className = [
@@ -54,7 +56,7 @@ export function DisclosureGroup({
     .filter(Boolean)
     .join(" ");
   return (
-    <details className={className}>
+    <details className={className} open={defaultOpen}>
       <summary className="disclosure-summary">
         <span className="disclosure-title">
           {icon}

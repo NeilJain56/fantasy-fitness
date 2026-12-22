@@ -2,8 +2,10 @@ import type { ScoringPresetId, ScoringRuleset } from "@fantasy-fitness/scoring-e
 import {
   Check,
   Copy,
+  Link,
   Lock,
   Settings,
+  Share2,
   Shield,
   Sliders,
   Ticket,
@@ -14,10 +16,11 @@ import {
 import { useEffect, useState } from "react";
 import { buildJoinShareUrl, getTimeZoneOptions } from "../lib/mvp-helpers.js";
 import { getPublicAppOrigin } from "../lib/native-platform.js";
+import { copyText, shareLink } from "../lib/share.js";
 import type {
-  InviteSummary,
   LeagueDetailResponse,
   LeagueRulesetRecord,
+  ShareInvite,
   UpdateLeagueSettingsPayload,
 } from "../lib/types.js";
 import { DisclosureGroup, ModuleDisclosure } from "./Disclosure.js";
@@ -69,16 +72,15 @@ function RulesetHistory({ rulesets }: { rulesets: LeagueRulesetRecord[] }) {
 
 export interface LeagueManagePanelProps {
   detail: LeagueDetailResponse;
-  invites: InviteSummary[];
-  freshInviteCode: string | null;
+  /** The league's shared invite (commissioner, before the schedule locks); null while loading. */
+  shareInvite: ShareInvite | null;
   currentUserId: string;
   /**
    * `manage`: the commissioner's Manage sub-tab (always-open module).
    * `details`: a collapsed read-only "League Info" module (roster, scoring rules, Leave League).
    */
   variant: "manage" | "details";
-  onMintInvite: (maxUses: number, expiresInHours: number) => Promise<void>;
-  onRevokeInvite: (inviteId: string) => Promise<void>;
+  onResetInvite: () => Promise<void>;
   onPublishRuleset: (
     effectiveFromWeek: number,
     patch: Partial<ScoringRuleset>,
@@ -108,12 +110,10 @@ function seasonLengthOf(totalWeeks: number, regularSeasonWeeks: number): "long" 
 
 export function LeagueManagePanel({
   detail,
-  invites,
-  freshInviteCode,
+  shareInvite,
   currentUserId,
   variant,
-  onMintInvite,
-  onRevokeInvite,
+  onResetInvite,
   onPublishRuleset,
   onUpdateLeagueSettings,
   onDropMember,
@@ -129,9 +129,8 @@ export function LeagueManagePanel({
   const canManage = isRealLeague && isCommissioner;
 
   // Commissioner tools (active league)
-  const [inviteMaxUses, setInviteMaxUses] = useState<string>("12");
-  const [inviteHours, setInviteHours] = useState<string>("72");
-  const [copiedInviteKey, setCopiedInviteKey] = useState<string | null>(null);
+  const [inviteNotice, setInviteNotice] = useState<string | null>(null);
+  const [confirmResetInvite, setConfirmResetInvite] = useState(false);
   const [editLgName, setEditLgName] = useState<string>(league.name);
   const [editLgTz, setEditLgTz] = useState<string>(league.timezone);
   const [editLgStart, setEditLgStart] = useState<string>(league.seasonStartDate);
@@ -185,17 +184,34 @@ export function LeagueManagePanel({
     setConfirmDangerAction(null);
   }, [detail.league]);
 
-  async function copyInvite(key: string, text: string) {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      await navigator.clipboard.writeText(text).catch(() => undefined);
-    }
-    setCopiedInviteKey(key);
-    setTimeout(() => setCopiedInviteKey((prev) => (prev === key ? null : prev)), 1800);
+  function flashInviteNotice(message: string) {
+    setInviteNotice(message);
+    setTimeout(() => setInviteNotice((prev) => (prev === message ? null : prev)), 2000);
+  }
+
+  const inviteUrl = shareInvite
+    ? buildJoinShareUrl(getPublicAppOrigin(), shareInvite.inviteCode)
+    : "";
+
+  async function handleShareInvite() {
+    if (!shareInvite) return;
+    const outcome = await shareLink({
+      title: `Join ${league.name}`,
+      text: `Join my Fantasy Fitness league "${league.name}". Invite code: ${shareInvite.inviteCode}`,
+      url: inviteUrl,
+    });
+    if (outcome === "copied") flashInviteNotice("Link copied");
+    if (outcome === "failed") flashInviteNotice("Couldn't share. Copy the link instead.");
+  }
+
+  async function handleCopyInvite(kind: "link" | "code") {
+    if (!shareInvite) return;
+    const ok = await copyText(kind === "link" ? inviteUrl : shareInvite.inviteCode);
+    flashInviteNotice(ok ? (kind === "link" ? "Link copied" : "Code copied") : "Couldn't copy");
   }
 
   const scheduleLocked = Boolean(league.lockedSchedule?.length);
   const seasonLocked = scheduleLocked || detail.currentWeekNumber > 0;
-  const activeInviteCount = invites.filter((inv) => !inv.revokedAt).length;
   const isMultiActiveReal =
     league.memberUids.length > 1 && (scheduleLocked || detail.currentWeekNumber > 0);
   const showLeave = !isCommissioner || league.memberUids.length <= 1;
@@ -376,136 +392,107 @@ export function LeagueManagePanel({
 
   const stack = (
     <div className="disclosure-stack">
-      {canManage ? (
+      {canManage && !scheduleLocked ? (
         <DisclosureGroup
           icon={<Ticket size={15} aria-hidden="true" />}
-          title="Invites"
-          meta={<span className="tabular">{activeInviteCount} active</span>}
+          title="Invite friends"
+          defaultOpen
+          meta={
+            shareInvite ? (
+              <span className="tabular">
+                {shareInvite.memberCount} of {shareInvite.maxMembers} joined
+              </span>
+            ) : null
+          }
         >
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "end" }}>
-            <div className="field-group" style={{ width: "110px" }}>
-              <label className="field-label" htmlFor="inv-uses">
-                Max Uses
-              </label>
-              <input
-                id="inv-uses"
-                type="number"
-                min={1}
-                max={50}
-                className="input tabular"
-                value={inviteMaxUses}
-                onChange={(e) => setInviteMaxUses(e.target.value)}
-              />
-            </div>
-            <div className="field-group" style={{ width: "120px" }}>
-              <label className="field-label" htmlFor="inv-hours">
-                Expires (hrs)
-              </label>
-              <input
-                id="inv-hours"
-                type="number"
-                min={1}
-                max={720}
-                className="input tabular"
-                value={inviteHours}
-                onChange={(e) => setInviteHours(e.target.value)}
-              />
-            </div>
-            <button
-              type="button"
-              className="btn btn-turf"
-              disabled={busy}
-              onClick={() =>
-                void onMintInvite(
-                  parseNumberInput(inviteMaxUses, 12),
-                  parseNumberInput(inviteHours, 72),
-                )
-              }
-            >
-              Mint Invite Code
-            </button>
-          </div>
-
-          {freshInviteCode ? (
-            <div className="alert-banner alert-success" style={{ marginBottom: 0 }}>
-              <div className="break-token" style={{ flex: "1 1 220px" }}>
-                <strong>New Invite Link (copy once):</strong>
-                {typeof window !== "undefined" ? (
-                  <div className="code-block break-token" style={{ marginTop: "6px" }}>
-                    {buildJoinShareUrl(getPublicAppOrigin(), freshInviteCode)}
-                  </div>
-                ) : null}
-                <div className="small muted" style={{ marginTop: "4px" }}>
-                  Raw code: <code>{freshInviteCode}</code>
-                </div>
+          <p className="small muted" style={{ margin: 0 }}>
+            One link for everyone. It works until the league is full or Week 1 locks.
+          </p>
+          {shareInvite ? (
+            <>
+              <div className="invite-code-box">
+                <span className="small muted">Invite code</span>
+                <span className="invite-code tabular">{shareInvite.inviteCode}</span>
               </div>
-              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                {typeof window !== "undefined" ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() =>
-                      void copyInvite(
-                        "link",
-                        buildJoinShareUrl(getPublicAppOrigin(), freshInviteCode),
-                      )
-                    }
-                  >
-                    {copiedInviteKey === "link" ? (
-                      <Check size={14} aria-hidden="true" />
-                    ) : (
-                      <Copy size={14} aria-hidden="true" />
-                    )}
-                    {copiedInviteKey === "link" ? "Copied Link" : "Copy Link"}
-                  </button>
-                ) : null}
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: "100%" }}
+                onClick={() => void handleShareInvite()}
+              >
+                <Share2 size={15} aria-hidden="true" />
+                Share invite link
+              </button>
+              <div className="invite-copy-row">
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => void copyInvite("code", freshInviteCode)}
+                  onClick={() => void handleCopyInvite("link")}
                 >
-                  {copiedInviteKey === "code" ? (
-                    <Check size={14} aria-hidden="true" />
-                  ) : (
-                    <Copy size={14} aria-hidden="true" />
-                  )}
-                  {copiedInviteKey === "code" ? "Copied Code" : "Copy Code"}
+                  <Link size={14} aria-hidden="true" />
+                  Copy link
                 </button>
-              </div>
-            </div>
-          ) : null}
-
-          {invites.map((inv) => (
-            <div
-              key={inv.inviteId}
-              className="inset-row"
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: "8px",
-                flexWrap: "wrap",
-              }}
-            >
-              <div className="small tabular">
-                <strong>Invite {inv.inviteId.slice(0, 10)}</strong> · {inv.usedCount}/{inv.maxUses}{" "}
-                used
-              </div>
-              {inv.revokedAt ? (
-                <span className="stamp stamp-upcoming">Revoked</span>
-              ) : (
                 <button
                   type="button"
-                  className="btn btn-danger btn-sm"
-                  disabled={busy}
-                  onClick={() => void onRevokeInvite(inv.inviteId)}
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void handleCopyInvite("code")}
                 >
-                  <Trash2 size={14} aria-hidden="true" />
-                  Revoke
+                  <Copy size={14} aria-hidden="true" />
+                  Copy code
                 </button>
-              )}
-            </div>
-          ))}
+              </div>
+              <div className="invite-footer">
+                <span className="small muted" role="status">
+                  {inviteNotice ? (
+                    <>
+                      <Check size={13} aria-hidden="true" /> {inviteNotice}
+                    </>
+                  ) : shareInvite.memberCount >= shareInvite.maxMembers ? (
+                    "League is full"
+                  ) : null}
+                </span>
+                {confirmResetInvite ? (
+                  <span style={{ display: "flex", gap: "6px" }}>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmResetInvite(false);
+                        void onResetInvite();
+                      }}
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setConfirmResetInvite(false)}
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="link-inline invite-reset"
+                    onClick={() => setConfirmResetInvite(true)}
+                  >
+                    Reset link
+                  </button>
+                )}
+              </div>
+              {confirmResetInvite ? (
+                <p className="small muted" style={{ margin: 0 }}>
+                  The current link and code stop working. People already in the league stay in.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="small muted" style={{ margin: 0 }}>
+              Loading invite…
+            </p>
+          )}
         </DisclosureGroup>
       ) : null}
 

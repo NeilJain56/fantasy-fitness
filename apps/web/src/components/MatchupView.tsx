@@ -9,6 +9,7 @@ import {
   Activity,
   BookOpen,
   Calendar,
+  CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -24,7 +25,6 @@ import { useRef, useState } from "react";
 import { downloadLeagueReminderIcs } from "../lib/calendar-ics.js";
 import {
   buildAllyHypeMessage,
-  buildJoinShareUrl,
   describeSyncTrust,
   formatCalendarDate,
   formatCalendarRange,
@@ -43,7 +43,6 @@ import type {
   StandingsResponse,
 } from "../lib/types.js";
 import { useAccessibleModal } from "../lib/useAccessibleModal.js";
-import { MobileAppCallout } from "./MobileAppCallout.js";
 import { formatSleepDuration, LINEUP_SLOTS, TeamShield } from "./TeamShield.js";
 
 export interface MatchupViewProps {
@@ -53,24 +52,14 @@ export interface MatchupViewProps {
   selectedWeek: number;
   onSelectWeek: (week: number) => void;
   currentUserId: string;
-  freshInviteCode: string | null;
-  inviteCount: number;
   onLoadIrPreview: (weekNumber: number) => Promise<IrPreviewResponse>;
   onTriggerIrPass: (weekNumber: number) => Promise<boolean>;
   /** Opens the league page's Ally sub-tab. */
   onJumpToAllyTab: () => void;
   /** Opens the league page's Manage sub-tab (commissioner only). */
   onJumpToManage?: (() => void) | undefined;
-  onJumpToSettingsTab?: (() => void) | undefined;
-  onMintAndCopyInvite: () => Promise<string | null>;
   busy: boolean;
   readOnlyViewer?: boolean | undefined;
-  mobileApps?:
-    | {
-        iosAppUrl: string | null;
-        androidAppUrl: string | null;
-      }
-    | undefined;
 }
 
 const CATEGORY_SHORT: Record<MetricCategory, string> = {
@@ -192,17 +181,12 @@ export function MatchupView({
   selectedWeek,
   onSelectWeek,
   currentUserId,
-  freshInviteCode,
-  inviteCount,
   onLoadIrPreview,
   onTriggerIrPass,
   onJumpToAllyTab,
   onJumpToManage,
-  onJumpToSettingsTab,
-  onMintAndCopyInvite,
   busy,
   readOnlyViewer = false,
-  mobileApps,
 }: MatchupViewProps) {
   const profiles = matchupsData.memberProfiles ?? detail.league.memberProfiles;
   const isCommissioner = detail.league.commissionerUid === currentUserId;
@@ -517,175 +501,38 @@ export function MatchupView({
     </section>
   );
 
-  return (
-    <div className="matchup-stack">
-      {matchupsData.schedulePending ||
-      (detail.league.memberUids.length >= 2 &&
-        !detail.league.lockedSchedule?.length &&
-        detail.currentWeekNumber === 0) ? (
-        <section className="module matchup-hero-module" aria-label="Pre-season league lobby">
-          <div className="module-bar">
-            <h2 className="module-bar-title">
-              <Users size={16} aria-hidden="true" />
-              Pre-Season League Lobby
-            </h2>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <span className="stamp stamp-correcting">PRE-SEASON</span>
-              <span className="module-bar-sub tabular">
-                {detail.league.memberUids.length}/{maxMembers} ENROLLED
-              </span>
-            </div>
-          </div>
-          <div className="module-subbar">
-            <span className="tabular">
-              Week 1 Kickoff:{" "}
-              {formatCalendarDate(detail.weeks[0]?.startLocalDate ?? detail.league.seasonStartDate)}
-            </span>
-            {detail.weeks[0] ? (
-              <span
-                className="stamp stamp-navy tabular"
-                title={formatLocalDateTime(detail.weeks[0].allyPickLockUtc, detail.league.timezone)}
-              >
-                Week 1 Ally {formatLockCountdown(detail.weeks[0].allyPickLockUtc).label}
-              </span>
-            ) : null}
-          </div>
-
-          <div className="module-body">
-            <div className="lobby-section">
-              {!readOnlyViewer && onJumpToSettingsTab ? (
-                <p className="small muted" style={{ margin: "0 0 10px" }}>
-                  Your team name is set once for all your leagues in{" "}
-                  <button type="button" className="link-inline" onClick={onJumpToSettingsTab}>
-                    Settings
-                  </button>
-                  .
-                </p>
-              ) : null}
-
-              <div className="roster-grid">
-                {detail.league.memberUids.map((uid) => {
-                  const name = getProfileName(profiles, uid);
-                  const isMe = uid === currentUserId;
-                  const isComm = uid === detail.league.commissionerUid;
-                  return (
-                    <div key={uid} className={`roster-tile${isMe ? " is-me" : ""}`}>
-                      <div
-                        style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}
-                      >
-                        <TeamShield userId={uid} displayName={name} size="sm" />
-                        <span
-                          style={{
-                            fontWeight: 700,
-                            fontSize: "0.84rem",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {name}
-                        </span>
-                      </div>
-                      <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
-                        {isComm ? <span className="stamp stamp-correcting">COMMISH</span> : null}
-                        {isMe ? <span className="stamp stamp-navy">YOU</span> : null}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {readOnlyViewer ? (
-              <div className="lobby-section">
-                <MobileAppCallout
-                  compact
-                  heading="Manage Pre-Season Lobby in the Mobile App"
-                  body="Edit your team name, invite friends, or lock the Week 1 schedule from the Fantasy Fitness iOS or Android app."
-                  mobileApps={mobileApps}
-                />
-              </div>
-            ) : null}
-
-            {!readOnlyViewer && isCommissioner ? (
-              <div className="lobby-section">
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "10px",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div style={{ minWidth: 0, flex: "1 1 240px" }}>
-                    <div style={{ fontWeight: 700, fontSize: "0.86rem" }}>
-                      Invite Friends with 1-Click Share Link
-                    </div>
-                    <div className="small muted">
-                      {freshInviteCode
-                        ? "Send this link to teammates — shows a live preview before signing in."
-                        : `Active invite links on file: ${inviteCount}. Mint a fresh link to copy, or manage invites in Manage.`}
-                    </div>
-                    {freshInviteCode && typeof window !== "undefined" ? (
-                      <div className="code-block break-token" style={{ marginTop: "8px" }}>
-                        {buildJoinShareUrl(getPublicAppOrigin(), freshInviteCode)}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                    {freshInviteCode && typeof window !== "undefined" ? (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() =>
-                          void handleCopyText(
-                            "lobby-invite",
-                            buildJoinShareUrl(getPublicAppOrigin(), freshInviteCode),
-                          )
-                        }
-                      >
-                        {copiedKey === "lobby-invite" ? (
-                          <Check size={14} aria-hidden="true" />
-                        ) : (
-                          <Copy size={14} aria-hidden="true" />
-                        )}
-                        {copiedKey === "lobby-invite" ? "Copied Link" : "Copy Invite Link"}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-turf btn-sm"
-                        disabled={busy}
-                        onClick={() => {
-                          void onMintAndCopyInvite().then((url) => {
-                            if (url) {
-                              void handleCopyText("lobby-invite", url);
-                            }
-                          });
-                        }}
-                      >
-                        <Copy size={14} aria-hidden="true" />
-                        Mint &amp; Copy Invite Link
-                      </button>
-                    )}
-                    {onJumpToManage ? (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={onJumpToManage}
-                      >
-                        Manage Invites
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
+  // Before kickoff there is nothing to score yet: everyone sees the same empty state. Invites and
+  // the Week 1 lock live in the commissioner's Manage tab.
+  const isPreSeason =
+    matchupsData.schedulePending ||
+    (!detail.league.lockedSchedule?.length && detail.currentWeekNumber === 0);
+  if (isPreSeason) {
+    const kickoff = detail.weeks[0]?.startLocalDate ?? detail.league.seasonStartDate;
+    return (
+      <div className="matchup-stack">
+        <section className="module" aria-label="Season not started">
+          <div className="module-body preseason-empty">
+            <CalendarDays size={28} aria-hidden="true" className="preseason-empty-icon" />
+            <h2 className="preseason-empty-title">Season starts {formatCalendarDate(kickoff)}</h2>
+            <p className="small muted" style={{ margin: 0 }}>
+              Your first matchup shows up here once the schedule is set.
+            </p>
+            <p className="small muted tabular" style={{ margin: 0 }}>
+              {detail.league.memberUids.length} of {maxMembers} managers joined
+            </p>
+            {isCommissioner && onJumpToManage ? (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={onJumpToManage}>
+                Invite friends
+              </button>
             ) : null}
           </div>
         </section>
-      ) : null}
+      </div>
+    );
+  }
 
+  return (
+    <div className="matchup-stack">
       {matchupsData.schedulePending ? null : !myMatchup || !mySide || !oppSide ? (
         <>
           <section className="module matchup-hero-module">

@@ -44,19 +44,18 @@ import {
   fetchStandings,
   fetchWeekMatchups,
   getMyMetrics,
+  getShareInvite,
   joinPrivateLeague,
   leaveLeague,
   listBlockedUsers,
-  listInvites,
   listMyLeagues,
   listSyncTokens,
   lockLeagueSchedule,
-  mintInvite,
   postMockWatchSync,
   previewLeagueInvite,
   publishNextRuleset,
   purgeAllMyHealthData,
-  revokeInvite,
+  resetShareInvite,
   revokeSyncToken,
   saveAllyPick,
   triggerIrPass,
@@ -82,7 +81,6 @@ import {
 import { findMyRank, getLeagueWeekStatus, runWithConcurrency } from "./lib/league-card.js";
 import { setMockWatchHandler } from "./lib/mock-watch.js";
 import {
-  buildJoinShareUrl,
   extractJoinCodeFromSearch,
   extractTabFromSearch,
   formatCalendarDate,
@@ -103,7 +101,6 @@ import {
   getNativeDeviceSyncLabel,
   getNativePlatform,
   getNativeWatchConnected,
-  getPublicAppOrigin,
   getSelectedWatchBrand,
   isNativeApp,
   type NativePlatformName,
@@ -123,7 +120,6 @@ import type {
   AppTab,
   BlockedUserRecord,
   InvitePreviewResponse,
-  InviteSummary,
   IrPreviewResponse,
   LeagueDetailResponse,
   LeagueRecord,
@@ -132,6 +128,7 @@ import type {
   PersonalSnapshotEntry,
   PersonalWorkoutEntry,
   PublicServerConfig,
+  ShareInvite,
   StandingsResponse,
   SyncVerificationStatus,
   UpdateLeagueSettingsPayload,
@@ -284,7 +281,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [liveDetail, setLiveDetail] = useState<LeagueDetailResponse | null>(null);
   const [liveMatchups, setLiveMatchups] = useState<MatchupsResponse | null>(null);
   const [liveStandings, setLiveStandings] = useState<StandingsResponse | null>(null);
-  const [liveInvites, setLiveInvites] = useState<InviteSummary[]>([]);
+  const [shareInvite, setShareInvite] = useState<(ShareInvite & { leagueId: string }) | null>(null);
   const [blockedUsers, setBlockedUsers] = useState<BlockedUserRecord[]>([]);
   const [myProfile, setMyProfile] = useState<UserProfileRecord | null>(null);
   // Settings → Appearance: per-device theme, applied to <html data-theme>.
@@ -327,7 +324,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     syncing: false,
   });
 
-  const [freshInviteCode, setFreshInviteCode] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [authFallbackUrl, setAuthFallbackUrl] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
@@ -434,6 +430,14 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     mainRef.current?.focus({ preventScroll: true });
   }, [activeTab]);
 
+  // Opening a league page (from the list, or right after Create) starts at the top, not wherever
+  // the Leagues list was scrolled to.
+  useEffect(() => {
+    if (openLeagueId && typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }, [openLeagueId]);
+
   useEffect(() => {
     if (!pendingJoinCode) {
       setInvitePreview(null);
@@ -533,7 +537,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         setLiveDetail(null);
         setLiveMatchups(null);
         setLiveStandings(null);
-        setLiveInvites([]);
+        setShareInvite(null);
         setActiveLeagueId(NO_LEAGUE_ID);
         await runWithFreshToken(currentSession, (tok) =>
           loadPersonalMetricsWindow(tok, fallbackTz),
@@ -584,14 +588,19 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         recordMatchupPick(chosenId, openWk, currentSession.uid, openMatchups);
       }
 
-      if (detail.league.commissionerUid === currentSession.uid) {
-        const inv = await runWithFreshToken(currentSession, (tok) => listInvites(tok, chosenId));
+      if (
+        detail.league.commissionerUid === currentSession.uid &&
+        !detail.league.lockedSchedule?.length
+      ) {
+        const invite = await runWithFreshToken(currentSession, (tok) =>
+          getShareInvite(tok, chosenId),
+        ).catch(() => null);
         if (sessionRef.current?.uid !== currentSession.uid) {
           return null;
         }
-        setLiveInvites(inv.invites);
+        setShareInvite(invite ? { ...invite, leagueId: chosenId } : null);
       } else {
-        setLiveInvites([]);
+        setShareInvite(null);
       }
       return leaguesRes.leagues;
     },
@@ -619,12 +628,11 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setLiveDetail(null);
       setLiveMatchups(null);
       setLiveStandings(null);
-      setLiveInvites([]);
+      setShareInvite(null);
       setOpenLeagueId(null);
       setLiveAllyPicks({});
       setPersonalMetrics([]);
       setPersonalWorkouts([]);
-      setFreshInviteCode(null);
       setPullCheckResult({ lastPullNoData: false, lastPullError: null });
       coldLaunchSyncAttemptedRef.current = null;
       return;
@@ -639,7 +647,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     setPendingJoinTeamName((prev) =>
       prev.trim() ? prev : (sessionRef.current?.displayName ?? ""),
     );
-    setFreshInviteCode(null);
     setPullCheckResult({ lastPullNoData: false, lastPullError: null });
     coldLaunchSyncAttemptedRef.current = null;
     setWorkspaceError(null);
@@ -1234,7 +1241,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setActiveTab("leagues");
       setOpenLeagueId(null);
       setLiveAllyPicks({});
-      setFreshInviteCode(null);
       setPullCheckResult({ lastPullNoData: false, lastPullError: null });
       coldLaunchSyncAttemptedRef.current = null;
       setPendingJoinTeamName("");
@@ -1374,7 +1380,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
 
   async function handleSelectLeague(leagueId: string) {
     clearAlerts();
-    setFreshInviteCode(null);
     if (!session) {
       return;
     }
@@ -1409,7 +1414,10 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       const created = await runWithFreshToken(session, (tok) => createPrivateLeague(tok, payload));
       await refreshLiveWorkspace(session, created.league.leagueId, 1, includeProvisional);
       openLeaguePage(created.league.leagueId);
-      setBannerSuccess(`Created private league "${created.league.name}".`);
+      setLeagueSubTab("manage");
+      setBannerSuccess(
+        `Created "${created.league.name}". Share the invite link to fill your league.`,
+      );
       return true;
     } catch (err) {
       if (err instanceof ApiClientError && err.code === "SYNC_VERIFICATION_REQUIRED") {
@@ -1614,28 +1622,16 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
-  async function handleMintAndCopyInvite(): Promise<string | null> {
-    if (!session || !isLiveAuthenticated) {
-      return null;
-    }
+  async function handleResetInvite() {
+    if (!session || !isLiveAuthenticated) return;
     clearAlerts();
     setBusy(true);
     try {
-      const token = await session.getToken();
-      const minted = await mintInvite(token, activeLeagueId, { maxUses: 12, expiresInHours: 168 });
-      setFreshInviteCode(minted.inviteCode);
-      const shareUrl = buildJoinShareUrl(getPublicAppOrigin(), minted.inviteCode);
-      try {
-        await navigator.clipboard?.writeText(shareUrl);
-      } catch {
-        // Clipboard permission unavailable; user still sees invite code in panel.
-      }
-      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
-      setBannerSuccess("Invite link ready and copied for your league.");
-      return shareUrl;
+      const next = await runWithFreshToken(session, (tok) => resetShareInvite(tok, activeLeagueId));
+      setShareInvite({ ...next, leagueId: activeLeagueId });
+      setBannerSuccess("New invite link ready. The old one no longer works.");
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Failed to mint invite link.");
-      return null;
+      setBannerError(err instanceof Error ? err.message : "Couldn't reset the invite link.");
     } finally {
       setBusy(false);
     }
@@ -1650,7 +1646,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     try {
       const token = await session.getToken();
       await leaveLeague(token, activeLeagueId);
-      setFreshInviteCode(null);
       clearLastLeague(session.uid);
       await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
       setActiveTab("leagues");
@@ -1674,7 +1669,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     try {
       const token = await session.getToken();
       await deleteLeague(token, activeLeagueId);
-      setFreshInviteCode(null);
       clearLastLeague(session.uid);
       await refreshLiveWorkspace(session, undefined, undefined, includeProvisional);
       setActiveTab("leagues");
@@ -1684,39 +1678,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Unable to delete league.");
       return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleMintInvite(maxUses: number, expiresInHours: number) {
-    if (!session || !isLiveAuthenticated) return;
-    clearAlerts();
-    setBusy(true);
-    try {
-      const token = await session.getToken();
-      const minted = await mintInvite(token, activeLeagueId, { maxUses, expiresInHours });
-      setFreshInviteCode(minted.inviteCode);
-      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
-      setBannerSuccess("Minted new private invite code.");
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Failed to mint invite.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleRevokeInvite(inviteId: string) {
-    if (!session || !isLiveAuthenticated) return;
-    clearAlerts();
-    setBusy(true);
-    try {
-      const token = await session.getToken();
-      await revokeInvite(token, activeLeagueId, inviteId);
-      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
-      setBannerSuccess("Revoked invite link.");
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Failed to revoke invite.");
     } finally {
       setBusy(false);
     }
@@ -1798,7 +1759,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setLiveDetail(null);
       setLiveMatchups(null);
       setLiveStandings(null);
-      setLiveInvites([]);
+      setShareInvite(null);
       setLiveAllyPicks({});
       setOpenLeagueId(null);
       setSyncStatus(null);
@@ -2137,11 +2098,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const showManageTab = leaguePageRole === "commissioner" && session !== null && !isWebViewer;
   const activeLeagueSubTab = coerceLeagueSubTab(leagueSubTab, showManageTab);
   const leagueManageProps = {
-    invites: liveInvites,
-    freshInviteCode,
+    shareInvite: shareInvite?.leagueId === activeLeagueId ? shareInvite : null,
     currentUserId,
-    onMintInvite: handleMintInvite,
-    onRevokeInvite: handleRevokeInvite,
+    onResetInvite: handleResetInvite,
     onPublishRuleset: handlePublishRuleset,
     onUpdateLeagueSettings: handleUpdateLeagueSettings,
     onDropMember: handleDropMember,
@@ -2677,17 +2636,12 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                   selectedWeek={selectedWeek}
                   onSelectWeek={(w) => void handleSelectWeek(w)}
                   currentUserId={currentUserId}
-                  freshInviteCode={freshInviteCode}
-                  inviteCount={liveInvites.filter((inv) => !inv.revokedAt).length}
                   onLoadIrPreview={handleLoadIrPreview}
                   onTriggerIrPass={handleTriggerIrPass}
                   onJumpToAllyTab={() => setLeagueSubTab("ally")}
                   onJumpToManage={showManageTab ? () => setLeagueSubTab("manage") : undefined}
-                  onJumpToSettingsTab={() => handleSelectPrimaryTab("settings")}
-                  onMintAndCopyInvite={handleMintAndCopyInvite}
                   busy={busy}
                   readOnlyViewer={isWebViewer}
-                  mobileApps={serverConfig?.features.mobileApps}
                 />
               </>
             ) : activeLeagueSubTab === "standings" ? (

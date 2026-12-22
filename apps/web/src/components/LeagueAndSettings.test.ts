@@ -24,10 +24,6 @@ function countOf(haystack: string, needle: string): number {
 }
 
 /** Opening tags of every <details> element, in document order. */
-function detailsTags(html: string): string[] {
-  return html.match(/<details[^>]*>/g) ?? [];
-}
-
 /** The <details> whose summary contains `label` (non-greedy up to its own summary end). */
 function detailsOpenTagFor(html: string, label: string): string | null {
   const re = /<details[^>]*>\s*<summary[\s\S]*?<\/summary>/g;
@@ -88,12 +84,16 @@ function renderManage(
   return renderToStaticMarkup(
     createElement(LeagueManagePanel, {
       detail: { ...fixtureDetail, league, currentWeekNumber: 0 },
-      invites: [],
-      freshInviteCode: null,
+      shareInvite: {
+        inviteId: "inv_1",
+        inviteCode: "K7QX-2MXP",
+        memberCount: league.memberUids.length,
+        maxMembers: 12,
+        scheduleLocked: false,
+      },
       currentUserId: "u_you",
       variant: league.commissionerUid === "u_you" ? "manage" : "details",
-      onMintInvite: vi.fn(async () => undefined),
-      onRevokeInvite: vi.fn(async () => undefined),
+      onResetInvite: vi.fn(async () => undefined),
       onPublishRuleset: vi.fn(async () => undefined),
       onUpdateLeagueSettings: vi.fn(async () => true),
       onDropMember: vi.fn(async () => true),
@@ -250,22 +250,39 @@ describe("League page tools (LeagueManagePanel)", () => {
     expect(html).not.toContain(">Drop<");
   });
 
-  it("commissioner Manage: open module, each tool group collapsed, incl. Lock Season Schedule", () => {
+  it("commissioner Manage: invite card open, other tool groups collapsed, incl. Lock Season Schedule", () => {
     const html = renderManage(leagues[0] as LeagueRecord);
     const text = stripTags(html);
     expect(text).toContain("Manage League");
     expect(html).toContain('aria-label="Manage league"');
-    for (const group of ["Invites", "League settings", "Scoring rules", "League Roster"]) {
+    expect(detailsOpenTagFor(html, "Invite friends")).toMatch(/\sopen(=|\s|>)/);
+    for (const group of ["League settings", "Scoring rules", "League Roster"]) {
       expect(detailsOpenTagFor(html, group), group).toMatch(/class="disclosure-group/);
-      expect(detailsOpenTagFor(html, group), group).not.toContain("open");
+      expect(detailsOpenTagFor(html, group), group).not.toMatch(/\sopen(=|\s|>)/);
     }
     expect(detailsOpenTagFor(html, "Delete league")).toContain("is-danger");
-    expect(html).toContain('id="inv-uses"');
     expect(html).toContain('id="edit-lg-name"');
-    expect(text).toContain("Mint Invite Code");
+    for (const label of [
+      "K7QX-2MXP",
+      "Share invite link",
+      "Copy link",
+      "Copy code",
+      "Reset link",
+    ]) {
+      expect(text, label).toContain(label);
+    }
+    expect(text).not.toContain("Mint Invite Code");
     expect(text).toContain("Lock Season Schedule");
     expect(text).toContain("Delete League");
-    expect(detailsTags(html).every((tag) => !/\sopen(=|\s|>)/.test(tag))).toBe(true);
+  });
+
+  it("commissioner Manage hides the invite card once the schedule is locked", () => {
+    const league = leagues[0] as LeagueRecord;
+    const html = renderManage({
+      ...league,
+      lockedSchedule: [{ weekNumber: 1, pairs: [] }] as unknown as LeagueRecord["lockedSchedule"],
+    });
+    expect(stripTags(html)).not.toContain("Invite friends");
   });
 
   it("web viewer: read-only League Info without Leave League", () => {

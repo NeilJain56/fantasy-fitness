@@ -42,10 +42,12 @@ import {
 } from "@fantasy-fitness/scoring-engine";
 import { type AuthVerifier, assertUserSession, resolveRequestAuth } from "../auth.js";
 import { HttpError, readJsonBody, sendJson } from "../http.js";
+import { formatShareCode, generateShareCode, hashInviteInput } from "../invite-codes.js";
 import {
   type AllyPickRecord,
   type AppStore,
   DEFAULT_NOTIFICATION_PREFS,
+  type LeagueInviteRecord,
   type LeagueMemberProfile,
   type LeagueRecord,
   type LeagueRulesetRecord,
@@ -1117,7 +1119,7 @@ export async function handleLeagueRoutes(
       throw new HttpError(400, "INVALID_PAYLOAD", "inviteCode is required.");
     }
 
-    const tokenHash = hashSecretToken(body.inviteCode.trim());
+    const tokenHash = hashInviteInput(body.inviteCode);
     const found = await deps.store.getInvitePreviewByTokenHash(tokenHash);
     if (!found) {
       sendJson(res, 200, {
@@ -1205,7 +1207,7 @@ export async function handleLeagueRoutes(
       fallback: joinerProfile?.teamName ?? auth.displayName ?? "Manager",
     });
 
-    const tokenHash = hashSecretToken(body.inviteCode.trim());
+    const tokenHash = hashInviteInput(body.inviteCode);
     const preview = await deps.store.getInvitePreviewByTokenHash(tokenHash);
     if (preview && !preview.invite.revokedAt && preview.league.memberUids.includes(auth.uid)) {
       sendJson(res, 200, {
@@ -1957,6 +1959,62 @@ export async function handleLeagueRoutes(
       league: updated,
       weeks,
       schedule: getEffectiveRegularSchedule(updated),
+    });
+    return true;
+  }
+
+  // One shared invite per league: the same short code / link for everyone, copyable any time by
+  // the commissioner. It stops working once the league is full or the Week 1 schedule locks (both
+  // enforced at join), or when the commissioner resets it.
+  const shareInviteMatch = /^\/api\/leagues\/([^/]+)\/share-invite(\/reset)?$/.exec(pathname);
+  // POST (not GET): the first call creates the invite, and GETs never write (Starter-Tier quota).
+  if (shareInviteMatch && method === "POST") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    assertUserSession(auth);
+
+    const leagueId = decodeSegment(shareInviteMatch[1], "leagueId");
+    const league = await requireCommissioner(deps.store, leagueId, auth.uid);
+    const nowDate = deps.now();
+    const nowIso = nowDate.toISOString();
+
+    const isLive = (r: LeagueInviteRecord) =>
+      Boolean(r.shareCode) && !r.revokedAt && Date.parse(r.expiresAt) > nowDate.getTime();
+    const existing = (await deps.store.listLeagueInvites(league.leagueId)).filter(isLive);
+
+    let current: LeagueInviteRecord | undefined = existing[0];
+    if (shareInviteMatch[2]) {
+      for (const record of existing) {
+        await deps.store.revokeLeagueInvite(record.inviteId, league.leagueId, nowIso);
+      }
+      current = undefined;
+    }
+    if (!current) {
+      const shareCode = generateShareCode();
+      current = {
+        inviteId: `inv_${randomUUID()}`,
+        tokenHash: hashInviteInput(shareCode),
+        leagueId: league.leagueId,
+        createdByUid: auth.uid,
+        createdAt: nowIso,
+        // Fullness and the Week 1 lock end it in practice; the date is only a backstop.
+        expiresAt: new Date(nowDate.getTime() + 365 * 24 * 3_600_000).toISOString(),
+        maxUses: HARD_MAX_LEAGUE_MEMBERS,
+        usedCount: 0,
+        shareCode,
+      };
+      await deps.store.createLeagueInvite(current);
+    }
+
+    sendJson(res, shareInviteMatch[2] ? 201 : 200, {
+      inviteId: current.inviteId,
+      inviteCode: formatShareCode(current.shareCode ?? ""),
+      memberCount: league.memberUids.length,
+      maxMembers: getEffectiveMaxMembers(league),
+      scheduleLocked: Boolean(league.lockedSchedule && league.lockedSchedule.length > 0),
     });
     return true;
   }
