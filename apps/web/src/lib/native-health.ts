@@ -37,28 +37,9 @@ const ROLLING_SYNC_DAYS = 7;
 const MAX_WORKOUT_PAGES = 5;
 const STEP_SOURCE_SAMPLE_LIMIT = 1000;
 
-// Android Health Connect (@capgo/capacitor-health@8.14.1) omits "exerciseTime" from HealthDataType.kt
-// and throws IllegalArgumentException if requested during authorization.
-const IOS_READ_SCOPES: HealthDataType[] = [
-  "steps",
-  "sleep",
-  "exerciseTime",
-  "workouts",
-  "heartRate",
-  "restingHeartRate",
-  "vo2Max",
-];
-
-const ANDROID_READ_SCOPES: HealthDataType[] = [
-  "steps",
-  "sleep",
-  "workouts",
-  "heartRate",
-  "restingHeartRate",
-  "vo2Max",
-];
-
-const CORE_READ_SCOPES: HealthDataType[] = [
+// Only what scoring uses and every supported watch provides. Exercise minutes (Apple only) and VO2 Max
+// (too few watches) are not requested: Active and Zone 2 minutes come from recorded workouts.
+const READ_SCOPES: HealthDataType[] = [
   "steps",
   "sleep",
   "workouts",
@@ -66,8 +47,8 @@ const CORE_READ_SCOPES: HealthDataType[] = [
   "restingHeartRate",
 ];
 
-export function getNativeReadScopes(platform: NativePlatformName): HealthDataType[] {
-  return platform === "ios" ? IOS_READ_SCOPES : ANDROID_READ_SCOPES;
+export function getNativeReadScopes(_platform: NativePlatformName): HealthDataType[] {
+  return READ_SCOPES;
 }
 
 export interface NativeHealthAvailability {
@@ -94,7 +75,7 @@ export interface NativeHealthReadReportEntry {
 export type NativeHealthDayTotals = NativeHealthDayPayload;
 
 export type NativeHealthReadType =
-  "steps" | "sleep" | "workouts" | "heartRate" | "restingHeartRate" | "exerciseTime" | "vo2Max";
+  "steps" | "sleep" | "workouts" | "heartRate" | "restingHeartRate";
 
 export interface NativeHealthSyncSummary {
   skipped: boolean;
@@ -299,9 +280,9 @@ export async function requestNativeHealthPermissions(
     read: scopes,
   });
   const granted =
-    CORE_READ_SCOPES.some((s) => status.readAuthorized.includes(s)) ||
+    READ_SCOPES.some((s) => status.readAuthorized.includes(s)) ||
     // iOS HealthKit does not expose read-authorization denial directly; treat any non-denied core scope as allowed (WHOOP-safe when steps is toggled off)
-    (platform === "ios" && CORE_READ_SCOPES.some((s) => !status.readDenied.includes(s)));
+    (platform === "ios" && READ_SCOPES.some((s) => !status.readDenied.includes(s)));
   return {
     granted,
     deniedScopes: status.readDenied,
@@ -345,7 +326,6 @@ function buildAlignedRollingWindow(
 
 async function collectRawHealthWindow(
   deps: NativeHealthSyncDeps,
-  platform: NativePlatformName,
   startIso: string,
   endIso: string,
   dayWindows: Array<{ startIso: string; endIso: string }>,
@@ -367,83 +347,61 @@ async function collectRawHealthWindow(
   type AggResult = Awaited<ReturnType<HealthPlugin["queryAggregated"]>>;
   const emptyAgg: AggResult = { samples: [] };
 
-  const [stepsRes, stepSourceRes, exerciseRes, sleepRes, hrDayResults, rhrRes, vo2Res] =
-    await Promise.all([
-      deps.healthPlugin
-        .queryAggregated({
-          dataType: "steps",
-          startDate: startIso,
-          endDate: endIso,
-          bucket: "day",
-          aggregation: "sum",
-        })
-        .catch(recordReadError("steps", emptyAgg)),
-      // Day buckets carry no source, so read raw step records to show who wrote them: steps from the
-      // iPhone alone mean the watch app is not writing steps. Report-only; failures never fail the sync.
-      deps.healthPlugin
-        .readSamples({
-          dataType: "steps",
-          startDate: startIso,
-          endDate: endIso,
-          limit: STEP_SOURCE_SAMPLE_LIMIT,
-          ascending: false,
-        })
-        .catch(() => ({ samples: [] as HealthSample[] })),
-      // iOS Health.swift rejects queryAggregated for exerciseTime; Android omits exerciseTime altogether
-      platform === "ios"
-        ? deps.healthPlugin
-            .readSamples({
-              dataType: "exerciseTime",
-              startDate: startIso,
-              endDate: endIso,
-              limit: 5000,
-              ascending: true,
-            })
-            .catch(recordReadError("exerciseTime", { samples: [] as HealthSample[] }))
-        : Promise.resolve({ samples: [] as HealthSample[] }),
-      deps.healthPlugin
-        .readSamples({
-          dataType: "sleep",
-          startDate: startIso,
-          endDate: endIso,
-          // Apple Watch + Garmin + iPhone in-bed samples can exceed 100/night; a low cap drops the newest nights.
-          limit: 5000,
-          ascending: true,
-        })
-        .catch(recordReadError("sleep", { samples: [] as HealthSample[] })),
-      // Query heart rate per local calendar day descending so newest workouts/Zone 2 never truncate
-      Promise.all(
-        dayWindows.map((win) =>
-          deps.healthPlugin
-            .readSamples({
-              dataType: "heartRate",
-              startDate: win.startIso,
-              endDate: win.endIso,
-              limit: 5000,
-              ascending: false,
-            })
-            .catch(recordReadError("heartRate", { samples: [] as HealthSample[] })),
-        ),
+  const [stepsRes, stepSourceRes, sleepRes, hrDayResults, rhrRes] = await Promise.all([
+    deps.healthPlugin
+      .queryAggregated({
+        dataType: "steps",
+        startDate: startIso,
+        endDate: endIso,
+        bucket: "day",
+        aggregation: "sum",
+      })
+      .catch(recordReadError("steps", emptyAgg)),
+    // Day buckets carry no source, so read raw step records to show who wrote them: steps from the
+    // iPhone alone mean the watch app is not writing steps. Report-only; failures never fail the sync.
+    deps.healthPlugin
+      .readSamples({
+        dataType: "steps",
+        startDate: startIso,
+        endDate: endIso,
+        limit: STEP_SOURCE_SAMPLE_LIMIT,
+        ascending: false,
+      })
+      .catch(() => ({ samples: [] as HealthSample[] })),
+    deps.healthPlugin
+      .readSamples({
+        dataType: "sleep",
+        startDate: startIso,
+        endDate: endIso,
+        // Apple Watch + Garmin + iPhone in-bed samples can exceed 100/night; a low cap drops the newest nights.
+        limit: 5000,
+        ascending: true,
+      })
+      .catch(recordReadError("sleep", { samples: [] as HealthSample[] })),
+    // Query heart rate per local calendar day descending so newest workouts/Zone 2 never truncate
+    Promise.all(
+      dayWindows.map((win) =>
+        deps.healthPlugin
+          .readSamples({
+            dataType: "heartRate",
+            startDate: win.startIso,
+            endDate: win.endIso,
+            limit: 5000,
+            ascending: false,
+          })
+          .catch(recordReadError("heartRate", { samples: [] as HealthSample[] })),
       ),
-      deps.healthPlugin
-        .readSamples({
-          dataType: "restingHeartRate",
-          startDate: startIso,
-          endDate: endIso,
-          limit: 50,
-          ascending: true,
-        })
-        .catch(recordReadError("restingHeartRate", { samples: [] as HealthSample[] })),
-      deps.healthPlugin
-        .readSamples({
-          dataType: "vo2Max",
-          startDate: startIso,
-          endDate: endIso,
-          limit: 50,
-          ascending: true,
-        })
-        .catch(recordReadError("vo2Max", { samples: [] as HealthSample[] })),
-    ]);
+    ),
+    deps.healthPlugin
+      .readSamples({
+        dataType: "restingHeartRate",
+        startDate: startIso,
+        endDate: endIso,
+        limit: 50,
+        ascending: true,
+      })
+      .catch(recordReadError("restingHeartRate", { samples: [] as HealthSample[] })),
+  ]);
 
   const allHeartRateSamples: HealthSample[] = [];
   for (const res of hrDayResults) {
@@ -506,8 +464,6 @@ async function collectRawHealthWindow(
     entry("workouts", allWorkouts),
     entry("heartRate", allHeartRateSamples),
     entry("restingHeartRate", rhrRes.samples),
-    ...(platform === "ios" ? [entry("exerciseTime", exerciseRes.samples)] : []),
-    entry("vo2Max", vo2Res.samples),
   ];
 
   return {
@@ -520,17 +476,10 @@ async function collectRawHealthWindow(
         count: s.values.sum ?? s.value,
         ...extractEntryMetadata(s),
       })),
-      exerciseMinutes: exerciseRes.samples.map((s) => ({
-        startDate: s.startDate,
-        endDate: s.endDate,
-        minutes: s.value,
-        ...extractEntryMetadata(s),
-      })),
       sleep: mapSleepSamples(sleepRes.samples),
       workouts: mapWorkouts(allWorkouts),
       heartRate: mapQuantitySamples(allHeartRateSamples),
       restingHr: mapQuantitySamples(rhrRes.samples),
-      vo2Max: mapQuantitySamples(vo2Res.samples),
     },
   };
 }
@@ -639,7 +588,6 @@ export async function syncNativeWatchHealth(params: {
   );
   const { raw, hadReadError, readReport } = await collectRawHealthWindow(
     deps,
-    platform,
     startIso,
     endIso,
     dayWindows,

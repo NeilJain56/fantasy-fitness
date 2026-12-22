@@ -48,8 +48,6 @@ describe("DataPullCheckCard diagnostics", () => {
             latestAt: "2026-12-17T23:00:00.000Z",
           },
           { type: "heartRate", count: 0, sources: [] },
-          { type: "exerciseTime", count: 0, sources: [] },
-          { type: "vo2Max", count: 0, sources: [] },
         ],
         days: [
           {

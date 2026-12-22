@@ -161,11 +161,11 @@ describe("normalizeNativeHealthSamples", () => {
     expect(shifted.days[0]).toMatchObject({ localDate: "2026-04-05", sleepMinutes: 435 });
   });
 
-  it("handles >= 50% workout collapse boundary, < 50% non-collapse, Exercise Ring Math.max, and clamps corrupt multi-day endMs", () => {
+  it("handles >= 50% workout collapse boundary, < 50% non-collapse, ignores the Exercise Ring, and clamps corrupt multi-day endMs", () => {
     const res = normalizeNativeHealthSamples(
       {
         // Day 1 (Garmin-on-iOS): Exercise Ring 0m, >= 50% overlap collapses to 1 workout with unioned 45m activeMinutes
-        // Day 2: exerciseMinutes (55m) > workoutMinutes (30m) -> activeMinutes = 55m
+        // Day 2: exerciseMinutes (55m) are ignored; activeMinutes = recorded workout minutes (30m)
         // Day 3: < 50% overlap pair keeps workoutCount: 2 with unioned activeMinutes
         // Day 4: exact 50% overlap collapses to workoutCount: 1
         // Day 5: corrupt multi-day endDate with durationSec: 1800 is strictly clamped to 30m (NOT 1440m!)
@@ -253,7 +253,7 @@ describe("normalizeNativeHealthSamples", () => {
     });
     expect(res.days[1]).toMatchObject({
       localDate: "2026-04-07",
-      activeMinutes: 55,
+      activeMinutes: 30,
       workoutCount: 1,
     });
     expect(res.days[2]).toMatchObject({
@@ -287,19 +287,19 @@ describe("normalizeNativeHealthSamples", () => {
       { startDate: "2026-04-06T12:02:00.000Z", value: 128 },
       // 180s gap INSIDE workout (> 150s -> MUST NOT credit!)
       { startDate: "2026-04-06T12:05:00.000Z", value: 125 },
-      // Exact workout endDate (12:10:00Z): half-open check means 90s gap from 12:10:00 -> 12:11:30 uses 60s non-workout cap -> MUST NOT credit!
+      // Exact workout endDate (12:10:00Z): half-open check puts 12:10:00 -> 12:11:30 outside the workout -> MUST NOT credit!
       { startDate: "2026-04-06T12:10:00.000Z", value: 125 },
       { startDate: "2026-04-06T12:11:30.000Z", value: 125 },
-      // 90s gap OUTSIDE workout (> 60s non-workout gap cap -> MUST NOT credit!)
+      // Heart rate OUTSIDE any workout never earns Zone 2, however dense
+
       { startDate: "2026-04-06T14:00:00.000Z", value: 125 },
       { startDate: "2026-04-06T14:01:30.000Z", value: 125 },
-      // 30s step OUTSIDE workout (credits 30s)
+      // 30s step OUTSIDE workout (still no credit)
       { startDate: "2026-04-06T14:02:00.000Z", value: 125 },
       // Out-of-bounds HR MUST be dropped
       { startDate: "2026-04-06T14:02:10.000Z", value: 300 },
     ];
-    // Total credited Zone 2 = 90s (from 12:00:00 avg 125) + 30s (12:01:30) + 30s (14:01:30) = 150s -> rounds to 3 min!
-    // Workout credited Zone 2 = 90s + 30s = 120s = 2 min!
+    // Credited Zone 2 = 90s (from 12:00:00 avg 125) + 30s (12:01:30) = 120s = 2 min, all inside the workout.
     const res = normalizeNativeHealthSamples(
       {
         steps: [
@@ -344,7 +344,7 @@ describe("normalizeNativeHealthSamples", () => {
     expect(res.days).toHaveLength(1);
     expect(res.days[0]).toMatchObject({
       localDate: "2026-04-06",
-      zone2Minutes: 3,
+      zone2Minutes: 2,
       restingHr: 54,
       vo2Max: 48.9,
     });

@@ -363,9 +363,11 @@ export function computeInteractiveWeekPreview(input: InteractiveWeekInput): Inte
 
   const dailySteps = Math.round(clampNonNegative(input.avgDailySteps));
   const dailySleepMinutes = Math.round(clampNonNegative(input.avgSleepHours) * 60);
-  const weeklyZone2 = Math.round(clampNonNegative(input.weeklyZone2Minutes));
+  const weeklyZone2Input = Math.round(clampNonNegative(input.weeklyZone2Minutes));
   const dailyActiveMinutes = Math.round(clampNonNegative(input.avgDailyActiveMinutes));
   const totalWorkouts = Math.trunc(clampNonNegative(input.workoutsPerWeek));
+  // Active and Zone 2 minutes come from recorded workouts only (the same on every watch).
+  const weeklyZone2 = totalWorkouts > 0 ? weeklyZone2Input : 0;
   const activeDays = clampActiveDays(input.activeDaysPerWeek);
 
   const baseWorkoutsPerActiveDay = activeDays > 0 ? Math.floor(totalWorkouts / activeDays) : 0;
@@ -381,10 +383,10 @@ export function computeInteractiveWeekPreview(input: InteractiveWeekInput): Inte
   for (let day = 0; day < 7; day++) {
     const isActiveDay = day < activeDays;
     const daySteps = isActiveDay ? dailySteps : 0;
-    const dayActiveMinutes = isActiveDay ? dailyActiveMinutes : 0;
     const dayWorkouts = isActiveDay
       ? baseWorkoutsPerActiveDay + (day < extraWorkoutDays ? 1 : 0)
       : 0;
+    const dayActiveMinutes = dayWorkouts > 0 ? dailyActiveMinutes : 0;
 
     stepsSum += scoreDailySteps(daySteps, ruleset);
     sleepSum += scoreDailySleep(dailySleepMinutes, ruleset);

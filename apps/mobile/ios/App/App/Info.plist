@@ -81,7 +81,7 @@
 		</dict>
 	</array>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Fantasy Fitness reads your steps, sleep, workouts, heart rate, resting heart rate, exercise minutes, and VO2 Max to score your private league matchups automatically. We never write to Apple Health.</string>
+	<string>Fantasy Fitness reads your steps, sleep, workouts, heart rate, and resting heart rate to score your private league matchups automatically. We never write to Apple Health.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UIViewControllerBasedStatusBarAppearance</key>

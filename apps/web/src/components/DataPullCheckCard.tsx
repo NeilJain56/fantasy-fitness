@@ -36,12 +36,7 @@ const READ_TYPE_LABELS: Record<NativeHealthReadType, string> = {
   workouts: "Workouts",
   heartRate: "Heart rate",
   restingHeartRate: "Resting HR",
-  exerciseTime: "Exercise minutes",
-  vo2Max: "VO2 Max",
 };
-
-// Read but not scored (most watches never write them), so the card leaves them out.
-const UNSCORED_READ_TYPES = new Set<NativeHealthReadType>(["exerciseTime", "vo2Max"]);
 
 function formatReadCount(entry: NativeHealthReadReportEntry): string {
   if (entry.type === "steps") return `${entry.count} day${entry.count === 1 ? "" : "s"}`;
@@ -131,7 +126,7 @@ export function DataPullCheckCard({
   readReport,
   days,
 }: DataPullCheckCardProps) {
-  const visibleReport = (readReport ?? []).filter((e) => !UNSCORED_READ_TYPES.has(e.type));
+  const visibleReport = readReport ?? [];
   const isErrorState = Boolean(permissionDenied || lastPullError);
   const isNoDataState =
     !isErrorState && (lastPullNoData || syncStatus?.status === "token_only_no_data");
@@ -286,12 +281,6 @@ export function DataPullCheckCard({
                     <div className="settings-kpi-tile">
                       <span className="ticket-spec-k">Resting HR</span>
                       <strong className="ticket-spec-v">{latestPull.restingHr} bpm</strong>
-                    </div>
-                  ) : null}
-                  {latestPull.vo2Max !== null ? (
-                    <div className="settings-kpi-tile">
-                      <span className="ticket-spec-k">VO2 Max</span>
-                      <strong className="ticket-spec-v">{latestPull.vo2Max.toFixed(1)}</strong>
                     </div>
                   ) : null}
                 </div>

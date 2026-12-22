@@ -26,18 +26,26 @@ A private-league fitness fantasy sports app where friends compete in weekly head
 
 ## 4. Universal Scoring & Cross-Watch Fairness (v1 Defaults)
 
-All scoring uses universal watch metrics capped for safety and fairness across running, lifting, walking, and sleep styles, targeting an ESPN PPR-like **~110–155 pts/week**:
+All scoring uses only metrics that every supported watch (Apple Watch, Garmin, Pixel Watch, WHOOP) writes to Apple Health or Health Connect, capped for safety and fairness across running, lifting, walking, and sleep styles, targeting an ESPN PPR-like **~110–155 pts/week**:
 
 | Metric | Default Formula & Anti-Gaming Design | Max Points |
 | :--- | :--- | :--- |
 | **Daily Steps** | `1 pt / 1,000` steps up to `10k`, then `0.5 pt / 1,000` up to `16k` daily cap | `13 pts/day` (`91/wk`) |
 | **Daily Sleep** | Sweet-spot bell curve: `<5h` (`<300 min`) = `0 pts`, `5h–<7h` (`300–419 min`) = `2 pts`, `7h–9h` (`420–540 min`) = `5 pts`, `>9h` (`>540 min`) = `3 pts` | `5 pts/day` (`35/wk`) |
-| **Weekly Zone 2 Minutes** | `0.15 pt / min` up to `180 min/wk` cap (heart-rate relative aerobic effort) | `27 pts/wk` |
-| **Daily Active Mins & Workouts** | `0.25 pt / min` (`60 min` cap = `15 pts/day`) + `+3 pts` workout bonus (`>= 20 min` session) | `18 pts/day` (`126/wk`) |
+| **Weekly Zone 2 Minutes** | `0.15 pt / min` up to `180 min/wk` cap; heart rate in the Zone 2 band (default `114–138 bpm`) **during recorded workouts only** | `27 pts/wk` |
+| **Daily Active Mins & Workouts** | `0.25 pt / min` of **recorded workout time** (`60 min` cap = `15 pts/day`) + `+3 pts` workout bonus (`>= 20 min` session) | `18 pts/day` (`126/wk`) |
 | **Weekly Consistency Streak** | `+5 pts` for achieving `>= 5` active days (`>= 20 active min` or `>= 6k steps`) in the week | `5 pts/wk` |
-| **Weekly Cardio Trend** | `+4 pts` when VO2 Max or Resting HR holds/improves vs. 28-day personal baseline *(optional when watch reports it)* | `4 pts/wk` |
+| **Weekly Cardio Trend** | `+4 pts` when average Resting HR holds/improves vs. 28-day personal baseline | `4 pts/wk` |
 | **Weekly Ally Flex Pick** | Adds the selected non-opponent teammate's raw category points (`1.0×`) for that week | Category-dependent |
 | **IR / Recovery Pass *(Optional)*** | `1–2` commissioner-allowed passes/season granting `70%` of trailing 4-week avg during illness/injury | Trailing 70% |
+
+**Cross-watch rules (why some data is not scored):**
+
+- **Active minutes** are the minutes of workouts the watch recorded, not Apple's Exercise ring. Only Apple Watch writes Exercise minutes, and the Android plugin cannot read them.
+- **Zone 2** counts only during recorded workouts. Every watch records dense heart rate in a workout, but all-day heart rate density varies by brand (Apple Watch every few minutes, Garmin about every 2 minutes, others less), so all-day Zone 2 would favor some watches.
+- **VO2 Max** is not read or scored: too few watches write it to Apple Health or Health Connect.
+- Overlapping workouts from the same source (for example Garmin rewriting a workout under a new ID) count once.
+- The app requests read-only access to five types: steps, sleep, workouts, heart rate, and resting heart rate.
 
 ## 5. Platform, Four-Watch Health Hub & Web Scoreboard Flow
 

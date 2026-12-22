@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSeasonWeeks,
-  CROSS_WATCH_METRICS_FROM_LOCAL_DATE,
   computeTrailingCardioBaseline,
   type DailyMetricSnapshot,
   DEFAULT_SCORING_RULESET,
@@ -16,7 +15,6 @@ import {
   scoreWeeklyCardioTrend,
   scoreWeeklyConsistency,
   scoreWeeklyZone2,
-  usesCrossWatchMetrics,
   validateScoringRuleset,
   type WorkoutEvent,
 } from "./index.js";
@@ -104,14 +102,14 @@ describe("universal scoring curves & bounds", () => {
   });
 });
 
-describe("cross-watch metrics (weeks from 2026-12-28)", () => {
+describe("cross-watch metrics (every week)", () => {
   const [week] = buildSeasonWeeks({
     seasonStartDate: "2026-12-28",
     totalWeeks: 1,
     timeZone: "UTC",
   });
-  const [legacyWeek] = buildSeasonWeeks({
-    seasonStartDate: "2026-12-21",
+  const [earlierWeek] = buildSeasonWeeks({
+    seasonStartDate: "2026-04-06",
     totalWeeks: 1,
     timeZone: "UTC",
   });
@@ -147,13 +145,6 @@ describe("cross-watch metrics (weeks from 2026-12-28)", () => {
     provenance: "watch",
   });
 
-  it("starts on the first week beginning 2026-12-28", () => {
-    expect(CROSS_WATCH_METRICS_FROM_LOCAL_DATE).toBe("2026-12-28");
-    expect(usesCrossWatchMetrics({ startLocalDate: "2026-12-21" })).toBe(false);
-    expect(usesCrossWatchMetrics({ startLocalDate: "2026-12-28" })).toBe(true);
-    expect(usesCrossWatchMetrics({ startLocalDate: "2027-01-04" })).toBe(true);
-  });
-
   it("takes watch-day Active and Zone 2 minutes from recorded workouts only", () => {
     if (!week) throw new Error("week missing");
     const score = scoreUserWeek({
@@ -171,16 +162,16 @@ describe("cross-watch metrics (weeks from 2026-12-28)", () => {
     expect(tue?.isConsistencyDay).toBe(true);
   });
 
-  it("keeps the old rules for weeks that started before the cutover", () => {
-    if (!legacyWeek) throw new Error("legacy week missing");
+  it("applies to every week, whatever its start date", () => {
+    if (!earlierWeek) throw new Error("earlier week missing");
     const score = scoreUserWeek({
       userId: "u-alice",
-      window: legacyWeek,
+      window: earlierWeek,
       timeZone: "UTC",
-      snapshots: [watchDay("2026-12-22")],
+      snapshots: [watchDay("2026-04-07")],
       workouts: [],
     });
-    expect(score.dailyBreakdowns[1]).toMatchObject({ activeMinutes: 50, zone2Minutes: 25 });
+    expect(score.dailyBreakdowns[1]).toMatchObject({ activeMinutes: 0, zone2Minutes: 0 });
   });
 
   it("scores the cardio trend from resting HR only, ignoring VO2 Max", () => {
@@ -388,20 +379,20 @@ describe("source precedence, simulator isolation & workout deduplication", () =>
     expect(scoreWeeklyConsistency(fiveMixedDays)).toEqual({ streakDays: 5, bonusPoints: 5 });
   });
 
-  it("averages multi-day varying VO2 Max and Resting HR readings and guards IEEE-754 float drift", () => {
-    // VO2 Max mean [42, 48] = 45 < baseline 46; HR mean [60, 62] = 61 > baseline 58 -> 0
+  it("averages multi-day Resting HR readings, ignores VO2 Max, and guards IEEE-754 float drift", () => {
+    // HR mean [60, 62] = 61 > baseline 58 -> 0
     const belowBaseline = [
       makeSnapshot({ localDate: "2026-04-06", vo2Max: 42, restingHr: 60 }),
       makeSnapshot({ localDate: "2026-04-07", vo2Max: 48, restingHr: 62 }),
     ];
     expect(scoreWeeklyCardioTrend(belowBaseline, { avgVo2Max: 46, avgRestingHr: 58 })).toBe(0);
 
-    // VO2 Max mean [44, 48] = 46 meets baseline 46
-    const meetsVo2 = [
-      makeSnapshot({ localDate: "2026-04-06", vo2Max: 44, restingHr: 62 }),
-      makeSnapshot({ localDate: "2026-04-07", vo2Max: 48, restingHr: 62 }),
+    // VO2 Max improved but no resting HR baseline: VO2 Max is not scored
+    const vo2Only = [
+      makeSnapshot({ localDate: "2026-04-06", vo2Max: 50, restingHr: 62 }),
+      makeSnapshot({ localDate: "2026-04-07", vo2Max: 52, restingHr: 62 }),
     ];
-    expect(scoreWeeklyCardioTrend(meetsVo2, { avgVo2Max: 46 })).toBe(4);
+    expect(scoreWeeklyCardioTrend(vo2Only, { avgVo2Max: 46 })).toBe(0);
 
     // Resting HR mean [56, 60] = 58 meets baseline 58 (fails if `/ hrCount` omitted -> 116 > 58, or branch dropped)
     const meetsHr = [
@@ -410,11 +401,11 @@ describe("source precedence, simulator isolation & workout deduplication", () =>
     ];
     expect(scoreWeeklyCardioTrend(meetsHr, { avgRestingHr: 58 })).toBe(4);
 
-    // Identical decimals (45.2 * 7 / 7) tolerance
+    // Identical decimals (58.3 * 7 / 7) tolerance
     const heldFloat = Array.from({ length: 7 }, (_, i) =>
-      makeSnapshot({ localDate: `2026-04-0${i + 6}`, vo2Max: 45.2 }),
+      makeSnapshot({ localDate: `2026-04-0${i + 6}`, restingHr: 58.3 }),
     );
-    expect(scoreWeeklyCardioTrend(heldFloat, { avgVo2Max: 45.2 })).toBe(4);
+    expect(scoreWeeklyCardioTrend(heldFloat, { avgRestingHr: 58.3 })).toBe(4);
   });
 
   it("ignores cross-user data, deduplicates externalId workouts, enforces daily workout precedence & NY timezone", () => {
@@ -1102,6 +1093,19 @@ describe("watch provenance precedence & dual-connector rollover", () => {
           zone2Minutes: 35,
         }),
       ],
+      workouts: [
+        {
+          idempotencyKey: "w-watch-1",
+          externalId: "w-watch-1",
+          userId: "u-alice",
+          source: "apple_healthkit",
+          type: "run",
+          startedAt: "2026-04-06T07:00:00.000Z",
+          durationSec: 3300, // 55m recorded watch workout
+          zone2Minutes: 35,
+          provenance: "watch",
+        },
+      ],
     });
     expect(watchBeatsShortcut.dailyBreakdowns[0]?.steps).toBe(11000);
     expect(watchBeatsShortcut.dailyBreakdowns[0]?.activeMinutes).toBe(55);
@@ -1225,6 +1229,17 @@ describe("watch provenance precedence & dual-connector rollover", () => {
         }),
       ],
       workouts: [
+        {
+          idempotencyKey: "w-watch-dual",
+          externalId: "w-watch-dual",
+          userId: "u-alice",
+          source: "apple_healthkit",
+          type: "run",
+          startedAt: "2026-04-06T07:00:00.000Z",
+          durationSec: 3300, // 55m recorded watch workout
+          zone2Minutes: 35,
+          provenance: "watch",
+        },
         {
           idempotencyKey: "w-strava-short",
           externalId: "w-strava-short",

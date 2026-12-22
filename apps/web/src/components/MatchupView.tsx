@@ -1303,8 +1303,8 @@ export function MatchupView({
                               <strong>Zone 2 Aerobic</strong>
                             </td>
                             <td className="tabular">
-                              {rules.zone2PointsPerMinute} pt/min · weekly cap{" "}
-                              {rules.zone2WeeklyCapMinutes}m
+                              {rules.zone2PointsPerMinute} pt/min during recorded workouts · weekly
+                              cap {rules.zone2WeeklyCapMinutes}m
                             </td>
                           </tr>
                           <tr>
@@ -1315,7 +1315,7 @@ export function MatchupView({
                               <strong>Active + Workouts</strong>
                             </td>
                             <td className="tabular">
-                              {rules.activePointsPerMinute} pt/min (cap{" "}
+                              {rules.activePointsPerMinute} pt per recorded workout minute (cap{" "}
                               {rules.activeDailyCapMinutes}
                               m/day) + {rules.workoutBonusPoints} pts per &gt;=
                               {rules.workoutBonusMinMinutes}m workout (max{" "}
@@ -1344,8 +1344,8 @@ export function MatchupView({
                               <strong>Cardio Trend</strong>
                             </td>
                             <td className="tabular">
-                              +{rules.cardioTrendWeeklyBonus} pts/wk when VO2 Max / RHR improves vs
-                              your 28-day baseline
+                              +{rules.cardioTrendWeeklyBonus} pts/wk when your resting heart rate
+                              holds or improves vs your 28-day baseline
                             </td>
                           </tr>
                           <tr>
