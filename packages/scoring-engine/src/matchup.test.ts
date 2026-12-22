@@ -45,7 +45,7 @@ describe("Ally Flex, IR passes, League Median & Matchup evaluation", () => {
     statCorrectionHours: 36,
   });
 
-  it("awards 1.0x ally category points, zeroes opponent picks, and rejects mismatched pickerId", () => {
+  it("awards 0.5x ally category points, zeroes opponent picks, and rejects mismatched pickerId", () => {
     const alice = makeWeeklyBreakdown("u-alice", {
       steps: 40,
       sleep: 20,
@@ -84,7 +84,7 @@ describe("Ally Flex, IR passes, League Median & Matchup evaluation", () => {
       memberBreakdowns: breakdowns,
     });
     expect(validBonus.valid).toBe(true);
-    expect(validBonus.points).toBe(35);
+    expect(validBonus.points).toBe(17.5);
 
     // Tampered pick stored opponentUserId: null, but matchup passes real opponentUserId: "u-bob"
     const tamperedOpponent = resolveAllyFlexBonus({
@@ -127,7 +127,7 @@ describe("Ally Flex, IR passes, League Median & Matchup evaluation", () => {
 
   it("lets a valid Ally Flex bonus decide a 1v1 matchup inside scoreWeeklyMatchup", () => {
     if (!week1) throw new Error("week1 missing");
-    // Alice own = 120, Bob own = 135; Alice picks Carol's steps (+40) -> 160 beats Bob 135!
+    // Alice own = 120, Bob own = 135; Alice banks half of Carol's steps (+20) -> 140 beats Bob 135!
     const alice = makeWeeklyBreakdown("u-alice", {
       steps: 40,
       sleep: 20,
@@ -162,8 +162,8 @@ describe("Ally Flex, IR passes, League Median & Matchup evaluation", () => {
       },
     });
 
-    expect(res.home.allyFlex.points).toBe(40);
-    expect(res.home.totalPoints).toBe(160);
+    expect(res.home.allyFlex.points).toBe(20);
+    expect(res.home.totalPoints).toBe(140);
     expect(res.away.totalPoints).toBe(135);
     expect(res.finalWinnerId).toBe("u-alice");
   });
@@ -226,7 +226,7 @@ describe("Ally Flex, IR passes, League Median & Matchup evaluation", () => {
       homeIrFallbackFloorPoints: 185,
     });
     expect(week1FallbackAndRollover.home.allyFlex.isAutoRolledOver).toBe(true);
-    expect(week1FallbackAndRollover.home.allyFlex.points).toBe(35);
+    expect(week1FallbackAndRollover.home.allyFlex.points).toBe(17.5);
     expect(week1FallbackAndRollover.home.irPassFloorPoints).toBe(185);
     expect(week1FallbackAndRollover.home.totalPoints).toBe(185);
   });

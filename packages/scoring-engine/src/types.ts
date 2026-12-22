@@ -70,11 +70,11 @@ export const DEFAULT_SCORING_RULESET: ScoringRuleset = {
   sleepSweetSpotPoints: 5,
   sleepModerateMinMinutes: 300,
   sleepModeratePoints: 2,
-  sleepOverMaxPoints: 5,
+  sleepOverMaxPoints: 3,
   zone2PointsPerMinute: 0.15,
   zone2WeeklyCapMinutes: 180,
   activePointsPerMinute: 0.25,
-  activeDailyCapMinutes: 60,
+  activeDailyCapMinutes: 45,
   workoutBonusMinMinutes: 20,
   workoutBonusPoints: 3,
   workoutBonusDailyCap: 1,
@@ -354,6 +354,12 @@ export interface PlayoffSeedMatchup {
   byeUserId?: string | null | undefined;
   winnerAdvancesToMatchupId?: string | null | undefined;
   winnerSlot?: "home" | "away" | null | undefined;
+  /** Where the loser goes next (a semifinal loser into the third-place game). */
+  loserAdvancesToMatchupId?: string | null | undefined;
+  loserSlot?: "home" | "away" | null | undefined;
+  /** Weeks of a matchup played over several weeks on combined points; weekNumber is the first. */
+  legWeekNumbers?: number[] | undefined;
+  stage?: "final" | "third_place" | "consolation" | undefined;
 }
 
 export interface PlayoffBracketPlan {

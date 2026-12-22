@@ -212,6 +212,7 @@ export interface UpdateLeagueSettingsPayload {
   name?: string | undefined;
   timezone?: string | undefined;
   seasonStartDate?: string | undefined;
+  seasonLength?: "long" | "short" | undefined;
   totalWeeks?: number | undefined;
   regularSeasonWeeks?: number | undefined;
   statCorrectionHours?: number | undefined;

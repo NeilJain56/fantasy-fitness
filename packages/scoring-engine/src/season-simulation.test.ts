@@ -24,392 +24,50 @@ import {
   METRIC_CATEGORIES,
   type MetricCategory,
   type PlayoffBracketPlan,
-  type PriorAllyFlexPickRecord,
-  resolveEffectiveAllyPickForWeek,
+  type PriorAllyFlexCategoryRecord,
+  playoffMatchupsForWeek,
+  resolvePlayoffMatchupOutcome,
+  resolveWeeklyAllyPick,
   type ScheduledMatchup,
   type StandingsEntry,
   scoreUserWeek,
   scoreWeeklyMatchup,
   seedPlayoffBracket,
-  validateAllyFlexPick,
   type WeeklyMatchupResult,
   type WeeklyUserScoreBreakdown,
   type WeekWindow,
   type WorkoutEvent,
 } from "./index.js";
+import {
+  type ActivityLevel,
+  type DeliveredData,
+  deliver,
+  hashString,
+  LEVELS,
+  mulberry32,
+  pick,
+  type Rng,
+  SIM_SEASON_START,
+  SIM_TIME_ZONE,
+  SIM_TOTAL_WEEKS,
+  simulateTruth,
+  WATCHES,
+  type WatchId,
+  type WatchLens,
+} from "./testing/season-sim-data.js";
 
-const TIME_ZONE = "America/Chicago";
-const SEASON_START = "2027-01-04"; // a Monday
-const TOTAL_WEEKS = 16;
+const TIME_ZONE = SIM_TIME_ZONE;
+const SEASON_START = SIM_SEASON_START;
+const TOTAL_WEEKS = SIM_TOTAL_WEEKS;
 const REGULAR_SEASON_WEEKS = 13;
 const PLAYOFF_START_WEEK = REGULAR_SEASON_WEEKS + 1;
-const PRESEASON_DAYS = 28; // feeds the 28-day resting-HR baseline from week 1
-const THEORETICAL_WEEKLY_MAX = 91 + 35 + 27 + 126 + 5 + 4; // PRD section 4 table, without Ally Flex
+// PRD section 4 table, without Ally Flex: steps 91, Zone 2 35, sleep 27, Active 7 x 14.25 (45 min
+// cap + 3 bonus), Recovery 5, Cardio Trend 4.
+const THEORETICAL_WEEKLY_MAX = 91 + 35 + 27 + 7 * 14.25 + 5 + 4;
 
 const SHOULD_REPORT =
   (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env
     .SIM_REPORT === "1";
-
-// ---------------------------------------------------------------------------------------------
-// Deterministic randomness
-// ---------------------------------------------------------------------------------------------
-
-type Rng = () => number;
-
-function mulberry32(seed: number): Rng {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function hashString(value: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    h ^= value.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function gaussian(rng: Rng, mean: number, sd: number): number {
-  const u = Math.max(rng(), 1e-12);
-  const v = rng();
-  return mean + sd * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function pick<T>(rng: Rng, items: readonly T[]): T {
-  return items[Math.floor(rng() * items.length)] as T;
-}
-
-function addDays(localDate: string, days: number): string {
-  const d = new Date(`${localDate}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-// ---------------------------------------------------------------------------------------------
-// The person: what they actually did, independent of the watch
-// ---------------------------------------------------------------------------------------------
-
-type ActivityLevel = "low" | "typical" | "high";
-type WatchId = "apple" | "garmin" | "whoop" | "pixel";
-
-const WATCHES: readonly WatchId[] = ["apple", "garmin", "whoop", "pixel"];
-const LEVELS: readonly ActivityLevel[] = ["low", "typical", "high"];
-
-interface LevelProfile {
-  stepsMean: number;
-  stepsSd: number;
-  sleepMean: number;
-  sleepSd: number;
-  workoutDayProb: number;
-  twoADayProb: number;
-  workoutMinMean: number;
-  workoutMinSd: number;
-  walkProb: number;
-  restingHrBase: number;
-  restingHrDriftPerDay: number;
-}
-
-const LEVEL_PROFILES: Record<ActivityLevel, LevelProfile> = {
-  low: {
-    stepsMean: 5000,
-    stepsSd: 1500,
-    sleepMean: 385,
-    sleepSd: 45,
-    workoutDayProb: 0.2,
-    twoADayProb: 0,
-    workoutMinMean: 30,
-    workoutMinSd: 8,
-    walkProb: 0.3,
-    restingHrBase: 70,
-    restingHrDriftPerDay: 0,
-  },
-  typical: {
-    stepsMean: 8500,
-    stepsSd: 2000,
-    sleepMean: 425,
-    sleepSd: 35,
-    workoutDayProb: 0.5,
-    twoADayProb: 0.05,
-    workoutMinMean: 42,
-    workoutMinSd: 10,
-    walkProb: 0.45,
-    restingHrBase: 62,
-    restingHrDriftPerDay: -0.01,
-  },
-  high: {
-    stepsMean: 12000,
-    stepsSd: 2500,
-    sleepMean: 455,
-    sleepSd: 30,
-    workoutDayProb: 0.85,
-    twoADayProb: 0.25,
-    workoutMinMean: 55,
-    workoutMinSd: 12,
-    walkProb: 0.5,
-    restingHrBase: 54,
-    restingHrDriftPerDay: -0.02,
-  },
-};
-
-/** Fraction of an intentional workout spent in the Zone 2 band, from dense in-workout HR. */
-const WORKOUT_TYPES: readonly { type: string; zone2Fraction: number }[] = [
-  { type: "running", zone2Fraction: 0.5 },
-  { type: "cycling", zone2Fraction: 0.6 },
-  { type: "strength_training", zone2Fraction: 0.1 },
-  { type: "hiit", zone2Fraction: 0.2 },
-  { type: "elliptical", zone2Fraction: 0.55 },
-];
-const WALK_ZONE2_FRACTION = 0.3;
-
-interface TrueWorkout {
-  type: string;
-  startHour: number;
-  startMinute: number;
-  durationMin: number;
-  zone2Fraction: number;
-  incidentalWalk: boolean;
-}
-
-interface TrueDay {
-  localDate: string;
-  steps: number;
-  sleepMinutes: number;
-  restingHr: number;
-  workouts: TrueWorkout[];
-}
-
-interface PersonSpec {
-  seed: number;
-  level: ActivityLevel;
-  /** Season week (1-based) in which the person is sick: little movement, no workouts, HR up. */
-  sickWeek?: number | undefined;
-}
-
-function simulateTruth(spec: PersonSpec): TrueDay[] {
-  const rng = mulberry32(spec.seed);
-  const profile = LEVEL_PROFILES[spec.level];
-  const firstDate = addDays(SEASON_START, -PRESEASON_DAYS);
-  const totalDays = PRESEASON_DAYS + TOTAL_WEEKS * 7;
-  const days: TrueDay[] = [];
-  for (let i = 0; i < totalDays; i++) {
-    const localDate = addDays(firstDate, i);
-    const seasonWeek = i >= PRESEASON_DAYS ? Math.floor((i - PRESEASON_DAYS) / 7) + 1 : 0;
-    const sick = spec.sickWeek !== undefined && seasonWeek === spec.sickWeek;
-
-    const steps = Math.round(clamp(gaussian(rng, profile.stepsMean, profile.stepsSd), 800, 30000));
-    const sleepMinutes = Math.round(
-      clamp(gaussian(rng, profile.sleepMean, profile.sleepSd), 180, 660),
-    );
-    const restingHr = Math.round(
-      gaussian(rng, profile.restingHrBase + profile.restingHrDriftPerDay * i, 1.5),
-    );
-
-    const workouts: TrueWorkout[] = [];
-    if (rng() < profile.workoutDayProb) {
-      const kind = pick(rng, WORKOUT_TYPES);
-      workouts.push({
-        type: kind.type,
-        startHour: 6,
-        startMinute: 30,
-        durationMin: Math.round(
-          clamp(gaussian(rng, profile.workoutMinMean, profile.workoutMinSd), 12, 120),
-        ),
-        zone2Fraction: kind.zone2Fraction,
-        incidentalWalk: false,
-      });
-      if (rng() < profile.twoADayProb) {
-        const second = pick(rng, WORKOUT_TYPES);
-        workouts.push({
-          type: second.type,
-          startHour: 18,
-          startMinute: 0,
-          durationMin: Math.round(clamp(gaussian(rng, 35, 8), 12, 90)),
-          zone2Fraction: second.zone2Fraction,
-          incidentalWalk: false,
-        });
-      }
-    }
-    if (rng() < profile.walkProb) {
-      workouts.push({
-        type: "walking",
-        startHour: 12,
-        startMinute: 15,
-        durationMin: Math.round(clamp(gaussian(rng, 22, 5), 10, 45)),
-        zone2Fraction: WALK_ZONE2_FRACTION,
-        incidentalWalk: true,
-      });
-    }
-
-    days.push(
-      sick
-        ? {
-            localDate,
-            steps: Math.round(steps * 0.3),
-            sleepMinutes: Math.round(sleepMinutes * 1.1),
-            restingHr: restingHr + 6,
-            workouts: [],
-          }
-        : { localDate, steps, sleepMinutes, restingHr, workouts },
-    );
-  }
-  return days;
-}
-
-// ---------------------------------------------------------------------------------------------
-// The watch lens: what each watch actually delivers to Apple Health / Health Connect
-// ---------------------------------------------------------------------------------------------
-
-interface WatchLens {
-  source: string;
-  /** Steps that reach the health store, as a share of steps really walked. */
-  stepsFactor: number;
-  /** Chance an unplanned walk becomes a recorded workout (auto-detection or a confirmed prompt). */
-  walkCaptureProb: number;
-  /** Chance the companion app rewrites a workout under a new externalId (Garmin Connect). */
-  rewriteProb: number;
-  /** Extra all-day Zone 2 minutes the watch's own daily total carries (must be ignored). */
-  allDayZone2Extra: number;
-  /** Writes an Exercise-ring style activeMinutes daily total (Apple only; must be ignored). */
-  writesExerciseMinutes: boolean;
-}
-
-const WATCH_LENSES: Record<WatchId, WatchLens> = {
-  // iPhone: Apple Watch prompts "Looks like you're walking" and logs the walk only if accepted.
-  apple: {
-    source: "apple_healthkit",
-    stepsFactor: 1,
-    walkCaptureProb: 0.5,
-    rewriteProb: 0,
-    allDayZone2Extra: 20,
-    writesExerciseMinutes: true,
-  },
-  // Android: Garmin Move IQ events never become Garmin Connect activities; workouts are sometimes
-  // rewritten under a new ID when edited or re-synced.
-  garmin: {
-    source: "health_connect",
-    stepsFactor: 1,
-    walkCaptureProb: 0,
-    rewriteProb: 0.15,
-    allDayZone2Extra: 15,
-    writesExerciseMinutes: false,
-  },
-  // iPhone: the WHOOP band counts no steps, so only phone-carried steps arrive; activities are
-  // auto-detected.
-  whoop: {
-    source: "apple_healthkit",
-    stepsFactor: 0.7,
-    walkCaptureProb: 0.8,
-    rewriteProb: 0,
-    allDayZone2Extra: 10,
-    writesExerciseMinutes: false,
-  },
-  // Android: Fitbit auto exercise recognition logs walks of roughly 10+ minutes.
-  pixel: {
-    source: "health_connect",
-    stepsFactor: 1,
-    walkCaptureProb: 0.9,
-    rewriteProb: 0,
-    allDayZone2Extra: 5,
-    writesExerciseMinutes: false,
-  },
-};
-
-interface DeliveredData {
-  snapshots: DailyMetricSnapshot[];
-  workouts: WorkoutEvent[];
-  /** Ground truth after de-duplication: minutes of each distinct recorded workout per local date. */
-  expectedActiveByDate: Map<string, number>;
-  expectedZone2ByDate: Map<string, number>;
-  rewriteCount: number;
-}
-
-function deliver(
-  userId: string,
-  watch: WatchId,
-  truth: readonly TrueDay[],
-  lensSeed: number,
-  lensOverride: Partial<WatchLens> = {},
-): DeliveredData {
-  const lens = { ...WATCH_LENSES[watch], ...lensOverride };
-  const rng = mulberry32(lensSeed);
-  const snapshots: DailyMetricSnapshot[] = [];
-  const workouts: WorkoutEvent[] = [];
-  const expectedActiveByDate = new Map<string, number>();
-  const expectedZone2ByDate = new Map<string, number>();
-  let rewriteCount = 0;
-
-  for (const day of truth) {
-    const recorded = day.workouts.filter((w) => !w.incidentalWalk || rng() < lens.walkCaptureProb);
-    let recordedSec = 0;
-    let recordedZone2 = 0;
-    recorded.forEach((w, idx) => {
-      const durationSec = w.durationMin * 60;
-      const zone2Minutes = Math.round(w.durationMin * w.zone2Fraction);
-      const startedAt = localDateTimeToUtcIso(
-        day.localDate,
-        w.startHour,
-        w.startMinute,
-        0,
-        TIME_ZONE,
-      );
-      const externalId = `${watch}-${userId}-${day.localDate}-${idx}`;
-      const base: WorkoutEvent = {
-        idempotencyKey: `${userId}:${lens.source}:${externalId}`,
-        userId,
-        source: lens.source,
-        externalId,
-        type: w.type,
-        startedAt,
-        durationSec,
-        zone2Minutes,
-        provenance: "watch",
-      };
-      workouts.push(base);
-      recordedSec += durationSec;
-      recordedZone2 += zone2Minutes;
-      if (rng() < lens.rewriteProb) {
-        // Garmin Connect rewrite: same session, new ID, timestamps nudged by the re-sync.
-        rewriteCount += 1;
-        const rewrittenId = `${externalId}-rewrite`;
-        workouts.push({
-          ...base,
-          externalId: rewrittenId,
-          idempotencyKey: `${userId}:${lens.source}:${rewrittenId}`,
-          startedAt: new Date(Date.parse(startedAt) + 45_000).toISOString(),
-        });
-      }
-    });
-    expectedActiveByDate.set(day.localDate, Math.round(recordedSec / 60));
-    expectedZone2ByDate.set(day.localDate, recordedZone2);
-
-    snapshots.push({
-      idempotencyKey: `${userId}:${lens.source}:${day.localDate}`,
-      userId,
-      source: lens.source,
-      localDate: day.localDate,
-      steps: Math.round(day.steps * lens.stepsFactor),
-      sleepMinutes: day.sleepMinutes,
-      // Daily totals the cross-watch rules must ignore: all-day Zone 2 and Apple's Exercise ring.
-      zone2Minutes: recordedZone2 + lens.allDayZone2Extra,
-      activeMinutes: lens.writesExerciseMinutes ? Math.round(recordedSec / 60) + 15 : 0,
-      workoutCount: recorded.length,
-      restingHr: day.restingHr,
-      provenance: "watch",
-    });
-  }
-  return { snapshots, workouts, expectedActiveByDate, expectedZone2ByDate, rewriteCount };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Scoring helpers
@@ -484,7 +142,8 @@ interface SeasonResult {
   bracket: PlayoffBracketPlan;
   championId: string;
   allyAudits: AllyAudit[];
-  rolloverRetargets: number;
+  /** Every ally the league drew for each manager, in week order. */
+  drawnAllies: Map<string, string[]>;
   irApplications: {
     userId: string;
     weekNumber: number;
@@ -497,28 +156,17 @@ interface SeasonResult {
   ownTotalsByUser: Map<string, number[]>;
 }
 
-function bestAllyChoice(
-  pickerId: string,
-  opponentUserId: string | null,
-  memberIds: readonly string[],
+/** The drawn ally's best category last week (a greedy manager's choice), else a random one. */
+function bestAllyCategory(
+  allyUserId: string | null,
   lastWeek: Map<string, WeeklyUserScoreBreakdown> | undefined,
   rng: Rng,
-): { targetUserId: string; metricCategory: MetricCategory } {
-  const eligible = memberIds.filter((id) => id !== pickerId && id !== opponentUserId);
-  if (!lastWeek) {
-    return { targetUserId: pick(rng, eligible), metricCategory: pick(rng, METRIC_CATEGORIES) };
-  }
-  let best = { targetUserId: eligible[0] as string, metricCategory: "steps" as MetricCategory };
-  let bestPts = -1;
-  for (const target of eligible) {
-    const breakdown = lastWeek.get(target);
-    if (!breakdown) continue;
-    for (const category of METRIC_CATEGORIES) {
-      if (breakdown.categories[category] > bestPts) {
-        bestPts = breakdown.categories[category];
-        best = { targetUserId: target, metricCategory: category };
-      }
-    }
+): MetricCategory {
+  const breakdown = allyUserId ? lastWeek?.get(allyUserId) : undefined;
+  if (!breakdown) return pick(rng, METRIC_CATEGORIES);
+  let best: MetricCategory = "steps";
+  for (const category of METRIC_CATEGORIES) {
+    if (breakdown.categories[category] > breakdown.categories[best]) best = category;
   }
   return best;
 }
@@ -527,8 +175,8 @@ function playoffPairingsForWeek(
   bracket: PlayoffBracketPlan,
   weekNumber: number,
 ): ScheduledMatchup[] {
-  return bracket.matchups
-    .filter((m) => m.weekNumber === weekNumber && m.homeUserId && m.awayUserId)
+  return playoffMatchupsForWeek(bracket, weekNumber)
+    .filter((m) => m.homeUserId && m.awayUserId)
     .map((m) => ({
       weekNumber,
       homeUserId: m.homeUserId as string,
@@ -562,21 +210,26 @@ function runSeason(players: readonly SimPlayer[], leagueSeed: number): SeasonRes
   const weeks: WeekLog[] = [];
   const regularSummaries: FinalizedMatchupSummary[] = [];
   const playoffSummaries: FinalizedMatchupSummary[] = [];
-  const explicitPicks: (PriorAllyFlexPickRecord & { pickerId: string })[] = [];
+  const explicitPicks: (PriorAllyFlexCategoryRecord & { pickerId: string })[] = [];
   const allyAudits: AllyAudit[] = [];
   const irApplications: SeasonResult["irApplications"] = [];
   const trailingByUser = new Map<string, number[]>(memberIds.map((id) => [id, []]));
   const ownTotalsByUser = new Map<string, number[]>(memberIds.map((id) => [id, []]));
   let standings: StandingsEntry[] = [];
   let bracket: PlayoffBracketPlan | null = null;
-  let rolloverRetargets = 0;
+  const drawnAllies = new Map<string, string[]>(memberIds.map((id) => [id, []]));
 
   for (let weekNumber = 1; weekNumber <= TOTAL_WEEKS; weekNumber++) {
     const window = windowFor(weekNumber);
 
     if (weekNumber === PLAYOFF_START_WEEK) {
       standings = computeStandings({ memberIds, completedMatchups: regularSummaries });
-      bracket = seedPlayoffBracket({ standings, playoffTeams: 4, startWeek: PLAYOFF_START_WEEK });
+      bracket = seedPlayoffBracket({
+        standings,
+        playoffTeams: 4,
+        startWeek: PLAYOFF_START_WEEK,
+        playoffWeeks: TOTAL_WEEKS - REGULAR_SEASON_WEEKS,
+      });
     }
     const pairings: ScheduledMatchup[] =
       weekNumber <= REGULAR_SEASON_WEEKS
@@ -602,52 +255,42 @@ function runSeason(players: readonly SimPlayer[], leagueSeed: number): SeasonRes
     const finalBreakdowns = scoreAll(allSnapshots, allWorkouts);
     const lastWeekBreakdowns = weeks[weeks.length - 1]?.breakdowns;
 
-    // Ally Flex: explicit greedy picks on odd weeks, auto-rollover of the last pick on even weeks.
-    const effectivePick = new Map<string, ReturnType<typeof resolveEffectiveAllyPickForWeek>>();
+    // Ally Flex: the league draws each manager's ally; managers choose a category on odd weeks
+    // (the drawn ally's best category last week) and let last week's category carry over on even
+    // weeks.
+    const effectivePick = new Map<string, ReturnType<typeof resolveWeeklyAllyPick>>();
     for (const m of pairings) {
       const sides: [string, string | null][] = [
         [m.homeUserId, m.awayUserId === LEAGUE_MEDIAN_OPPONENT_ID ? null : m.awayUserId],
       ];
       if (m.awayUserId !== LEAGUE_MEDIAN_OPPONENT_ID) sides.push([m.awayUserId, m.homeUserId]);
       for (const [pickerId, opponentUserId] of sides) {
-        let explicitPick = null;
-        if (weekNumber % 2 === 1) {
-          const choice = bestAllyChoice(
-            pickerId,
-            opponentUserId,
-            memberIds,
-            lastWeekBreakdowns,
-            rng,
-          );
-          const validation = validateAllyFlexPick({
-            pickerId,
-            targetUserId: choice.targetUserId,
-            opponentUserId,
-            metricCategory: choice.metricCategory,
-            leagueMemberIds: memberIds,
-            isWeekLocked: false,
-          });
-          if (!validation.ok) throw new Error(`Pick rejected: ${validation.reason}`);
-          explicitPick = validation.pick;
-          explicitPicks.push({ pickerId, weekNumber, ...choice });
-        }
-        const priorPicks = explicitPicks.filter(
-          (p) => p.pickerId === pickerId && p.weekNumber < weekNumber,
-        );
-        const outcome = resolveEffectiveAllyPickForWeek({
+        const drawInput = {
           pickerId,
           weekNumber,
           opponentUserId,
           leagueMemberIds: memberIds,
-          explicitPick,
-          priorPicks,
-          isWeekLocked: true,
-          autoRollover: true,
-        });
-        const lastTarget = priorPicks[priorPicks.length - 1]?.targetUserId;
-        if (outcome.isAutoRolledOver && outcome.pick && lastTarget !== outcome.pick.targetUserId) {
-          rolloverRetargets += 1;
+          seed: leagueSeed,
+        };
+        let explicitCategory: MetricCategory | null = null;
+        if (weekNumber % 2 === 1) {
+          const drawn = resolveWeeklyAllyPick({
+            ...drawInput,
+            explicitCategory: "steps",
+            priorPicks: [],
+          });
+          explicitCategory = bestAllyCategory(
+            drawn.pick?.targetUserId ?? null,
+            lastWeekBreakdowns,
+            rng,
+          );
+          explicitPicks.push({ pickerId, weekNumber, metricCategory: explicitCategory });
         }
+        const priorPicks = explicitPicks.filter(
+          (p) => p.pickerId === pickerId && p.weekNumber < weekNumber,
+        );
+        const outcome = resolveWeeklyAllyPick({ ...drawInput, explicitCategory, priorPicks });
+        if (outcome.pick) drawnAllies.get(pickerId)?.push(outcome.pick.targetUserId);
         effectivePick.set(pickerId, outcome);
       }
     }
@@ -771,27 +414,13 @@ function runSeason(players: readonly SimPlayer[], leagueSeed: number): SeasonRes
   }
 
   const finalBracket = bracket as PlayoffBracketPlan;
-  const championship = finalBracket.matchups.find(
-    (m) => m.bracket === "championship" && !m.winnerAdvancesToMatchupId,
-  );
+  const championship = finalBracket.matchups.find((m) => m.stage === "final");
   if (!championship?.homeUserId || !championship.awayUserId) {
     throw new Error("Championship matchup was never filled.");
   }
-  const final = playoffSummaries.find(
-    (s) =>
-      s.weekNumber === championship.weekNumber &&
-      [s.homeUserId, s.awayUserId].includes(championship.homeUserId as string) &&
-      [s.homeUserId, s.awayUserId].includes(championship.awayUserId as string),
-  );
-  if (!final) throw new Error("Championship was never played.");
-  const championId =
-    final.homePoints === final.awayPoints
-      ? (championship.homeSeed ?? 99) < (championship.awaySeed ?? 99)
-        ? championship.homeUserId
-        : championship.awayUserId
-      : final.homePoints > final.awayPoints
-        ? final.homeUserId
-        : final.awayUserId;
+  const finalOutcome = resolvePlayoffMatchupOutcome(championship, playoffSummaries);
+  if (!finalOutcome) throw new Error("Championship was never played.");
+  const championId = finalOutcome.winnerId;
 
   return {
     weeks,
@@ -799,7 +428,7 @@ function runSeason(players: readonly SimPlayer[], leagueSeed: number): SeasonRes
     bracket: finalBracket,
     championId,
     allyAudits,
-    rolloverRetargets,
+    drawnAllies,
     irApplications,
     delivered,
     ownTotalsByUser,
@@ -961,9 +590,7 @@ for (const league of LEAGUES) {
     });
 
     it("resolves the bracket to exactly one champion from the top four seeds", () => {
-      const championship = season.bracket.matchups.filter(
-        (m) => m.bracket === "championship" && !m.winnerAdvancesToMatchupId,
-      );
+      const championship = season.bracket.matchups.filter((m) => m.stage === "final");
       expect(championship).toHaveLength(1);
       expect(championship[0]?.homeUserId).toBeTruthy();
       expect(championship[0]?.awayUserId).toBeTruthy();
@@ -988,6 +615,26 @@ for (const league of LEAGUES) {
       const tampered = season.allyAudits.filter((a) => a.errorCode === "CANNOT_PICK_OPPONENT");
       expect(tampered).toHaveLength(1);
       expect(season.allyAudits.some((a) => a.autoRolledOver)).toBe(true);
+    });
+
+    it("rotates the drawn ally so no one keeps the same teammate for long", () => {
+      for (const [pickerId, allies] of season.drawnAllies) {
+        // Everyone plays every week, playoffs included, so everyone gets an ally every week.
+        expect(allies, pickerId).toHaveLength(TOTAL_WEEKS);
+        const counts = new Map<string, number>();
+        for (const id of allies) counts.set(id, (counts.get(id) ?? 0) + 1);
+        // Random weekly draws (3 to 5 eligible teammates): nobody holds one ally for most of the season.
+        expect(Math.max(...counts.values())).toBeLessThanOrEqual(TOTAL_WEEKS / 2);
+        expect(counts.size).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    it("keeps every manager playing in all three playoff weeks", () => {
+      for (const week of season.weeks.slice(REGULAR_SEASON_WEEKS)) {
+        const playing = new Set(week.pairings.flatMap((m) => [m.homeUserId, m.awayUserId]));
+        for (const id of memberIds)
+          expect(playing.has(id), `${id} week ${week.weekNumber}`).toBe(true);
+      }
     });
 
     it("protects a sick player with the IR pass floor", () => {
@@ -1041,7 +688,7 @@ for (const league of LEAGUES) {
       lines.push(
         "",
         `Champion: ${season.championId}. Playoffs: ${playoffWeeks.join("; ")}.`,
-        `Stat corrections flipped ${flips} result(s). Ally Flex rollovers re-targeted ${season.rolloverRetargets} time(s) away from a new opponent. IR: ${JSON.stringify(season.irApplications)}.`,
+        `Stat corrections flipped ${flips} result(s). IR: ${JSON.stringify(season.irApplications)}.`,
       );
       console.log(lines.join("\n"));
     });
@@ -1148,19 +795,23 @@ describe("balance study: one person, four watches", () => {
     }
   });
 
+  it("gives unplanned walks no score beyond their steps, whether or not the watch records them", () => {
+    const never = runBalance({ walkCaptureProb: 0 });
+    const always = runBalance({ walkCaptureProb: 1 });
+    for (const [key, cell] of never) {
+      expect(always.get(key)?.weekly, key).toEqual(cell.weekly);
+    }
+  });
+
   it("reports the balance tables", () => {
     if (!SHOULD_REPORT) return;
     console.log(balanceTable("Realistic delivery (default lenses)", cells));
+    // Walks score only their steps now, so recording or missing an unplanned walk changes nothing;
+    // the remaining gap is steps that never reach the hub (WHOOP on Android, phone left behind).
     console.log(
       balanceTable(
-        "No unplanned walks recorded on any watch (manual-start parity)",
-        runBalance({ walkCaptureProb: 0 }),
-      ),
-    );
-    console.log(
-      balanceTable(
-        "Every unplanned walk recorded on every watch",
-        runBalance({ walkCaptureProb: 1 }),
+        "Steps from the phone only (about 70% of true steps, e.g. WHOOP on Android)",
+        runBalance({ stepsFactor: 0.7 }),
       ),
     );
   });

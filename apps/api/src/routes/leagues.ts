@@ -5,6 +5,7 @@ import {
   type AllyFlexPick,
   addCalendarDays,
   advancePlayoffRound,
+  assignWeeklyAlly,
   buildMemberWeekWindow,
   buildSeasonWeeks,
   computeIrPassScore,
@@ -22,8 +23,10 @@ import {
   LEAGUE_MEDIAN_OPPONENT_ID,
   type MetricCategory,
   type PlayoffBracketPlan,
-  type PriorAllyFlexPickRecord,
-  resolveEffectiveAllyPickForWeek,
+  type PriorAllyFlexCategoryRecord,
+  playoffMatchupsForWeek,
+  playoffMatchupWeeks,
+  resolveWeeklyAllyPick,
   roundPoints,
   SCORING_PRESETS,
   type ScheduledWeek,
@@ -84,6 +87,20 @@ function parseScoringPreset(raw: unknown): ScoringPresetId {
     );
   }
   return raw as ScoringPresetId;
+}
+
+/** The two season lengths the app offers: Long (13 regular + 3 playoff) and Short (6 + 2). */
+export const SEASON_LENGTHS = {
+  long: { totalWeeks: 16, regularSeasonWeeks: 13 },
+  short: { totalWeeks: 8, regularSeasonWeeks: 6 },
+} as const;
+export type SeasonLengthId = keyof typeof SEASON_LENGTHS;
+
+function parseSeasonLength(raw: unknown): (typeof SEASON_LENGTHS)[SeasonLengthId] {
+  if (raw !== "long" && raw !== "short") {
+    throw new HttpError(400, "INVALID_PAYLOAD", 'seasonLength must be "long" or "short".');
+  }
+  return SEASON_LENGTHS[raw];
 }
 
 function sanitizeConsolationBracketName(raw: unknown): string {
@@ -411,23 +428,18 @@ function evaluateWeekMatchups(params: {
 
   const isAllyLocked = Date.parse(params.nowUtcIso) >= Date.parse(window.allyPickLockUtc);
   const explicitPickByPicker = new Map<string, AllyPickRecord>();
-  const priorPicksByPicker = new Map<string, PriorAllyFlexPickRecord[]>();
+  const priorPicksByPicker = new Map<string, PriorAllyFlexCategoryRecord[]>();
   for (const pick of params.ctx.allyPicks) {
     if (pick.weekNumber === params.weekNumber) {
       explicitPickByPicker.set(pick.pickerId, pick);
     } else if (pick.weekNumber < params.weekNumber) {
       const priorList = priorPicksByPicker.get(pick.pickerId) ?? [];
-      priorList.push({
-        weekNumber: pick.weekNumber,
-        targetUserId: pick.targetUserId,
-        metricCategory: pick.metricCategory,
-      });
+      priorList.push({ weekNumber: pick.weekNumber, metricCategory: pick.metricCategory });
       priorPicksByPicker.set(pick.pickerId, priorList);
     }
   }
 
-  const autoRolloverEnabled = params.ctx.league.autoRolloverAllyFlex !== false;
-
+  // Each manager's ally is drawn at random every week; the manager only chooses the category.
   const resolveEffectiveForSide = (
     userId: string,
     opponentUserId: string | null,
@@ -436,24 +448,14 @@ function evaluateWeekMatchups(params: {
     if (!canView) {
       return { pick: null, isAutoRolledOver: false };
     }
-    const explicit = explicitPickByPicker.get(userId);
-    const explicitAlly: AllyFlexPick | null = explicit
-      ? {
-          pickerId: explicit.pickerId,
-          targetUserId: explicit.targetUserId,
-          opponentUserId: explicit.opponentUserId,
-          metricCategory: explicit.metricCategory,
-        }
-      : null;
-    return resolveEffectiveAllyPickForWeek({
+    return resolveWeeklyAllyPick({
       pickerId: userId,
       weekNumber: params.weekNumber,
       opponentUserId,
       leagueMemberIds: activeWeekMembers,
-      explicitPick: explicitAlly,
+      seed: params.ctx.league.scheduleSeed,
+      explicitCategory: explicitPickByPicker.get(userId)?.metricCategory,
       priorPicks: priorPicksByPicker.get(userId) ?? [],
-      isWeekLocked: isAllyLocked,
-      autoRollover: autoRolloverEnabled,
     });
   };
 
@@ -615,6 +617,7 @@ function buildLeagueMatchupsAndStandings(params: {
       standings: playoffStandings,
       playoffTeams,
       startWeek: playoffStartWeek,
+      playoffWeeks: params.ctx.league.totalWeeks - params.ctx.league.regularSeasonWeeks,
     });
 
     const normalizeBracketWeekForDepartures = (
@@ -623,7 +626,7 @@ function buildLeagueMatchupsAndStandings(params: {
     ): PlayoffBracketPlan => ({
       ...bracket,
       matchups: bracket.matchups.map((pm) => {
-        if (pm.weekNumber !== weekNum) return pm;
+        if (!playoffMatchupWeeks(pm).includes(weekNum)) return pm;
         const clearedByeUpdate =
           pm.byeUserId !== undefined ? { byeUserId: null as string | null } : {};
         const homeDepWeek =
@@ -738,8 +741,8 @@ function buildLeagueMatchupsAndStandings(params: {
 
     for (let weekNum = playoffStartWeek; weekNum <= params.ctx.league.totalWeeks; weekNum++) {
       playoffBracket = normalizeBracketWeekForDepartures(playoffBracket, weekNum);
-      const roundPairings = playoffBracket.matchups
-        .filter((pm) => pm.weekNumber === weekNum && pm.homeUserId && pm.awayUserId)
+      const roundPairings = playoffMatchupsForWeek(playoffBracket, weekNum)
+        .filter((pm) => pm.homeUserId && pm.awayUserId)
         .map((pm) => ({
           homeUserId: pm.homeUserId as string,
           awayUserId: pm.awayUserId as string,
@@ -924,7 +927,13 @@ export async function handleLeagueRoutes(
     }
     const seasonStartDate = getMondayOnOrBefore(rawStart);
 
-    const totalWeeks = body.totalWeeks === undefined ? 16 : body.totalWeeks;
+    const seasonLength =
+      body.seasonLength !== undefined ? parseSeasonLength(body.seasonLength) : undefined;
+    const totalWeeks = seasonLength
+      ? seasonLength.totalWeeks
+      : body.totalWeeks === undefined
+        ? 16
+        : body.totalWeeks;
     if (
       typeof totalWeeks !== "number" ||
       !Number.isInteger(totalWeeks) ||
@@ -940,8 +949,11 @@ export async function handleLeagueRoutes(
 
     const defaultReg =
       totalWeeks >= 6 ? totalWeeks - 3 : totalWeeks >= 4 ? totalWeeks - 2 : totalWeeks;
-    const regularSeasonWeeks =
-      body.regularSeasonWeeks === undefined ? defaultReg : body.regularSeasonWeeks;
+    const regularSeasonWeeks = seasonLength
+      ? seasonLength.regularSeasonWeeks
+      : body.regularSeasonWeeks === undefined
+        ? defaultReg
+        : body.regularSeasonWeeks;
     if (
       typeof regularSeasonWeeks !== "number" ||
       !Number.isInteger(regularSeasonWeeks) ||
@@ -1784,6 +1796,7 @@ export async function handleLeagueRoutes(
     const touchesSeasonSettings =
       body.timezone !== undefined ||
       body.seasonStartDate !== undefined ||
+      body.seasonLength !== undefined ||
       body.totalWeeks !== undefined ||
       body.regularSeasonWeeks !== undefined ||
       body.statCorrectionHours !== undefined ||
@@ -1813,7 +1826,11 @@ export async function handleLeagueRoutes(
       }
       patch.seasonStartDate = getMondayOnOrBefore(body.seasonStartDate);
     }
-    if (body.totalWeeks !== undefined) {
+    if (body.seasonLength !== undefined) {
+      const length = parseSeasonLength(body.seasonLength);
+      patch.totalWeeks = length.totalWeeks;
+      patch.regularSeasonWeeks = length.regularSeasonWeeks;
+    } else if (body.totalWeeks !== undefined) {
       if (
         typeof body.totalWeeks !== "number" ||
         !Number.isInteger(body.totalWeeks) ||
@@ -1828,7 +1845,7 @@ export async function handleLeagueRoutes(
       }
       patch.totalWeeks = body.totalWeeks;
     }
-    if (body.regularSeasonWeeks !== undefined) {
+    if (body.seasonLength === undefined && body.regularSeasonWeeks !== undefined) {
       if (
         typeof body.regularSeasonWeeks !== "number" ||
         !Number.isInteger(body.regularSeasonWeeks)
@@ -2170,12 +2187,8 @@ export async function handleLeagueRoutes(
     }
 
     const body = await readJsonBody(req);
-    if (
-      !isPlainRecord(body) ||
-      typeof body.targetUserId !== "string" ||
-      typeof body.metricCategory !== "string"
-    ) {
-      throw new HttpError(400, "INVALID_PAYLOAD", "targetUserId and metricCategory are required.");
+    if (!isPlainRecord(body) || typeof body.metricCategory !== "string") {
+      throw new HttpError(400, "INVALID_PAYLOAD", "metricCategory is required.");
     }
 
     const windows = buildSeasonWeeks({
@@ -2216,11 +2229,11 @@ export async function handleLeagueRoutes(
         callerUid: auth.uid,
         includeProvisionalInStandings: false,
       });
-      const bracketMatch = evaluatedAll.playoffBracket?.matchups.find(
-        (pm) =>
-          pm.weekNumber === weekNumber &&
-          (pm.homeUserId === auth.uid || pm.awayUserId === auth.uid),
-      );
+      const bracketMatch = evaluatedAll.playoffBracket
+        ? playoffMatchupsForWeek(evaluatedAll.playoffBracket, weekNumber).find(
+            (pm) => pm.homeUserId === auth.uid || pm.awayUserId === auth.uid,
+          )
+        : undefined;
       if (bracketMatch) {
         const opp =
           bracketMatch.homeUserId === auth.uid ? bracketMatch.awayUserId : bracketMatch.homeUserId;
@@ -2228,9 +2241,17 @@ export async function handleLeagueRoutes(
       }
     }
 
+    // The ally is drawn by the server; the manager only picks which of the ally's categories to bank.
+    const assignedAllyId = assignWeeklyAlly({
+      pickerId: auth.uid,
+      weekNumber,
+      opponentUserId,
+      leagueMemberIds: league.memberUids,
+      seed: league.scheduleSeed,
+    });
     const validation = validateAllyFlexPick({
       pickerId: auth.uid,
-      targetUserId: body.targetUserId,
+      targetUserId: assignedAllyId ?? auth.uid,
       opponentUserId,
       metricCategory: body.metricCategory as MetricCategory,
       leagueMemberIds: league.memberUids,

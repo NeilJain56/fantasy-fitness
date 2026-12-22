@@ -74,7 +74,7 @@ const HOW_IT_WORKS: readonly { title: string; body: string; icon: ReactNode }[] 
   },
   {
     title: "Start or join a league",
-    body: "Invite 4 to 24 friends to a private league in the mobile app. Seasons run 6 to 16 weeks with playoffs at the end.",
+    body: "Invite 4 to 24 friends to a private league in the mobile app. Pick a Long (16-week) or Short (8-week) season, with playoffs at the end.",
     icon: <UserPlus size={22} aria-hidden="true" />,
   },
   {
@@ -487,8 +487,8 @@ export function App({ appBaseUrl, iosAppUrl, androidAppUrl }: AppProps) {
                 <Users size={14} aria-hidden="true" /> Ally Flex
               </span>
               <p>
-                Each week, pick one league mate you aren't playing and mirror one of their category
-                scores. It never takes points away from them.
+                Each week the league draws you a random ally (never your opponent). Pick one of
+                their categories and bank half of its points. It never takes points away from them.
               </p>
             </div>
           </div>

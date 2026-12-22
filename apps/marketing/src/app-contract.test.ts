@@ -218,8 +218,8 @@ describe("apps/marketing SSR contract", () => {
     expect(visibleText).toContain("Week 3");
     expect(visibleText).toContain("Sample");
     expect(visibleText).toContain("Casey B.");
-    expect(visibleText).toContain("181.0");
-    expect(visibleText).toContain("192.5");
+    expect(visibleText).toContain("169.0");
+    expect(visibleText).toContain("168.8");
 
     const oppCells = [...html.matchAll(/<td\b[^>]*data-side="opponent"[^>]*>([\s\S]*?)<\/td>/gi)];
     expect(oppCells).toHaveLength(6);

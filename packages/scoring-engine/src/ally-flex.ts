@@ -84,81 +84,98 @@ export function validateAllyFlexPick(input: ValidateAllyFlexInput): AllyFlexVali
   return { ok: true, pick };
 }
 
-export interface PriorAllyFlexPickRecord {
-  weekNumber: number;
-  targetUserId: string;
-  metricCategory: MetricCategory;
+/**
+ * Ally Flex adds this share of the assigned ally's category points, so one teammate's week can't
+ * outweigh your own (docs/BALANCE_SIM.md finding 7).
+ */
+export const ALLY_FLEX_MULTIPLIER = 0.5;
+
+/** The category used when a manager never chose one. */
+export const DEFAULT_ALLY_FLEX_CATEGORY: MetricCategory = "steps";
+
+function hashAllySeed(value: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }
 
-export interface ResolveEffectiveAllyPickInput {
+export interface AssignWeeklyAllyInput {
   pickerId: string;
   weekNumber: number;
   opponentUserId: string | null;
   leagueMemberIds: readonly string[];
-  explicitPick: AllyFlexPick | null | undefined;
-  priorPicks: readonly PriorAllyFlexPickRecord[];
-  isWeekLocked: boolean;
-  autoRollover: boolean;
+  /** The league's stable seed (its schedule seed), so every client draws the same ally. */
+  seed: number;
 }
 
-export interface EffectiveAllyPickOutcome {
+/**
+ * Draws the manager's ally for the week: a random teammate who is neither the manager nor this
+ * week's opponent, the same on every call for the same league, week and opponent. Random weekly
+ * allies stop everyone from piling onto the league's strongest player. Returns null when nobody is
+ * eligible (2-player leagues, or the manager is not a member).
+ */
+export function assignWeeklyAlly(input: AssignWeeklyAllyInput): string | null {
+  const members = [...new Set(input.leagueMemberIds)].filter(
+    (uid) => uid !== LEAGUE_MEDIAN_OPPONENT_ID,
+  );
+  if (!members.includes(input.pickerId) || members.length <= 2) {
+    return null;
+  }
+  const eligible = members
+    .filter((uid) => uid !== input.pickerId && uid !== input.opponentUserId)
+    .sort();
+  if (eligible.length === 0) {
+    return null;
+  }
+  const draw = hashAllySeed(`${input.seed}:${input.weekNumber}:${input.pickerId}`);
+  return eligible[draw % eligible.length] as string;
+}
+
+export interface PriorAllyFlexCategoryRecord {
+  weekNumber: number;
+  metricCategory: MetricCategory;
+}
+
+export interface ResolveWeeklyAllyPickInput extends AssignWeeklyAllyInput {
+  /** The category the manager chose for this week, if any. */
+  explicitCategory: MetricCategory | null | undefined;
+  /** Categories the manager chose in earlier weeks; the latest carries over. */
+  priorPicks: readonly PriorAllyFlexCategoryRecord[];
+}
+
+export interface WeeklyAllyPickOutcome {
   pick: AllyFlexPick | null;
+  /** True when the category was carried over or defaulted rather than chosen this week. */
   isAutoRolledOver: boolean;
 }
 
-export function resolveEffectiveAllyPickForWeek(
-  input: ResolveEffectiveAllyPickInput,
-): EffectiveAllyPickOutcome {
-  if (input.explicitPick) {
-    return { pick: input.explicitPick, isAutoRolledOver: false };
-  }
-  if (!input.isWeekLocked || !input.autoRollover) {
-    return { pick: null, isAutoRolledOver: false };
-  }
-  if (!Number.isInteger(input.weekNumber) || input.weekNumber < 1) {
-    return { pick: null, isAutoRolledOver: false };
-  }
-
-  const members = new Set(input.leagueMemberIds.filter((uid) => uid !== LEAGUE_MEDIAN_OPPONENT_ID));
-  if (!members.has(input.pickerId) || members.size <= 2) {
-    return { pick: null, isAutoRolledOver: false };
-  }
-
-  const eligibleTargets = [...members].filter(
-    (uid) => uid !== input.pickerId && uid !== input.opponentUserId,
-  );
-  if (eligibleTargets.length === 0) {
-    return { pick: null, isAutoRolledOver: false };
-  }
-
-  const orderedPrior = [...input.priorPicks]
-    .filter((p) => p.weekNumber < input.weekNumber && ALLOWED_METRICS.has(p.metricCategory))
-    .sort((a, b) => {
-      if (b.weekNumber !== a.weekNumber) {
-        return b.weekNumber - a.weekNumber;
-      }
-      return a.targetUserId < b.targetUserId ? -1 : a.targetUserId > b.targetUserId ? 1 : 0;
-    });
-
-  const mostRecent = orderedPrior[0];
-  if (!mostRecent) {
-    return { pick: null, isAutoRolledOver: false };
-  }
-
-  const targetUserId = eligibleTargets.includes(mostRecent.targetUserId)
-    ? mostRecent.targetUserId
-    : [...eligibleTargets].sort()[0];
+/**
+ * The effective Ally Flex pick for a manager's week: the drawn ally, with the category the manager
+ * chose this week, else their most recent earlier choice, else Steps.
+ */
+export function resolveWeeklyAllyPick(input: ResolveWeeklyAllyPickInput): WeeklyAllyPickOutcome {
+  const targetUserId = assignWeeklyAlly(input);
   if (!targetUserId) {
     return { pick: null, isAutoRolledOver: false };
   }
-
+  const explicit =
+    input.explicitCategory && ALLOWED_METRICS.has(input.explicitCategory)
+      ? input.explicitCategory
+      : null;
+  const latestPrior = [...input.priorPicks]
+    .filter((p) => p.weekNumber < input.weekNumber && ALLOWED_METRICS.has(p.metricCategory))
+    .sort((a, b) => b.weekNumber - a.weekNumber)[0];
+  const metricCategory = explicit ?? latestPrior?.metricCategory ?? DEFAULT_ALLY_FLEX_CATEGORY;
   return {
     pick: {
       pickerId: input.pickerId,
       targetUserId,
       opponentUserId: input.opponentUserId,
-      metricCategory: mostRecent.metricCategory,
+      metricCategory,
     },
-    isAutoRolledOver: true,
+    isAutoRolledOver: explicit === null,
   };
 }

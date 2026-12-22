@@ -1,4 +1,4 @@
-import { validateAllyFlexPick } from "./ally-flex.js";
+import { ALLY_FLEX_MULTIPLIER, validateAllyFlexPick } from "./ally-flex.js";
 import { getMatchupWindowStatus } from "./calendar.js";
 import { roundPoints } from "./scoring.js";
 import {
@@ -104,7 +104,7 @@ export function resolveAllyFlexBonus(input: ResolveAllyFlexBonusInput): AllyFlex
     pick: validation.pick,
     targetUserId: validation.pick.targetUserId,
     metricCategory: validation.pick.metricCategory,
-    points: assertNonNegativeFinitePoints(rawPoints, "allyFlexTargetPoints"),
+    points: assertNonNegativeFinitePoints(rawPoints * ALLY_FLEX_MULTIPLIER, "allyFlexTargetPoints"),
   };
 }
 

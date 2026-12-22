@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   advancePlayoffRound,
   computeStandings,
+  type FinalizedMatchupSummary,
   generateRegularSeasonSchedule,
   LEAGUE_MEDIAN_OPPONENT_ID,
+  playoffMatchupsForWeek,
   replaceDepartedMemberInSchedule,
+  resolvePlayoffMatchupOutcome,
+  type StandingsEntry,
   seedPlayoffBracket,
 } from "./index.js";
 
@@ -374,5 +378,116 @@ describe("standings tiebreakers & 4/6-team playoffs with multi-round Toilet Bowl
     );
     expect(() => replaceDepartedMemberInSchedule(schedule, "u-2", 2, "u-2")).toThrow(RangeError);
     expect(() => replaceDepartedMemberInSchedule(schedule, "u-2", 2, "u-3")).toThrow(RangeError);
+  });
+});
+
+describe("small-league playoffs (4-team bracket)", () => {
+  const standingsFor = (ids: readonly string[]): StandingsEntry[] =>
+    ids.map((userId, i) => ({
+      rank: i + 1,
+      userId,
+      wins: 10 - i,
+      losses: i,
+      ties: 0,
+      gamesPlayed: 10,
+      winPct: (10 - i) / 10,
+      pointsFor: 1000 - i,
+      pointsAgainst: 900,
+      pointDiff: 100 - i,
+      streak: "W1",
+    }));
+  const game = (
+    weekNumber: number,
+    homeUserId: string,
+    awayUserId: string,
+    homePoints: number,
+    awayPoints: number,
+  ): FinalizedMatchupSummary => ({
+    weekNumber,
+    homeUserId,
+    awayUserId,
+    homePoints,
+    awayPoints,
+    isFinal: true,
+  });
+
+  it("keeps every manager playing in all three playoff weeks of a 5-, 6- and 7-player league", () => {
+    for (const size of [5, 6, 7]) {
+      const ids = Array.from({ length: size }, (_, i) => `u${i + 1}`);
+      const plan = seedPlayoffBracket({
+        standings: standingsFor(ids),
+        playoffTeams: 4,
+        startWeek: 14,
+        playoffWeeks: 3,
+      });
+      expect(plan.endWeek).toBe(16);
+      // Fill the semifinal results so the final and third-place game are seeded.
+      const semis = [game(14, "u1", "u4", 150, 120), game(14, "u2", "u3", 110, 140)];
+      const advanced = advancePlayoffRound(plan, semis);
+      for (let week = 14; week <= 16; week++) {
+        const playing = playoffMatchupsForWeek(advanced, week).flatMap((m) => [
+          m.homeUserId,
+          m.awayUserId,
+        ]);
+        for (const id of ids) {
+          expect(playing.filter((p) => p === id)).toHaveLength(1);
+        }
+        expect(playing.filter((p) => p === LEAGUE_MEDIAN_OPPONENT_ID)).toHaveLength(size % 2);
+      }
+      // Every bracket row is labelled distinctly (weekly consolation games carry their week).
+      const labels = advanced.matchups.map((m) => m.label);
+      expect(new Set(labels).size).toBe(labels.length);
+      const final = advanced.matchups.find((m) => m.stage === "final");
+      const third = advanced.matchups.find((m) => m.stage === "third_place");
+      expect(final).toMatchObject({ homeUserId: "u1", awayUserId: "u3", legWeekNumbers: [15, 16] });
+      expect(third).toMatchObject({ homeUserId: "u4", awayUserId: "u2", legWeekNumbers: [15, 16] });
+      expect(final?.label).toBe("League Championship (Weeks 15–16, combined points)");
+    }
+  });
+
+  it("decides the two-week championship on combined points, ties to the better seed", () => {
+    const plan = advancePlayoffRound(
+      seedPlayoffBracket({
+        standings: standingsFor(["a", "b", "c", "d"]),
+        playoffTeams: 4,
+        startWeek: 7,
+        playoffWeeks: 3,
+      }),
+      [game(7, "a", "d", 150, 120), game(7, "b", "c", 150, 120)],
+    );
+    const final = plan.matchups.find((m) => m.stage === "final");
+    if (!final) throw new Error("final missing");
+    // Only one leg final: undecided.
+    expect(resolvePlayoffMatchupOutcome(final, [game(8, "a", "b", 100, 160)])).toBeNull();
+    // b wins leg 1 by 60, a wins leg 2 by 40: b takes it 280-260 on aggregate.
+    expect(
+      resolvePlayoffMatchupOutcome(final, [
+        game(8, "a", "b", 100, 160),
+        game(9, "b", "a", 120, 160),
+      ]),
+    ).toMatchObject({ winnerId: "b", loserId: "a", homePoints: 260, awayPoints: 280 });
+    // Level on aggregate: the 1 seed wins.
+    expect(
+      resolvePlayoffMatchupOutcome(final, [
+        game(8, "a", "b", 100, 140),
+        game(9, "a", "b", 140, 100),
+      ]),
+    ).toMatchObject({ winnerId: "a" });
+  });
+
+  it("keeps a single-week final and adds a third-place game in a 2-week playoff", () => {
+    const plan = seedPlayoffBracket({
+      standings: standingsFor(["a", "b", "c", "d", "e"]),
+      playoffTeams: 4,
+      startWeek: 7,
+    });
+    expect(plan.endWeek).toBe(8);
+    const final = plan.matchups.find((m) => m.stage === "final");
+    expect(final?.weekNumber).toBe(8);
+    expect(final?.legWeekNumbers).toBeUndefined();
+    expect(final?.label).toBe("League Championship");
+    expect(plan.matchups.filter((m) => m.stage === "consolation").map((m) => m.weekNumber)).toEqual(
+      [7, 8],
+    );
   });
 });

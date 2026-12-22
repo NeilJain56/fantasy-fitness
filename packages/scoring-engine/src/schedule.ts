@@ -279,6 +279,17 @@ export interface SeedPlayoffBracketInput {
   standings: readonly StandingsEntry[];
   playoffTeams?: 4 | 6 | undefined;
   startWeek: number;
+  /**
+   * Playoff weeks in the season. A 4-team bracket plays its semifinals in the first week and
+   * spreads the championship and third-place games over the rest (combined points when that is
+   * two weeks). Defaults to 3 for 6 teams and 2 for 4.
+   */
+  playoffWeeks?: number | undefined;
+}
+
+function weekRangeLabel(weeks: readonly number[]): string {
+  if (weeks.length <= 1) return "";
+  return ` (Weeks ${weeks[0]}–${weeks[weeks.length - 1]}, combined points)`;
 }
 
 export function seedPlayoffBracket(input: SeedPlayoffBracketInput): PlayoffBracketPlan {
@@ -302,6 +313,14 @@ export function seedPlayoffBracket(input: SeedPlayoffBracketInput): PlayoffBrack
 
   const seedUser = (zeroBasedIdx: number): string =>
     (championshipSeeds[zeroBasedIdx] as { seed: number; userId: string }).userId;
+
+  const playoffWeeks = input.playoffWeeks ?? (playoffTeams === 6 ? 3 : 2);
+  if (!Number.isInteger(playoffWeeks) || playoffWeeks < 2) {
+    throw new RangeError(`playoffWeeks must be an integer of at least 2, got ${playoffWeeks}.`);
+  }
+  if (playoffTeams === 6 && playoffWeeks < 3) {
+    throw new RangeError("A 6-team playoff bracket needs at least 3 playoff weeks.");
+  }
 
   const matchups: PlayoffSeedMatchup[] = [];
   let endWeek = input.startWeek + 1;
@@ -382,7 +401,13 @@ export function seedPlayoffBracket(input: SeedPlayoffBracketInput): PlayoffBrack
       },
     );
   } else {
+    const finalWeeks = Array.from({ length: Math.min(playoffWeeks, 3) - 1 }, (_, i) => {
+      return input.startWeek + 1 + i;
+    });
+    endWeek = finalWeeks[finalWeeks.length - 1] as number;
+    const legs = finalWeeks.length > 1 ? { legWeekNumbers: finalWeeks } : {};
     const champId = `champ-w${input.startWeek + 1}`;
+    const thirdId = `champ-third-w${input.startWeek + 1}`;
     matchups.push(
       {
         bracket: "championship",
@@ -396,6 +421,8 @@ export function seedPlayoffBracket(input: SeedPlayoffBracketInput): PlayoffBrack
         awayUserId: seedUser(3),
         winnerAdvancesToMatchupId: champId,
         winnerSlot: "home",
+        loserAdvancesToMatchupId: thirdId,
+        loserSlot: "home",
       },
       {
         bracket: "championship",
@@ -409,13 +436,32 @@ export function seedPlayoffBracket(input: SeedPlayoffBracketInput): PlayoffBrack
         awayUserId: seedUser(2),
         winnerAdvancesToMatchupId: champId,
         winnerSlot: "away",
+        loserAdvancesToMatchupId: thirdId,
+        loserSlot: "away",
       },
       {
         bracket: "championship",
         roundNumber: 2,
         weekNumber: input.startWeek + 1,
+        ...legs,
         matchupId: champId,
-        label: "League Championship",
+        label: `League Championship${weekRangeLabel(finalWeeks)}`,
+        stage: "final",
+        homeSeed: null,
+        homeUserId: null,
+        awaySeed: null,
+        awayUserId: null,
+        winnerAdvancesToMatchupId: null,
+        winnerSlot: null,
+      },
+      {
+        bracket: "championship",
+        roundNumber: 2,
+        weekNumber: input.startWeek + 1,
+        ...legs,
+        matchupId: thirdId,
+        label: `Third-Place Game${weekRangeLabel(finalWeeks)}`,
+        stage: "third_place",
         homeSeed: null,
         homeUserId: null,
         awaySeed: null,
@@ -425,6 +471,55 @@ export function seedPlayoffBracket(input: SeedPlayoffBracketInput): PlayoffBrack
       },
     );
   }
+
+  // Managers outside every bracket still play each playoff week: one game per week, paired by seed
+  // with the pairing rotated weekly, and the odd one out facing the League Median.
+  const pushWeeklyConsolationGames = (
+    remaining: readonly { seed: number; userId: string }[],
+  ): void => {
+    if (remaining.length === 0) return;
+    for (let week = input.startWeek; week <= endWeek; week++) {
+      const offset = (week - input.startWeek) % remaining.length;
+      const rotated = [...remaining.slice(offset), ...remaining.slice(0, offset)];
+      const pairCount = Math.floor(rotated.length / 2);
+      for (let i = 0; i < pairCount; i++) {
+        const a = rotated[i] as { seed: number; userId: string };
+        const b = rotated[rotated.length - 1 - i] as { seed: number; userId: string };
+        const [high, low] = a.seed < b.seed ? [a, b] : [b, a];
+        matchups.push({
+          bracket: "toilet_bowl",
+          roundNumber: week - input.startWeek + 1,
+          weekNumber: week,
+          matchupId: `toilet-weekly-w${week}-${i + 1}`,
+          label: `Toilet Bowl Game, Week ${week} (#${high.seed} vs #${low.seed})`,
+          stage: "consolation",
+          homeSeed: high.seed,
+          homeUserId: high.userId,
+          awaySeed: low.seed,
+          awayUserId: low.userId,
+          winnerAdvancesToMatchupId: null,
+          winnerSlot: null,
+        });
+      }
+      if (rotated.length % 2 === 1) {
+        const odd = rotated[pairCount] as { seed: number; userId: string };
+        matchups.push({
+          bracket: "toilet_bowl",
+          roundNumber: week - input.startWeek + 1,
+          weekNumber: week,
+          matchupId: `toilet-weekly-w${week}-median`,
+          label: `Toilet Bowl Game, Week ${week} (#${odd.seed} vs League Median)`,
+          stage: "consolation",
+          homeSeed: odd.seed,
+          homeUserId: odd.userId,
+          awaySeed: null,
+          awayUserId: LEAGUE_MEDIAN_OPPONENT_ID,
+          winnerAdvancesToMatchupId: null,
+          winnerSlot: null,
+        });
+      }
+    }
+  };
 
   const pairRemainingToiletSeeds = (
     remaining: readonly { seed: number; userId: string }[],
@@ -578,7 +673,13 @@ export function seedPlayoffBracket(input: SeedPlayoffBracketInput): PlayoffBrack
         winnerSlot: null,
       },
     );
-    pairRemainingToiletSeeds(toiletBowlSeeds.slice(4));
+    if (playoffTeams === 4) {
+      pushWeeklyConsolationGames(toiletBowlSeeds.slice(4));
+    } else {
+      pairRemainingToiletSeeds(toiletBowlSeeds.slice(4));
+    }
+  } else if (playoffTeams === 4) {
+    pushWeeklyConsolationGames(toiletBowlSeeds);
   } else if (toiletBowlSeeds.length >= 2) {
     pairRemainingToiletSeeds(toiletBowlSeeds);
   }
@@ -593,6 +694,87 @@ export function seedPlayoffBracket(input: SeedPlayoffBracketInput): PlayoffBrack
   };
 }
 
+/** Every week a playoff matchup is played in: its legs, or its single week. */
+export function playoffMatchupWeeks(matchup: PlayoffSeedMatchup): number[] {
+  return matchup.legWeekNumbers && matchup.legWeekNumbers.length > 0
+    ? [...matchup.legWeekNumbers]
+    : [matchup.weekNumber];
+}
+
+/** The bracket matchups played in a given week, multi-week legs included. */
+export function playoffMatchupsForWeek(
+  plan: PlayoffBracketPlan,
+  weekNumber: number,
+): PlayoffSeedMatchup[] {
+  return plan.matchups.filter((m) => playoffMatchupWeeks(m).includes(weekNumber));
+}
+
+export interface PlayoffMatchupOutcome {
+  winnerId: string;
+  winnerSeed: number | null;
+  loserId: string;
+  loserSeed: number | null;
+  homePoints: number;
+  awayPoints: number;
+}
+
+/**
+ * Decides a filled playoff matchup once every one of its weeks is final: combined points across
+ * its legs, ties to the better (lower) seed, else to the home side. Null until all legs are final.
+ */
+export function resolvePlayoffMatchupOutcome(
+  matchup: PlayoffSeedMatchup,
+  completedMatchups: readonly FinalizedMatchupSummary[],
+): PlayoffMatchupOutcome | null {
+  const homeUserId = matchup.homeUserId;
+  const awayUserId = matchup.awayUserId;
+  if (!homeUserId || !awayUserId) return null;
+
+  let homePoints = 0;
+  let awayPoints = 0;
+  for (const week of playoffMatchupWeeks(matchup)) {
+    const result = completedMatchups.find(
+      (c) =>
+        c.isFinal !== false &&
+        c.weekNumber === week &&
+        ((c.homeUserId === homeUserId && c.awayUserId === awayUserId) ||
+          (c.homeUserId === awayUserId && c.awayUserId === homeUserId)),
+    );
+    if (!result) return null;
+    assertNonNegativeFiniteScore(result.homePoints, "completedMatchup.homePoints");
+    assertNonNegativeFiniteScore(result.awayPoints, "completedMatchup.awayPoints");
+    const homeIsSourceHome = result.homeUserId === homeUserId;
+    homePoints += homeIsSourceHome ? result.homePoints : result.awayPoints;
+    awayPoints += homeIsSourceHome ? result.awayPoints : result.homePoints;
+  }
+  homePoints = roundPoints(homePoints);
+  awayPoints = roundPoints(awayPoints);
+
+  const awayWins =
+    awayPoints > homePoints ||
+    (awayPoints === homePoints &&
+      matchup.awaySeed !== null &&
+      matchup.homeSeed !== null &&
+      matchup.awaySeed < matchup.homeSeed);
+  return awayWins
+    ? {
+        winnerId: awayUserId,
+        winnerSeed: matchup.awaySeed,
+        loserId: homeUserId,
+        loserSeed: matchup.homeSeed,
+        homePoints,
+        awayPoints,
+      }
+    : {
+        winnerId: homeUserId,
+        winnerSeed: matchup.homeSeed,
+        loserId: awayUserId,
+        loserSeed: matchup.awaySeed,
+        homePoints,
+        awayPoints,
+      };
+}
+
 export function advancePlayoffRound(
   plan: PlayoffBracketPlan,
   completedMatchups: readonly FinalizedMatchupSummary[],
@@ -605,51 +787,37 @@ export function advancePlayoffRound(
 
   const orderedSources = [...updatedMatchups].sort((a, b) => a.roundNumber - b.roundNumber);
 
+  const place = (
+    targetId: string | null | undefined,
+    slot: "home" | "away" | null | undefined,
+    userId: string,
+    seed: number | null,
+  ) => {
+    const target = targetId ? byId.get(targetId) : undefined;
+    if (target && slot === "home") {
+      target.homeUserId = userId;
+      target.homeSeed = seed;
+    } else if (target && slot === "away") {
+      target.awayUserId = userId;
+      target.awaySeed = seed;
+    }
+  };
+
   for (const source of orderedSources) {
-    if (!source.homeUserId || !source.awayUserId || !source.winnerAdvancesToMatchupId) {
+    if (!source.winnerAdvancesToMatchupId && !source.loserAdvancesToMatchupId) {
       continue;
     }
-    const result = completedMatchups.find(
-      (c) =>
-        c.isFinal !== false &&
-        c.weekNumber === source.weekNumber &&
-        ((c.homeUserId === source.homeUserId && c.awayUserId === source.awayUserId) ||
-          (c.homeUserId === source.awayUserId && c.awayUserId === source.homeUserId)),
+    const outcome = resolvePlayoffMatchupOutcome(source, completedMatchups);
+    if (!outcome) {
+      continue;
+    }
+    place(
+      source.winnerAdvancesToMatchupId,
+      source.winnerSlot,
+      outcome.winnerId,
+      outcome.winnerSeed,
     );
-    if (!result) {
-      continue;
-    }
-
-    assertNonNegativeFiniteScore(result.homePoints, "completedMatchup.homePoints");
-    assertNonNegativeFiniteScore(result.awayPoints, "completedMatchup.awayPoints");
-
-    const homeIsSourceHome = result.homeUserId === source.homeUserId;
-    const sourceHomePts = homeIsSourceHome ? result.homePoints : result.awayPoints;
-    const sourceAwayPts = homeIsSourceHome ? result.awayPoints : result.homePoints;
-
-    let winnerId = source.homeUserId;
-    let winnerSeed = source.homeSeed;
-    if (sourceAwayPts > sourceHomePts) {
-      winnerId = source.awayUserId;
-      winnerSeed = source.awaySeed;
-    } else if (
-      sourceAwayPts === sourceHomePts &&
-      source.awaySeed !== null &&
-      source.homeSeed !== null &&
-      source.awaySeed < source.homeSeed
-    ) {
-      winnerId = source.awayUserId;
-      winnerSeed = source.awaySeed;
-    }
-
-    const target = byId.get(source.winnerAdvancesToMatchupId);
-    if (target && source.winnerSlot === "home") {
-      target.homeUserId = winnerId;
-      target.homeSeed = winnerSeed;
-    } else if (target && source.winnerSlot === "away") {
-      target.awayUserId = winnerId;
-      target.awaySeed = winnerSeed;
-    }
+    place(source.loserAdvancesToMatchupId, source.loserSlot, outcome.loserId, outcome.loserSeed);
   }
 
   return {
