@@ -453,26 +453,27 @@ select.input {
   gap: 8px;
 }
 
-.watch-days-table {
-  width: 100%;
-  border-collapse: collapse;
+.watch-day-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.watch-days-table th,
-.watch-days-table td {
-  padding: 3px 0 3px 8px;
-  text-align: right;
-  white-space: nowrap;
+.watch-day-cards .ledger-card {
+  padding: 8px 12px;
 }
 
-.watch-days-table th {
-  font-weight: 600;
+.watch-day-cards .ledger-card-top {
+  margin-bottom: 2px;
 }
 
-.watch-days-table th:first-child,
-.watch-days-table td:first-child {
-  padding-left: 0;
-  text-align: left;
+.watch-day-cards .ledger-card-top strong {
+  font-size: 0.86rem;
+}
+
+.watch-day-cards .ledger-card-stats {
+  gap: 0 10px;
+  line-height: 1.45;
 }
 
 .watch-sync-details:empty {

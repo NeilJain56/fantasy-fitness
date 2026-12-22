@@ -69,13 +69,6 @@ export function getEmptyTypeHint(
   }
 }
 
-/** "Dec 22" for a YYYY-MM-DD local date (fits the 7-day table on a phone). */
-function formatShortDay(localDate: string): string {
-  const date = new Date(`${localDate}T12:00:00Z`);
-  if (Number.isNaN(date.getTime())) return localDate;
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-}
-
 function formatLatest(iso: string | undefined, timezone: string): string {
   if (!iso) return "";
   return ` · newest ${formatLocalDateTime(iso, timezone)}`;
@@ -157,6 +150,19 @@ export function WatchSyncDetails({
     syncStatus?.activeDeviceLabel ??
     (syncStatus?.activeSource ? formatSourceLabel(syncStatus.activeSource) : null);
   const hasDays = Boolean(days && days.length > 0);
+  // Newest first: big tiles for the latest day, a small card for each earlier day.
+  const newestFirst = [...(days ?? [])].sort((a, b) => b.localDate.localeCompare(a.localDate));
+  type DayTiles = Pick<
+    NativeHealthDayTotals,
+    "localDate" | "steps" | "sleepMinutes" | "activeMinutes" | "zone2Minutes" | "workoutCount"
+  >;
+  const latestDay: DayTiles | null =
+    newestFirst[0] ?? (isVerifiedState && latestPull ? latestPull : null);
+  const earlierDays = newestFirst.slice(1);
+  const latestRestingHr =
+    latestPull && latestDay && latestPull.localDate === latestDay.localDate
+      ? latestPull.restingHr
+      : null;
 
   return (
     <div className="watch-sync-details">
@@ -219,70 +225,64 @@ export function WatchSyncDetails({
         </div>
       ) : null}
 
-      {hasDays ? (
-        <div className="pull-read-report">
-          <div className="pull-kpi-caption tabular">Last 7 days</div>
-          <table className="watch-days-table small tabular">
-            <thead>
-              <tr className="muted">
-                <th>Day</th>
-                <th>Steps</th>
-                <th>Sleep</th>
-                <th>Active</th>
-                <th title="Zone 2">Z2</th>
-                <th title="Workouts">Wkts</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...(days ?? [])].reverse().map((day) => (
-                <tr key={day.localDate}>
-                  <td>{formatShortDay(day.localDate)}</td>
-                  <td>{day.steps.toLocaleString()}</td>
-                  <td>{formatSleepDuration(day.sleepMinutes)}</td>
-                  <td>{day.activeMinutes}m</td>
-                  <td>{day.zone2Minutes}m</td>
-                  <td>{day.workoutCount}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : isVerifiedState && latestPull ? (
+      {latestDay ? (
         <>
           <div className="pull-kpi-caption tabular">
-            Latest day · {formatCalendarDate(latestPull.localDate)}
+            Latest day · {formatCalendarDate(latestDay.localDate)}
           </div>
           <div className="pull-kpi-grid tabular">
             <div className="settings-kpi-tile">
               <span className="ticket-spec-k">Steps</span>
-              <strong className="ticket-spec-v">{latestPull.steps.toLocaleString()}</strong>
+              <strong className="ticket-spec-v">{latestDay.steps.toLocaleString()}</strong>
             </div>
             <div className="settings-kpi-tile">
               <span className="ticket-spec-k">Sleep</span>
               <strong className="ticket-spec-v">
-                {formatSleepDuration(latestPull.sleepMinutes)}
+                {formatSleepDuration(latestDay.sleepMinutes)}
               </strong>
             </div>
             <div className="settings-kpi-tile">
               <span className="ticket-spec-k">Active</span>
-              <strong className="ticket-spec-v">{latestPull.activeMinutes}m</strong>
+              <strong className="ticket-spec-v">{latestDay.activeMinutes}m</strong>
             </div>
             <div className="settings-kpi-tile">
               <span className="ticket-spec-k">Zone 2</span>
-              <strong className="ticket-spec-v">{latestPull.zone2Minutes}m</strong>
+              <strong className="ticket-spec-v">{latestDay.zone2Minutes}m</strong>
             </div>
             <div className="settings-kpi-tile">
               <span className="ticket-spec-k">Workouts</span>
-              <strong className="ticket-spec-v">{latestPull.workoutCount}</strong>
+              <strong className="ticket-spec-v">{latestDay.workoutCount}</strong>
             </div>
-            {latestPull.restingHr !== null ? (
+            {latestRestingHr !== null ? (
               <div className="settings-kpi-tile">
                 <span className="ticket-spec-k">Resting HR</span>
-                <strong className="ticket-spec-v">{latestPull.restingHr} bpm</strong>
+                <strong className="ticket-spec-v">{latestRestingHr} bpm</strong>
               </div>
             ) : null}
           </div>
         </>
+      ) : null}
+
+      {earlierDays.length > 0 ? (
+        <div className="watch-day-cards">
+          <div className="pull-kpi-caption tabular">Earlier this week</div>
+          {earlierDays.map((day) => (
+            <div key={day.localDate} className="ledger-card is-readonly">
+              <div className="ledger-card-top">
+                <strong className="tabular">{formatCalendarDate(day.localDate)}</strong>
+              </div>
+              <div className="ledger-card-stats tabular">
+                <span>{day.steps.toLocaleString()} steps</span>
+                <span>{formatSleepDuration(day.sleepMinutes)} sleep</span>
+                <span>{day.activeMinutes}m active</span>
+                <span>{day.zone2Minutes}m Z2</span>
+                <span>
+                  {day.workoutCount} workout{day.workoutCount === 1 ? "" : "s"}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : null}
 
       {!stamp && !hasDays && idleHint ? (

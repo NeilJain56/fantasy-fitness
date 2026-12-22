@@ -69,9 +69,15 @@ describe("WatchSyncDetails diagnostics", () => {
       }),
     );
     const out = text(html);
-    expect(out).toContain("Last 7 days");
+    // Latest day as big tiles, earlier days as small cards
+    expect(out).toContain("Latest day · Mon, Dec 21");
+    expect(html).toContain("settings-kpi-tile");
+    expect(out).toContain("Earlier this week");
+    expect(out).toContain("6,032 steps");
+    expect(out).toContain("3 workouts");
+    expect(html).not.toContain("<table");
     expect(out).toContain("6,032");
-    expect(out).toContain("35m");
+    expect(out).toContain("35m active");
     expect(out).toContain("newest");
     expect(out).toContain("Steps came only from your phone");
     expect(out).toContain("Garmin Connect");
@@ -82,7 +88,7 @@ describe("WatchSyncDetails diagnostics", () => {
     expect(out).not.toContain("Exercise minutes");
     expect(out).not.toContain("VO2 Max");
     // The 7-day table and warnings come before the toggle
-    expect(out.indexOf("Last 7 days")).toBeLessThan(out.indexOf("What your watch sent"));
+    expect(out.indexOf("Earlier this week")).toBeLessThan(out.indexOf("What your watch sent"));
     expect(out.indexOf("Steps came only from your phone")).toBeLessThan(
       out.indexOf("What your watch sent"),
     );

@@ -271,10 +271,10 @@ describe("Settings: personal watch stats live under the watch connection", () =>
     });
     const text = stripTags(html);
     expect(text).not.toContain("7-Day Watch Activity Ledger");
-    expect(text).toContain("Last 7 days");
+    expect(text).toContain("Latest day");
     expect(text).toContain("12,345");
     const watch = html.indexOf("Your watch");
-    const days = html.indexOf("Last 7 days");
+    const days = html.indexOf("Latest day");
     const account = html.indexOf('aria-label="Account settings"');
     expect(watch).toBeGreaterThan(-1);
     expect(days).toBeGreaterThan(watch);
