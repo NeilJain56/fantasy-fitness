@@ -23,6 +23,11 @@ import {
 import {
   type BackgroundHealthSyncConfig,
   configureBackgroundHealthSync,
+  type NativeDailyStepBucket,
+  type NativeManualEntryWindow,
+  type ReadDailyStepsOptions,
+  readNativeDailySteps,
+  readNativeManualEntries,
 } from "./background-sync.js";
 import {
   clearStoredSyncToken,
@@ -122,6 +127,16 @@ export interface NativeHealthSyncDeps {
   now: () => Date;
   /** Hands the native background sync what it needs after a foreground sync. Optional in tests. */
   configureBackgroundSync?: (config: BackgroundHealthSyncConfig) => Promise<void>;
+  /**
+   * Native daily steps (reset-hour days, hand-entered steps left out). Resolves null when the
+   * native method is missing, and the health plugin's hourly totals are used instead.
+   */
+  readDailySteps?: (options: ReadDailyStepsOptions) => Promise<NativeDailyStepBucket[] | null>;
+  /** Native list of hand-entered sleep/workout windows; null when the native method is missing. */
+  readManualEntries?: (options: {
+    startDate: string;
+    endDate: string;
+  }) => Promise<NativeManualEntryWindow[] | null>;
 }
 
 function getDefaultDeps(): NativeHealthSyncDeps {
@@ -139,6 +154,8 @@ function getDefaultDeps(): NativeHealthSyncDeps {
       ensureNativeSyncToken(getFirebaseIdToken, getNativePlatform(), { forceRotate, userId }),
     now: () => new Date(),
     configureBackgroundSync: configureBackgroundHealthSync,
+    readDailySteps: readNativeDailySteps,
+    readManualEntries: readNativeManualEntries,
   };
 }
 
@@ -225,6 +242,32 @@ function mapQuantitySamples(samples: HealthSample[]): NativeHealthQuantitySample
     ...(sample.sourceName ? { sourceName: sample.sourceName } : {}),
     ...extractEntryMetadata(sample),
   }));
+}
+
+const MANUAL_MATCH_SLACK_MS = 1000;
+
+/** Flags samples that fall inside a hand-entered window of the same kind, so scoring skips them. */
+export function markManual<
+  T extends { startDate?: string | undefined; endDate?: string | undefined },
+>(
+  samples: T[],
+  windows: NativeManualEntryWindow[] | null,
+  kind: NativeManualEntryWindow["kind"],
+): Array<T & { wasUserEntered?: boolean }> {
+  const spans = (windows ?? [])
+    .filter((w) => w.kind === kind)
+    .map((w) => ({ start: Date.parse(w.startDate), end: Date.parse(w.endDate) }))
+    .filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end));
+  if (spans.length === 0) return samples;
+  return samples.map((sample) => {
+    const start = Date.parse(sample.startDate ?? "");
+    const end = Date.parse(sample.endDate ?? "");
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return sample;
+    const manual = spans.some(
+      (w) => start >= w.start - MANUAL_MATCH_SLACK_MS && end <= w.end + MANUAL_MATCH_SLACK_MS,
+    );
+    return manual ? { ...sample, wasUserEntered: true } : sample;
+  });
 }
 
 function mapWorkouts(workouts: Workout[]): NativeHealthWorkoutSample[] {
@@ -332,11 +375,48 @@ function buildAlignedRollingWindow(
   return { startIso, endIso, dayWindows };
 }
 
+type StepAggResult = Awaited<ReturnType<HealthPlugin["queryAggregated"]>>;
+
+/**
+ * Steps per day for the window. Prefers the app's native reader, whose days start at the league's
+ * reset hour and which leaves out hand-entered steps. Without it (older builds), falls back to the
+ * health plugin's hourly totals so each hour still lands on the right league day.
+ */
+async function readStepBuckets(
+  deps: NativeHealthSyncDeps,
+  startIso: string,
+  endIso: string,
+  timeZone: string,
+): Promise<StepAggResult> {
+  const native = deps.readDailySteps
+    ? await deps.readDailySteps({ startDate: startIso, endDate: endIso, timeZone })
+    : null;
+  if (native !== null) {
+    return {
+      samples: native.map((b) => ({
+        startDate: b.startDate,
+        endDate: b.endDate,
+        value: b.count,
+        values: { sum: b.count },
+        unit: "count",
+      })),
+    };
+  }
+  return deps.healthPlugin.queryAggregated({
+    dataType: "steps",
+    startDate: startIso,
+    endDate: endIso,
+    bucket: "hour",
+    aggregation: "sum",
+  });
+}
+
 async function collectRawHealthWindow(
   deps: NativeHealthSyncDeps,
   startIso: string,
   endIso: string,
   dayWindows: Array<{ startIso: string; endIso: string }>,
+  timeZone: string,
 ): Promise<{
   raw: NativeHealthRawData;
   hadReadError: boolean;
@@ -356,15 +436,7 @@ async function collectRawHealthWindow(
   const emptyAgg: AggResult = { samples: [] };
 
   const [stepsRes, stepSourceRes, sleepRes, hrDayResults, rhrRes] = await Promise.all([
-    deps.healthPlugin
-      .queryAggregated({
-        dataType: "steps",
-        startDate: startIso,
-        endDate: endIso,
-        bucket: "day",
-        aggregation: "sum",
-      })
-      .catch(recordReadError("steps", emptyAgg)),
+    readStepBuckets(deps, startIso, endIso, timeZone).catch(recordReadError("steps", emptyAgg)),
     // Day buckets carry no source, so read raw step records to show who wrote them: steps from the
     // iPhone alone mean the watch app is not writing steps. Report-only; failures never fail the sync.
     deps.healthPlugin
@@ -410,6 +482,14 @@ async function collectRawHealthWindow(
       })
       .catch(recordReadError("restingHeartRate", { samples: [] as HealthSample[] })),
   ]);
+
+  // The health plugin never flags hand-entered sleep or workouts, so ask the app's native code.
+  // A failure here is a read error (rather than letting typed-in data score).
+  const manualWindows = deps.readManualEntries
+    ? await deps
+        .readManualEntries({ startDate: startIso, endDate: endIso })
+        .catch(recordReadError("sleep", [] as NativeManualEntryWindow[]))
+    : null;
 
   const allHeartRateSamples: HealthSample[] = [];
   for (const res of hrDayResults) {
@@ -484,8 +564,8 @@ async function collectRawHealthWindow(
         count: s.values.sum ?? s.value,
         ...extractEntryMetadata(s),
       })),
-      sleep: mapSleepSamples(sleepRes.samples),
-      workouts: mapWorkouts(allWorkouts),
+      sleep: markManual(mapSleepSamples(sleepRes.samples), manualWindows, "sleep"),
+      workouts: markManual(mapWorkouts(allWorkouts), manualWindows, "workout"),
       heartRate: mapQuantitySamples(allHeartRateSamples),
       restingHr: mapQuantitySamples(rhrRes.samples),
     },
@@ -599,6 +679,7 @@ export async function syncNativeWatchHealth(params: {
     startIso,
     endIso,
     dayWindows,
+    params.timeZone,
   );
   if (params.isStale?.()) return cancelledSummary(source);
 

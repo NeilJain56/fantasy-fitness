@@ -10,17 +10,21 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /** JS bridge for `apps/web/src/lib/background-sync.ts`. */
 @CapacitorPlugin(name = "BackgroundHealthSync")
@@ -73,6 +77,104 @@ class BackgroundHealthSyncPlugin : Plugin() {
     @PluginMethod
     fun status(call: PluginCall) {
         scope.launch { call.resolve(statusPayload(backgroundReadGranted())) }
+    }
+
+    /**
+     * Daily step totals for the foreground sync: days start at `startDate`'s local time (the
+     * league's reset hour) and hand-entered steps are left out. See [StepsReader].
+     */
+    @PluginMethod
+    fun readSteps(call: PluginCall) {
+        val zone = call.getString("timeZone")?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+        val start = call.getString("startDate")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        val end = call.getString("endDate")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        if (zone == null || start == null || end == null || !start.isBefore(end)) {
+            call.reject("startDate, endDate and a valid timeZone are required")
+            return
+        }
+        if (HealthConnectClient.getSdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) {
+            call.reject("Health Connect is unavailable")
+            return
+        }
+        scope.launch {
+            try {
+                val buckets =
+                    StepsReader.readDailySteps(
+                        HealthConnectClient.getOrCreate(context),
+                        LocalDateTime.ofInstant(start, zone),
+                        LocalDateTime.ofInstant(end, zone),
+                        zone,
+                    )
+                val result = JSObject()
+                result.put("buckets", JSArray(buckets.toString()))
+                call.resolve(result)
+            } catch (e: Exception) {
+                call.reject(e.message ?: "Could not read steps", e)
+            }
+        }
+    }
+
+    /** Windows of hand-entered sleep and workouts, for the foreground sync to leave out. */
+    @PluginMethod
+    fun readManualEntries(call: PluginCall) {
+        val start = call.getString("startDate")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        val end = call.getString("endDate")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        if (start == null || end == null || !start.isBefore(end)) {
+            call.reject("startDate and endDate are required")
+            return
+        }
+        if (HealthConnectClient.getSdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) {
+            call.reject("Health Connect is unavailable")
+            return
+        }
+        scope.launch {
+            try {
+                val entries = StepsReader.readManualEntryWindows(HealthConnectClient.getOrCreate(context), start, end)
+                val result = JSObject()
+                result.put("entries", JSArray(entries.toString()))
+                call.resolve(result)
+            } catch (e: Exception) {
+                call.reject(e.message ?: "Could not read manual entries", e)
+            }
+        }
+    }
+
+    // Keystore-encrypted values for the web layer (its personal sync token), instead of plain
+    // Capacitor Preferences.
+    private val secure: SecureValueStore
+        get() = SecureValueStore(context)
+
+    private fun secureKey(call: PluginCall): String? {
+        val key = call.getString("key")?.takeIf { it.isNotEmpty() && it.length <= 128 }
+        if (key == null) call.reject("key is required")
+        return key
+    }
+
+    @PluginMethod
+    fun getSecureValue(call: PluginCall) {
+        val key = secureKey(call) ?: return
+        val result = JSObject()
+        result.put("value", secure.get("web_$key") ?: JSONObject.NULL)
+        call.resolve(result)
+    }
+
+    @PluginMethod
+    fun setSecureValue(call: PluginCall) {
+        val key = secureKey(call) ?: return
+        val value = call.getString("value")
+        if (value == null) {
+            call.reject("value is required")
+            return
+        }
+        secure.set("web_$key", value)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun removeSecureValue(call: PluginCall) {
+        val key = secureKey(call) ?: return
+        secure.remove("web_$key")
+        call.resolve()
     }
 
     private fun schedule() {

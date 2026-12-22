@@ -218,6 +218,23 @@ describe("legal pages branding", () => {
     const privacy = await (await fetch(`${base}/privacy`)).text();
     expect(privacy).not.toContain("VO2");
     expect(privacy).not.toContain("OAuth");
+    // Store-review and state-law essentials stay in the policy.
+    for (const required of [
+      "mailto:support@playscrimmage.com",
+      "Health Connect Permissions policy",
+      "Limited Use",
+      "My Health My Data",
+      "13 and older",
+      "Google Cloud and Firebase",
+      "Cloudflare",
+      "Delete Account",
+      "https://playscrimmage.com/support#delete-account",
+    ]) {
+      expect(privacy).toContain(required);
+    }
+    // Retired claims that are no longer true.
+    expect(privacy).not.toMatch(/exercise minutes/i);
+    expect(privacy).not.toContain("never uploaded");
 
     expect(TERMS_HTML).toContain("Scrimmage");
     expect(SUPPORT_HTML).toContain("support@playscrimmage.com");

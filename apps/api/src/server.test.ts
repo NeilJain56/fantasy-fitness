@@ -286,8 +286,8 @@ describe("createAppServer", () => {
     expect(privacyHtml).toContain("Apple HealthKit");
     expect(privacyHtml).toContain("Health Connect");
     expect(privacyHtml).toContain("Limited Use");
-    expect(privacyHtml).toContain("DELETE /api/me/data");
-    expect(privacyHtml).toContain("retained only while your account is active");
+    expect(privacyHtml).toContain("Privacy &amp; Data Control");
+    expect(privacyHtml).toContain("We keep your data while your account is open");
     expect(privacyHtml).toContain("Apple Watch, Garmin, Pixel Watch, and WHOOP");
     expect(privacyHtml).not.toMatch(/Fitbit|Strava|Shortcuts/i);
     expect(privacyHtml).toContain('<link rel="icon" href="data:," />');

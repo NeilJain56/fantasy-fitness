@@ -1,7 +1,13 @@
 import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
 import { Preferences } from "@capacitor/preferences";
-import { disableBackgroundHealthSync } from "./background-sync";
+import {
+  disableBackgroundHealthSync,
+  getSecureValue,
+  removeSecureValue,
+  setSecureValue,
+  UNAVAILABLE,
+} from "./background-sync";
 
 export type NativePlatformName = "ios" | "android" | "web";
 export type WatchBrandId = "apple_watch" | "garmin" | "pixel_watch" | "whoop";
@@ -185,16 +191,56 @@ async function setUidScopedPref(
   await Preferences.set({ key: valueKey, value });
 }
 
+/**
+ * The personal sync token lives in OS-protected storage (Keychain / Keystore) on app builds that
+ * have it; its owner UID stays in Preferences (not secret). A token left in Preferences by an
+ * older build is moved over on first read. Builds without secure storage keep using Preferences.
+ */
 export async function getStoredSyncToken(expectedUid?: string): Promise<string | null> {
-  return getUidScopedPref(PREF_SYNC_TOKEN_KEY, PREF_SYNC_TOKEN_UID_KEY, expectedUid);
+  try {
+    const secure = await getSecureValue(PREF_SYNC_TOKEN_KEY);
+    if (secure === UNAVAILABLE) {
+      return getUidScopedPref(PREF_SYNC_TOKEN_KEY, PREF_SYNC_TOKEN_UID_KEY, expectedUid);
+    }
+    const { value: storedUid } = await Preferences.get({ key: PREF_SYNC_TOKEN_UID_KEY });
+    let token = secure;
+    if (token === null) {
+      const { value: legacy } = await Preferences.get({ key: PREF_SYNC_TOKEN_KEY });
+      if (legacy && legacy.trim().length > 0) {
+        token = legacy.trim();
+        if (await setSecureValue(PREF_SYNC_TOKEN_KEY, token)) {
+          await Preferences.remove({ key: PREF_SYNC_TOKEN_KEY });
+        }
+      }
+    }
+    if (!token) return null;
+    if (expectedUid !== undefined && storedUid !== expectedUid) return null;
+    return token.trim();
+  } catch {
+    return null;
+  }
 }
 
 export async function saveStoredSyncToken(token: string, uid?: string): Promise<void> {
-  await setUidScopedPref(PREF_SYNC_TOKEN_KEY, PREF_SYNC_TOKEN_UID_KEY, token.trim(), uid);
+  const value = token.trim();
+  // Clear the old token first so an interrupted write cannot pair a new UID with a prior token.
+  await Promise.all([
+    removeSecureValue(PREF_SYNC_TOKEN_KEY),
+    Preferences.remove({ key: PREF_SYNC_TOKEN_KEY }),
+  ]);
+  if (uid !== undefined && uid.trim().length > 0) {
+    await Preferences.set({ key: PREF_SYNC_TOKEN_UID_KEY, value: uid.trim() });
+  } else {
+    await Preferences.remove({ key: PREF_SYNC_TOKEN_UID_KEY });
+  }
+  if (!(await setSecureValue(PREF_SYNC_TOKEN_KEY, value))) {
+    await Preferences.set({ key: PREF_SYNC_TOKEN_KEY, value });
+  }
 }
 
 export async function clearStoredSyncToken(): Promise<void> {
   await Promise.all([
+    removeSecureValue(PREF_SYNC_TOKEN_KEY),
     Preferences.remove({ key: PREF_SYNC_TOKEN_KEY }),
     Preferences.remove({ key: PREF_SYNC_TOKEN_UID_KEY }),
   ]);
@@ -203,6 +249,7 @@ export async function clearStoredSyncToken(): Promise<void> {
 export async function clearAllNativeWatchPrefs(): Promise<void> {
   await Promise.all([
     disableBackgroundHealthSync(),
+    removeSecureValue(PREF_SYNC_TOKEN_KEY),
     Preferences.remove({ key: PREF_SYNC_TOKEN_KEY }),
     Preferences.remove({ key: PREF_SYNC_TOKEN_UID_KEY }),
     Preferences.remove({ key: PREF_LAST_SYNC_AT_KEY }),

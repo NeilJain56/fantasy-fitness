@@ -236,13 +236,19 @@ final class BackgroundHealthSync {
 
     // MARK: HealthKit reads
 
-    private func readSteps(from start: Date, to end: Date, anchor: Date, calendar: Calendar,
-                           completion: @escaping ([[String: Any]]?) -> Void) {
+    /// Daily step totals with days starting at `anchor`'s time of day (the league's reset hour).
+    /// Steps typed in by hand are left out. Used by the background sync and, through the plugin's
+    /// `readSteps`, by the foreground sync (the health plugin can only bucket from midnight).
+    func readSteps(from start: Date, to end: Date, anchor: Date, calendar: Calendar,
+                   completion: @escaping ([[String: Any]]?) -> Void) {
         guard let type = HKObjectType.quantityType(forIdentifier: .stepCount) else {
             completion([])
             return
         }
-        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: [])
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            HKQuery.predicateForSamples(withStart: start, end: end, options: []),
+            Self.notUserEnteredPredicate,
+        ])
         let query = HKStatisticsCollectionQuery(quantityType: type, quantitySamplePredicate: predicate,
                                                 options: .cumulativeSum, anchorDate: anchor,
                                                 intervalComponents: DateComponents(day: 1))
@@ -347,6 +353,45 @@ final class BackgroundHealthSync {
 
     // MARK: Payload helpers (field names match `@fantasy-fitness/connectors/native-health`)
 
+    /// Start and end of every hand-entered sleep sample and workout in the window, so the
+    /// foreground sync (whose health plugin reports no manual-entry flag) can leave them out.
+    func readManualEntryWindows(from start: Date, to end: Date, completion: @escaping ([[String: Any]]?) -> Void) {
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            HKQuery.predicateForSamples(withStart: start, end: end, options: []),
+            NSPredicate(format: "metadata.%K == YES", HKMetadataKeyWasUserEntered),
+        ])
+        var kinds: [(String, HKSampleType)] = [("workout", HKObjectType.workoutType())]
+        if let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) { kinds.append(("sleep", sleep)) }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var windows: [[String: Any]] = []
+        var failed = false
+        for (kind, type) in kinds {
+            group.enter()
+            let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: 500, sortDescriptors: nil) { _, samples, error in
+                lock.lock()
+                if error != nil {
+                    failed = true
+                } else {
+                    for sample in samples ?? [] {
+                        windows.append([
+                            "kind": kind,
+                            "startDate": Self.isoFormatter.string(from: sample.startDate),
+                            "endDate": Self.isoFormatter.string(from: sample.endDate),
+                        ])
+                    }
+                }
+                lock.unlock()
+                group.leave()
+            }
+            store.execute(query)
+        }
+        group.notify(queue: queue) { completion(failed ? nil : windows) }
+    }
+
+    /// Matches samples without HKMetadataKeyWasUserEntered = YES (samples lacking the key match too).
+    static let notUserEnteredPredicate = NSPredicate(format: "metadata.%K != YES", HKMetadataKeyWasUserEntered)
+
     private static func metadata(_ sample: HKSample) -> [String: Any] {
         var entry: [String: Any] = ["sourceName": sample.sourceRevision.source.name]
         if let entered = sample.metadata?[HKMetadataKeyWasUserEntered] as? NSNumber, entered.boolValue {
@@ -419,22 +464,38 @@ final class BackgroundHealthSync {
     // MARK: Keychain (the sync token stays readable after first unlock, for background wakes)
 
     private func saveToken(_ token: String) {
-        deleteToken()
+        KeychainStore.set(token, service: keychainService, account: keychainAccount)
+    }
+
+    private func readToken() -> String? {
+        KeychainStore.get(service: keychainService, account: keychainAccount)
+    }
+
+    private func deleteToken() {
+        KeychainStore.remove(service: keychainService, account: keychainAccount)
+    }
+}
+
+/// This-device-only Keychain items (never synced or restored to another phone). Used for the
+/// background sync token and, through the plugin, for the web layer's sync token.
+enum KeychainStore {
+    static func set(_ value: String, service: String, account: String) {
+        remove(service: service, account: account)
         let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: Data(token.utf8),
+            kSecValueData as String: Data(value.utf8),
         ]
         SecItemAdd(item as CFDictionary, nil)
     }
 
-    private func readToken() -> String? {
+    static func get(service: String, account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
@@ -444,11 +505,11 @@ final class BackgroundHealthSync {
         return String(data: data, encoding: .utf8)
     }
 
-    private func deleteToken() {
+    static func remove(service: String, account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
     }
