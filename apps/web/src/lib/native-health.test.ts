@@ -53,6 +53,7 @@ import {
   getSelectedWatchBrand,
   getStoredSyncToken,
   openExternalUrl,
+  resolveNativePublicAppOrigin,
   resolveSafeExternalUrl,
   saveStoredSyncToken,
   setLastNativeSyncAt,
@@ -77,7 +78,7 @@ describe("native platform helpers, UID-scoped prefs & webview bypass", () => {
   });
 
   it("handles API/public origins, safe external URLs, and Browser.open across web and native", async () => {
-    expect(DEFAULT_PUBLIC_APP_ORIGIN).toBe("https://app.fantasyfitness.club");
+    expect(DEFAULT_PUBLIC_APP_ORIGIN).toBe("https://app.playscrimmage.com");
     expect(getApiBaseUrl()).toBe("");
     expect(getPublicAppOrigin()).toBe(DEFAULT_PUBLIC_APP_ORIGIN);
     expect(getNativeDeviceSyncLabel("web")).toBe("Web Watch Sync");
@@ -105,6 +106,21 @@ describe("native platform helpers, UID-scoped prefs & webview bypass", () => {
     });
     await expect(openExternalUrl("http://insecure.example.com")).rejects.toThrow(
       "Blocked unsafe external URL.",
+    );
+  });
+
+  it("a staging native build that only sets VITE_API_BASE_URL shares staging invite links", () => {
+    expect(resolveNativePublicAppOrigin(undefined, "https://app.fantasyfitness.club")).toBe(
+      "https://app.fantasyfitness.club",
+    );
+    expect(
+      resolveNativePublicAppOrigin("https://app.example.test", "https://app.fantasyfitness.club"),
+    ).toBe("https://app.example.test");
+    expect(resolveNativePublicAppOrigin("http://insecure.test", undefined)).toBe(
+      DEFAULT_PUBLIC_APP_ORIGIN,
+    );
+    expect(resolveNativePublicAppOrigin(undefined, undefined)).toBe(
+      "https://app.playscrimmage.com",
     );
   });
 

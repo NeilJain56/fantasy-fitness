@@ -160,6 +160,6 @@ describe("matchup 9:16 share card payload and summary", () => {
       getName: (uid) => names[uid] ?? uid,
     });
     expect(buildShareSummaryText(tiedPayload)).toContain("All squared up");
-    expect(SHARE_CARD_FOOTER_TEXT).toBe("fantasyfitness.club · Weekly Wearable Fantasy League");
+    expect(SHARE_CARD_FOOTER_TEXT).toBe("playscrimmage.com · Weekly Wearable Fitness League");
   });
 });

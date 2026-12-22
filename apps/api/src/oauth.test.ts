@@ -57,7 +57,7 @@ describe("Retired Wearable OAuth API", () => {
     const { baseUrl } = await startOAuthServer({
       env: {
         PUBLIC_APPLE_SHORTCUT_URL: "https://www.icloud.com/shortcuts/abc123DEF456",
-        PUBLIC_BASE_URL: "https://app.fantasyfitness.club",
+        PUBLIC_BASE_URL: "https://app.playscrimmage.com",
         OAUTH_TOKEN_ENCRYPTION_KEY: TEST_HEX_KEY,
         STRAVA_CLIENT_ID: "strava-cid",
         STRAVA_CLIENT_SECRET: "strava-csec",
@@ -80,7 +80,7 @@ describe("Retired Wearable OAuth API", () => {
   it("retires OAuth start, exchange, and sync with 410 OAUTH_PROVIDER_RETIRED while keeping GET connections and DELETE cleanup active", async () => {
     const { baseUrl, store } = await startOAuthServer({
       env: {
-        PUBLIC_BASE_URL: "https://app.fantasyfitness.club",
+        PUBLIC_BASE_URL: "https://app.playscrimmage.com",
         OAUTH_TOKEN_ENCRYPTION_KEY: TEST_HEX_KEY,
         STRAVA_CLIENT_ID: "strava-cid",
         STRAVA_CLIENT_SECRET: "strava-csec",

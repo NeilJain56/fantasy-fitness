@@ -281,7 +281,7 @@ describe("Ally sub-tab: only the weekly Ally pick", () => {
   it("is view-only on the web viewer: choices disabled, mobile app pointer", () => {
     const html = renderAlly({ readOnlyViewer: true });
     const text = stripTags(html);
-    expect(text).toContain("Pick your ally metric in the Fantasy Fitness mobile app.");
+    expect(text).toContain("Pick your ally metric in the Scrimmage mobile app.");
     expect(html.match(/type="radio"[^>]*disabled/g)?.length ?? 0).toBeGreaterThan(0);
   });
 

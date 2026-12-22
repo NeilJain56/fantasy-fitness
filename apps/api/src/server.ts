@@ -4,10 +4,15 @@ import { dirname, extname, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_SCORING_RULESET } from "@fantasy-fitness/scoring-engine";
 import type { AuthVerifier } from "./auth.js";
+import {
+  type CanonicalHosts,
+  DEFAULT_CANONICAL_HOSTS,
+  resolveCanonicalHosts,
+} from "./canonical-hosts.js";
 import { type FirebaseAppConfig, loadFirebaseAppConfig } from "./firebase-config.js";
 import { FirebaseAuthVerifier, FirestoreAppStore } from "./firebase-store.js";
 import { HttpError, sendJson } from "./http.js";
-import { SUPPORT_HTML, TERMS_HTML } from "./legal-pages.js";
+import { renderSupportHtml, renderTermsHtml } from "./legal-pages.js";
 import { InMemoryAppStore } from "./memory-store.js";
 import { handleIngestRoutes } from "./routes/ingest.js";
 import { handleLeagueRoutes } from "./routes/leagues.js";
@@ -332,16 +337,19 @@ function sanitizeOptionalHttpsUrl(
   }
 }
 
-export const CANONICAL_SITE_HOST = "fantasyfitness.club";
-export const CANONICAL_WWW_HOST = "www.fantasyfitness.club";
-export const CANONICAL_APP_HOST = "app.fantasyfitness.club";
-export const CANONICAL_API_HOST = "api.fantasyfitness.club";
+/**
+ * Default (prod) canonical hosts. At runtime the server derives its hosts from
+ * the `CANONICAL_SITE_DOMAIN` env var via resolveCanonicalHosts(); these are the
+ * values used when that var is unset or invalid.
+ */
+export const CANONICAL_SITE_HOST = DEFAULT_CANONICAL_HOSTS.site;
+export const CANONICAL_WWW_HOST = DEFAULT_CANONICAL_HOSTS.www;
+export const CANONICAL_APP_HOST = DEFAULT_CANONICAL_HOSTS.app;
+export const CANONICAL_API_HOST = DEFAULT_CANONICAL_HOSTS.api;
+export { resolveCanonicalHosts };
+
 const BASE_NATIVE_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
-const CANONICAL_HTTPS_ORIGINS = [
-  `https://${CANONICAL_SITE_HOST}`,
-  `https://${CANONICAL_APP_HOST}`,
-  "https://fantasy-fitness.cloud.run",
-];
+const LEGACY_HTTPS_ORIGINS = ["https://fantasy-fitness.cloud.run"];
 const DEV_VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
 const VALID_HOST_HEADER_REGEX = /^[a-z0-9.-]+(?::\d+)?$/i;
 
@@ -382,8 +390,13 @@ function normalizeAllowedOrigin(raw: string, allowHttp: boolean): string | null 
   }
 }
 
-function buildAllowedCorsOrigins(env: NodeJS.ProcessEnv): Set<string> {
-  const allowed = new Set<string>([...BASE_NATIVE_ORIGINS, ...CANONICAL_HTTPS_ORIGINS]);
+function buildAllowedCorsOrigins(env: NodeJS.ProcessEnv, hosts: CanonicalHosts): Set<string> {
+  const allowed = new Set<string>([
+    ...BASE_NATIVE_ORIGINS,
+    hosts.siteOrigin,
+    hosts.appOrigin,
+    ...LEGACY_HTTPS_ORIGINS,
+  ]);
   const allowHttp = !env.K_SERVICE;
   if (allowHttp) {
     for (const devOrigin of DEV_VITE_ORIGINS) {
@@ -403,34 +416,37 @@ function buildAllowedCorsOrigins(env: NodeJS.ProcessEnv): Set<string> {
   return allowed;
 }
 
-const FRONTSITE_FALLBACK_HTML = `<!doctype html>
+function renderFrontsiteFallbackHtml(hosts: CanonicalHosts): string {
+  return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" href="data:," />
-    <title>Fantasy Fitness — Private Head-to-Head Wearable Leagues</title>
+    <title>Scrimmage — Private Head-to-Head Wearable Leagues</title>
   </head>
   <body style="margin:0;background:#edeff2;color:#121417;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">
     <header style="background:#121316;color:#fff;padding:14px 20px;border-top:3px solid #cc0000">
-      <strong style="letter-spacing:0.06em;text-transform:uppercase">Fantasy Fitness</strong>
+      <strong style="letter-spacing:0.06em;text-transform:uppercase">Scrimmage</strong>
     </header>
     <main style="max-width:680px;margin:32px auto;padding:28px;background:#fff;border:1px solid #d5d9e0;border-radius:6px">
       <h1 style="margin:0 0 12px">Real Workouts. Official Fantasy Matchups.</h1>
       <p style="margin:0 0 20px;color:#4b5563">Download the iOS or Android app to link Apple Watch, Garmin, Pixel Watch, or WHOOP via Apple Health and Google Health Connect, then play on mobile or view live matchups on the Web Scoreboard.</p>
-      <p style="margin:0"><a href="https://app.fantasyfitness.club" style="display:inline-block;padding:10px 18px;background:#0052a5;color:#fff;border-radius:4px;text-decoration:none;font-weight:700">Open Web Scoreboard</a></p>
-      <p style="margin:18px 0 0;font-size:13px"><a href="https://fantasyfitness.club/privacy" style="color:#0052a5">Privacy Policy</a></p>
+      <p style="margin:0"><a href="${hosts.appOrigin}" style="display:inline-block;padding:10px 18px;background:#0052a5;color:#fff;border-radius:4px;text-decoration:none;font-weight:700">Open Web Scoreboard</a></p>
+      <p style="margin:18px 0 0;font-size:13px"><a href="${hosts.siteOrigin}/privacy" style="color:#0052a5">Privacy Policy</a></p>
     </main>
   </body>
 </html>`;
+}
 
-const PRIVACY_HTML = `<!doctype html>
+function renderPrivacyHtml(hosts: CanonicalHosts): string {
+  return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" href="data:," />
-    <title>Privacy Policy — Fantasy Fitness</title>
+    <title>Privacy Policy — Scrimmage</title>
     <style>
       :root { color-scheme: light; }
       body {
@@ -465,31 +481,32 @@ const PRIVACY_HTML = `<!doctype html>
     </style>
   </head>
   <body>
-    <header><strong>Fantasy Fitness</strong></header>
+    <header><strong>Scrimmage</strong></header>
     <main>
       <h1>Privacy Policy &amp; Health Data Limited Use</h1>
-      <p class="meta">Effective date: December 18, 2026 &middot; Applies to the Fantasy Fitness web app, iOS app (Apple HealthKit), and Android app (Google Health Connect).</p>
-      <p>Fantasy Fitness helps private friend leagues compete fairly in weekly head-to-head fitness matchups using metrics synced from your wearable (Apple Watch, Garmin, Pixel Watch, and WHOOP) via Apple Health and Google Health Connect.</p>
+      <p class="meta">Effective date: December 18, 2026 &middot; Applies to the Scrimmage web app, iOS app (Apple HealthKit), and Android app (Google Health Connect).</p>
+      <p>Scrimmage helps private friend leagues compete fairly in weekly head-to-head fitness matchups using metrics synced from your wearable (Apple Watch, Garmin, Pixel Watch, and WHOOP) via Apple Health and Google Health Connect.</p>
       <h2>Health &amp; Fitness Data We Read</h2>
       <ul>
         <li><strong>Daily steps, sleep duration (asleep stages only), active/exercise minutes, and workout sessions</strong> to compute weekly matchup scores.</li>
         <li><strong>Heart-rate samples during workouts or daily readings</strong> solely to compute capped Zone 2 aerobic minutes.</li>
-        <li><strong>Optional resting heart rate and VO2 Max</strong> solely to calculate personal cardio trend bonuses.</li>
+        <li><strong>Optional resting heart rate</strong> solely to calculate personal cardio trend bonuses.</li>
         <li>We <strong>do not</strong> request write access to Apple HealthKit or Google Health Connect.</li>
       </ul>
       <h2>Apple HealthKit Commitment</h2>
-      <p>Data read from Apple HealthKit is used exclusively to power your Fantasy Fitness scores inside leagues you choose to join. We never use HealthKit data for advertising, marketing, or analytics profiling, and we never sell or transfer HealthKit data to third-party data brokers.</p>
+      <p>Data read from Apple HealthKit is used exclusively to power your Scrimmage scores inside leagues you choose to join. We never use HealthKit data for advertising, marketing, or analytics profiling, and we never sell or transfer HealthKit data to third-party data brokers.</p>
       <h2>Google Health Connect Limited Use</h2>
-      <p>Fantasy Fitness's use and transfer of information received from Health Connect adheres to the Health Connect Permissions policy, including the Limited Use requirements. Health Connect data is used strictly to provide user-facing fantasy league scoring, weekly matchup breakdowns, and optional Ally Flex metric picks that you explicitly join.</p>
+      <p>Scrimmage's use and transfer of information received from Health Connect adheres to the Health Connect Permissions policy, including the Limited Use requirements. Health Connect data is used strictly to provide user-facing fantasy league scoring, weekly matchup breakdowns, and optional Ally Flex metric picks that you explicitly join.</p>
       <h2>What League Members Can See</h2>
       <p>Only members inside your private league can see your weekly category totals and matchup score. Raw minute-by-minute heart-rate samples remain on your device and are never uploaded to our servers; only aggregated daily totals and summarized workout durations are synced.</p>
       <h2>Data Retention &amp; Permanent Deletion</h2>
-      <p>Your synced health metrics and workout summaries are retained only while your account is active, until you delete them. You can revoke watch access at any time in Apple Health (iOS Settings &rarr; Privacy &amp; Security &rarr; Health) or Google Health Connect settings. To permanently erase all stored metrics, workouts, sync tokens, and OAuth connections from our servers, use the <strong>Delete All My Health Data</strong> action inside the <strong>Privacy &amp; Data Control</strong> modal (or send an authenticated <code>DELETE /api/me/data</code> request).</p>
-      <h2>Back to Fantasy Fitness</h2>
-      <p><a href="https://app.fantasyfitness.club">Open Fantasy Fitness App &rarr;</a> &middot; <a href="https://fantasyfitness.club">fantasyfitness.club</a></p>
+      <p>Your synced health metrics and workout summaries are retained only while your account is active, until you delete them. You can revoke watch access at any time in Apple Health (iOS Settings &rarr; Privacy &amp; Security &rarr; Health) or Google Health Connect settings. To permanently erase all stored metrics, workouts, and sync tokens from our servers, use the <strong>Delete All My Health Data</strong> action inside the <strong>Privacy &amp; Data Control</strong> modal (or send an authenticated <code>DELETE /api/me/data</code> request).</p>
+      <h2>Back to Scrimmage</h2>
+      <p><a href="${hosts.appOrigin}">Open Scrimmage App &rarr;</a> &middot; <a href="${hosts.siteOrigin}">${hosts.site}</a></p>
     </main>
   </body>
 </html>`;
+}
 
 export function resolveServerListenConfig(env: NodeJS.ProcessEnv): ServerListenConfig {
   const rawPort = env.PORT;
@@ -517,7 +534,12 @@ export function createAppServer(options: AppServerOptions = {}): Server {
   const staticDir = options.staticDir ?? null;
   const marketingStaticDir = options.marketingStaticDir ?? null;
   const serverEnv = options.env ?? process.env;
-  const allowedCorsOrigins = buildAllowedCorsOrigins(serverEnv);
+  const canonicalHosts = resolveCanonicalHosts(serverEnv);
+  const allowedCorsOrigins = buildAllowedCorsOrigins(serverEnv, canonicalHosts);
+  const privacyHtml = renderPrivacyHtml(canonicalHosts);
+  const termsHtml = renderTermsHtml(canonicalHosts);
+  const supportHtml = renderSupportHtml(canonicalHosts);
+  const frontsiteFallbackHtml = renderFrontsiteFallbackHtml(canonicalHosts);
 
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
@@ -561,14 +583,14 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       const requestHost = resolveRequestHost(req);
 
       if (
-        requestHost === CANONICAL_WWW_HOST &&
+        requestHost === canonicalHosts.www &&
         (method === "GET" || method === "HEAD") &&
         pathname !== "/healthz" &&
         pathname !== "/api/health"
       ) {
         const safePath = pathname.replace(/^\/+/, "/");
         res.writeHead(301, {
-          location: `https://${CANONICAL_SITE_HOST}${safePath}${parsedUrl.search}`,
+          location: `${canonicalHosts.siteOrigin}${safePath}${parsedUrl.search}`,
           "cache-control": parsedUrl.search ? "no-store" : "public, max-age=3600",
         });
         res.end();
@@ -576,17 +598,17 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       }
 
       if ((method === "GET" || method === "HEAD") && pathname === "/privacy") {
-        sendHtmlDocument(res, method, PRIVACY_HTML, "public, max-age=300");
+        sendHtmlDocument(res, method, privacyHtml, "public, max-age=300");
         return;
       }
 
       if ((method === "GET" || method === "HEAD") && pathname === "/terms") {
-        sendHtmlDocument(res, method, TERMS_HTML, "public, max-age=300");
+        sendHtmlDocument(res, method, termsHtml, "public, max-age=300");
         return;
       }
 
       if ((method === "GET" || method === "HEAD") && pathname === "/support") {
-        sendHtmlDocument(res, method, SUPPORT_HTML, "public, max-age=300");
+        sendHtmlDocument(res, method, supportHtml, "public, max-age=300");
         return;
       }
 
@@ -652,8 +674,8 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           urls: {
             appUrl:
               sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_APP_URL, { originOnly: true }) ??
-              `https://${CANONICAL_APP_HOST}`,
-            siteUrl: `https://${CANONICAL_SITE_HOST}`,
+              canonicalHosts.appOrigin,
+            siteUrl: canonicalHosts.siteOrigin,
           },
           features: {
             appleWatchShortcuts: false,
@@ -707,13 +729,13 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
-      if (requestHost === CANONICAL_API_HOST) {
+      if (requestHost === canonicalHosts.api) {
         if ((method === "GET" || method === "HEAD") && pathname === "/") {
           sendJsonOrHead(res, method, 200, {
             ok: true,
             service: "fantasy-fitness-api",
-            appUrl: `https://${CANONICAL_APP_HOST}`,
-            siteUrl: `https://${CANONICAL_SITE_HOST}`,
+            appUrl: canonicalHosts.appOrigin,
+            siteUrl: canonicalHosts.siteOrigin,
             health: "/api/health",
             healthz: "/healthz",
           });
@@ -734,7 +756,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       if ((method === "GET" || method === "HEAD") && pathname === "/app-config.js") {
         const appBaseUrl =
           sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_APP_URL, { originOnly: true }) ??
-          `https://${CANONICAL_APP_HOST}`;
+          canonicalHosts.appOrigin;
         const iosAppUrl = sanitizeOptionalHttpsUrl(
           serverEnv.PUBLIC_IOS_APP_URL ?? serverEnv.IOS_APP_URL,
         );
@@ -762,12 +784,12 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
-      if (requestHost === CANONICAL_SITE_HOST) {
+      if (requestHost === canonicalHosts.site) {
         if ((method === "GET" || method === "HEAD") && pathname === "/") {
           if (parsedUrl.searchParams.has("join")) {
             const joinCode = parsedUrl.searchParams.get("join") ?? "";
             res.writeHead(302, {
-              location: `https://${CANONICAL_APP_HOST}/?join=${encodeURIComponent(joinCode)}`,
+              location: `${canonicalHosts.appOrigin}/?join=${encodeURIComponent(joinCode)}`,
               "cache-control": "no-store",
             });
             res.end();
@@ -776,7 +798,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           if (tryServeMarketingIndexFile(res, method, marketingStaticDir)) {
             return;
           }
-          sendHtmlDocument(res, method, FRONTSITE_FALLBACK_HTML, "no-cache");
+          sendHtmlDocument(res, method, frontsiteFallbackHtml, "no-cache");
           return;
         }
         if ((method === "GET" || method === "HEAD") && pathname === "/favicon.ico") {
@@ -812,7 +834,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         if (tryServeMarketingIndexFile(res, method, marketingStaticDir)) {
           return;
         }
-        sendHtmlDocument(res, method, FRONTSITE_FALLBACK_HTML, "no-cache");
+        sendHtmlDocument(res, method, frontsiteFallbackHtml, "no-cache");
         return;
       }
 
@@ -866,6 +888,6 @@ if (isEntrypoint) {
   });
   server.listen(port, host, () => {
     const displayHost = host === "127.0.0.1" ? "localhost" : host;
-    console.log(`Fantasy Fitness API listening on http://${displayHost}:${port}`);
+    console.log(`Scrimmage API listening on http://${displayHost}:${port}`);
   });
 }

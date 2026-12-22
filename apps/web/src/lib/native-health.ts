@@ -253,7 +253,7 @@ export async function checkNativeHealthAvailability(
       available: false,
       platform,
       source: null,
-      reason: "Install the Fantasy Fitness iOS or Android app to sync directly from your watch.",
+      reason: "Install the Scrimmage iOS or Android app to sync directly from your watch.",
     };
   }
   try {
@@ -283,7 +283,7 @@ export async function requestNativeHealthPermissions(
   if (!deps.isNative()) {
     return { granted: false, deniedScopes: [...scopes], openSettingsAvailable: false };
   }
-  // Strictly read-only scopes — Fantasy Fitness never requests write access
+  // Strictly read-only scopes — Scrimmage never requests write access
   const status = await deps.healthPlugin.requestAuthorization({
     read: scopes,
   });

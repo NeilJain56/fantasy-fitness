@@ -1,5 +1,5 @@
 /**
- * Deterministic full-season simulation of Fantasy Fitness across watch brands.
+ * Deterministic full-season simulation of Scrimmage across watch brands.
  *
  * Each simulated person has one underlying "true" week (steps walked, sleep, workouts done, resting
  * HR). A watch lens then turns that truth into what the watch actually delivers through Apple Health

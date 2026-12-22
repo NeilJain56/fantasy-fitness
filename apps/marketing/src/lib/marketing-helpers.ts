@@ -13,7 +13,7 @@ import {
   scoreWeeklyZone2,
 } from "@fantasy-fitness/scoring-engine";
 
-export const DEFAULT_APP_BASE_URL = "https://app.fantasyfitness.club";
+export const DEFAULT_APP_BASE_URL = "https://app.playscrimmage.com";
 
 const ZERO_WIDTH_REGEX = /[\u200B-\u200D\u2060\uFEFF]/g;
 const URL_CANDIDATE_REGEX = /https?:\/\/[^\s<>"']+/gi;

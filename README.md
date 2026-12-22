@@ -1,6 +1,6 @@
-# Fantasy Fitness
+# Scrimmage
 
-A weekly-matchup fantasy sports league scored by real workouts.
+A weekly-matchup fantasy sports league scored by real workouts. Prod lives at [playscrimmage.com](https://playscrimmage.com) (app at `app.playscrimmage.com`); internal staging runs on `fantasyfitness.club`. The product was formerly called Fantasy Fitness, which survives only in internal identifiers (`club.fantasyfitness.app`, `@fantasy-fitness/*`, Cloud Run services, Firestore databases).
 
 This repository is organized in two parts:
 1. **Prompt-First Antigravity Dev Lifecycle** ([`.agents/plugins/dev-lifecycle/`](./.agents/plugins/dev-lifecycle/plugin.json)): Native Antigravity rules, skills, and specialized AI teams (`product-architect`, `design-director`, `dev-engineer`, `qa-tester`, `code-reviewer`, `metrics-analyst`) that take ideas through Think Tank deliberation, Broadcast Design blueprints/audits, Stacked PRs, fail-if-broken tests, 3/4-lens review, native CI, and automatic merge.
@@ -10,7 +10,7 @@ This repository is organized in two parts:
    - [`apps/api`](./apps/api/package.json): Cloud Run Node 26 HTTP API
    - [`apps/web`](./apps/web/package.json): ESPN-inspired mobile-first PWA
    - [`apps/mobile`](./apps/mobile/package.json): Capacitor 9 iOS & Android companion shell (beta)
-   - [`apps/marketing`](./apps/marketing/package.json): Zero-runtime-dependency broadcast marketing front-site (live on Cloud Run as `fantasy-fitness-site` at [`https://get-fantasy-fitness.cloud.run`](https://get-fantasy-fitness.cloud.run), pointing to `https://fantasy-fitness.cloud.run`; `join-fantasy-fitness.cloud.run` was rejected because `join` is prohibited in `.cloud.run` subdomains; switchable later via `APP_BASE_URL=https://app.fantasyfitness.club` with zero rebuild)
+   - [`apps/marketing`](./apps/marketing/package.json): Zero-runtime-dependency broadcast marketing front-site (live on Cloud Run as `fantasy-fitness-site` at [`https://get-fantasy-fitness.cloud.run`](https://get-fantasy-fitness.cloud.run), pointing to `https://fantasy-fitness.cloud.run`; `join-fantasy-fitness.cloud.run` was rejected because `join` is prohibited in `.cloud.run` subdomains; switchable via `APP_BASE_URL` with zero rebuild; defaults to `https://app.playscrimmage.com`)
 
 ## Living Documentation
 

@@ -925,8 +925,8 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       authEnabled: false,
       firebase: null,
       urls: {
-        appUrl: "https://app.fantasyfitness.club",
-        siteUrl: "https://fantasyfitness.club",
+        appUrl: "https://app.playscrimmage.com",
+        siteUrl: "https://playscrimmage.com",
       },
       features: {
         appleWatchShortcuts: false,
@@ -949,8 +949,8 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       authEnabled: true,
       firebase: cfg.publicConfig,
       urls: {
-        appUrl: "https://app.fantasyfitness.club",
-        siteUrl: "https://fantasyfitness.club",
+        appUrl: "https://app.playscrimmage.com",
+        siteUrl: "https://playscrimmage.com",
       },
       features: {
         appleWatchShortcuts: false,
@@ -3501,7 +3501,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     const preview = await post("/api/leagues/invites/preview", null, { inviteCode: loose });
     await expect(preview.json()).resolves.toMatchObject({ valid: true, leagueName: "Share Club" });
     expect((await post("/api/leagues/join", "tok-bob", { inviteCode: loose })).status).toBe(200);
-    const link = `https://app.fantasyfitness.club/?join=${encodeURIComponent(shared.inviteCode)}`;
+    const link = `https://app.playscrimmage.com/?join=${encodeURIComponent(shared.inviteCode)}`;
     expect((await post("/api/leagues/join", "tok-carol", { inviteCode: link })).status).toBe(200);
 
     const bobRead = await post(sharePath, "tok-bob");

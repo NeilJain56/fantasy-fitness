@@ -28,7 +28,7 @@ describe("WatchSyncDetails diagnostics", () => {
     const hint = getEmptyTypeHint("apple_healthkit", "garmin");
     expect(hint).toContain("Garmin Connect");
     expect(hint).toContain("Data Sources & Access");
-    expect(hint).toContain("Data Access & Devices → Fantasy Fitness");
+    expect(hint).toContain("Data Access & Devices → Scrimmage");
     expect(getEmptyTypeHint("health_connect", "garmin")).toContain("Health Connect");
   });
 

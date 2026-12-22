@@ -163,7 +163,7 @@ describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", 
     expect(webText).toContain("WEB SCOREBOARD");
     expect(webText).toContain("ff_inv_web123");
     expect(webText).toContain("Copy Invite Code");
-    expect(webText).toContain("New to Fantasy Fitness? Get the mobile app");
+    expect(webText).toContain("New to Scrimmage? Get the mobile app");
     expect(webText).toContain("Mobile beta links are shared with your league invite.");
 
     const nativeHtml = renderToStaticMarkup(
@@ -312,9 +312,9 @@ describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", 
     expect(settingsText).toContain("Noisy Manager");
     expect(settingsText).toContain("Unmute");
     expect(settingsText).toContain("Delete Account");
-    expect(settingsHtml).toContain("https://fantasyfitness.club/support");
-    expect(settingsHtml).toContain("https://fantasyfitness.club/privacy");
-    expect(settingsHtml).toContain("https://fantasyfitness.club/terms");
+    expect(settingsHtml).toContain("https://playscrimmage.com/support");
+    expect(settingsHtml).toContain("https://playscrimmage.com/privacy");
+    expect(settingsHtml).toContain("https://playscrimmage.com/terms");
 
     const emptySettingsHtml = renderToStaticMarkup(
       createElement(SettingsView, {

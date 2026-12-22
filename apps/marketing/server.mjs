@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const DEFAULT_APP_BASE_URL = "https://app.fantasyfitness.club";
+const DEFAULT_APP_BASE_URL = "https://app.playscrimmage.com";
 
 const BASE_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -468,6 +468,6 @@ if (isEntrypoint) {
   const server = createMarketingServer({ staticDir, env: process.env });
   server.listen(port, host, () => {
     const displayHost = host === "127.0.0.1" ? "localhost" : host;
-    console.log(`Fantasy Fitness marketing site listening on http://${displayHost}:${port}`);
+    console.log(`Scrimmage marketing site listening on http://${displayHost}:${port}`);
   });
 }

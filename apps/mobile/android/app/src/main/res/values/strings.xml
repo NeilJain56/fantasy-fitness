@@ -1,8 +1,8 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Fantasy Fitness</string>
-    <string name="title_activity_main">Fantasy Fitness</string>
+    <string name="app_name">Scrimmage</string>
+    <string name="title_activity_main">Scrimmage</string>
     <string name="package_name">club.fantasyfitness.app</string>
     <string name="custom_url_scheme">club.fantasyfitness.app</string>
-    <string name="health_connect_privacy_policy_url">https://fantasyfitness.club/privacy</string>
+    <string name="health_connect_privacy_policy_url">https://playscrimmage.com/privacy</string>
 </resources>

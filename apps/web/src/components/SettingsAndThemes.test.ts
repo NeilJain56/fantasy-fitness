@@ -278,7 +278,7 @@ describe("Settings: notifications", () => {
     expect(text).toContain("Ally pick reminder");
     expect(text).toContain("Weekly result");
     expect(text).toContain("Sync problem");
-    expect(text).toContain("Notifications are delivered to the Fantasy Fitness phone app.");
+    expect(text).toContain("Notifications are delivered to the Scrimmage phone app.");
     expect(switches[0]).toContain('id="notify-allyReminder"');
     expect(switches[0]).toContain("checked");
     expect(switches[1]).toContain('id="notify-weeklyResult"');
@@ -300,7 +300,7 @@ describe("Settings: notifications", () => {
       renderSettings({ notificationsVariant: "web-viewer" }),
       "Notifications",
     );
-    expect(stripTags(html)).toContain("Manage notifications in the Fantasy Fitness phone app.");
+    expect(stripTags(html)).toContain("Manage notifications in the Scrimmage phone app.");
     expect(html).not.toContain('role="switch"');
     expect(html).toContain("mobile-app-callout");
   });
@@ -338,18 +338,18 @@ describe("Settings: appearance and help", () => {
     expect(text).toContain("Contact support");
     expect(text).toContain("Report a problem");
     expect(text).toMatch(/App version \S+/);
-    expect(html.match(/href="https:\/\/fantasyfitness\.club\/support"/g)).toHaveLength(2);
-    expect(html).toContain('href="mailto:support@fantasyfitness.club"');
+    expect(html.match(/href="https:\/\/playscrimmage\.com\/support"/g)).toHaveLength(2);
+    expect(html).toContain('href="mailto:support@playscrimmage.com"');
     expect(html).toContain(
-      'href="mailto:support@fantasyfitness.club?subject=Problem%20report&amp;body=App%20version',
+      'href="mailto:support@playscrimmage.com?subject=Problem%20report&amp;body=App%20version',
     );
   });
 
   it("problem reports carry only the app version and platform", () => {
     const href = buildProblemReportHref("1.2.3", "android");
-    expect(
-      href.startsWith("mailto:support@fantasyfitness.club?subject=Problem%20report&body="),
-    ).toBe(true);
+    expect(href.startsWith("mailto:support@playscrimmage.com?subject=Problem%20report&body=")).toBe(
+      true,
+    );
     const body = decodeURIComponent(href.split("&body=")[1] ?? "");
     expect(body).toBe("App version: 1.2.3\nPlatform: android\n\nWhat happened?\n");
   });

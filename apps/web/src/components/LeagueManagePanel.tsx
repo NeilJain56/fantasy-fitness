@@ -197,7 +197,7 @@ export function LeagueManagePanel({
     if (!shareInvite) return;
     const outcome = await shareLink({
       title: `Join ${league.name}`,
-      text: `Join my Fantasy Fitness league "${league.name}". Invite code: ${shareInvite.inviteCode}`,
+      text: `Join my Scrimmage league "${league.name}". Invite code: ${shareInvite.inviteCode}`,
       url: inviteUrl,
     });
     if (outcome === "copied") flashInviteNotice("Link copied");

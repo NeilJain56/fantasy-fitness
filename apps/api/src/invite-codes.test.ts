@@ -12,9 +12,7 @@ describe("invite codes", () => {
     expect(formatShareCode("K7QX2MXP")).toBe("K7QX-2MXP");
     expect(normalizeInviteInput(" k7qx-2mxp ")).toBe("K7QX2MXP");
     expect(normalizeInviteInput("k7qx 2mxp")).toBe("K7QX2MXP");
-    expect(normalizeInviteInput("https://app.fantasyfitness.club/?join=K7QX-2MXP")).toBe(
-      "K7QX2MXP",
-    );
+    expect(normalizeInviteInput("https://app.playscrimmage.com/?join=K7QX-2MXP")).toBe("K7QX2MXP");
     expect(normalizeInviteInput("Join my league: https://x.test/?tab=leagues&join=k7qx2mxp")).toBe(
       "K7QX2MXP",
     );

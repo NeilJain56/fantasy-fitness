@@ -234,7 +234,7 @@ export function AllyPickView({
 
               <p className="small muted ally-status" role="status">
                 {readOnlyViewer
-                  ? "Pick your ally metric in the Fantasy Fitness mobile app."
+                  ? "Pick your ally metric in the Scrimmage mobile app."
                   : isPickWeekLocked
                     ? "This week's pick is locked."
                     : savingMetric

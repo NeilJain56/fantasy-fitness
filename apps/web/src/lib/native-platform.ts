@@ -17,7 +17,7 @@ function isWatchBrandId(value: string | null | undefined): value is WatchBrandId
   return typeof value === "string" && (VALID_WATCH_BRANDS as readonly string[]).includes(value);
 }
 
-export const DEFAULT_PUBLIC_APP_ORIGIN = "https://app.fantasyfitness.club";
+export const DEFAULT_PUBLIC_APP_ORIGIN = "https://app.playscrimmage.com";
 
 const PREF_SYNC_TOKEN_KEY = "ff_native_sync_token_v1";
 const PREF_SYNC_TOKEN_UID_KEY = "ff_native_sync_uid_v1";
@@ -79,9 +79,31 @@ export function getApiBaseUrl(): string {
   return sanitizeHttpsOrigin(readViteEnv("VITE_API_BASE_URL")) ?? DEFAULT_PUBLIC_APP_ORIGIN;
 }
 
+/** Native-build share origin: VITE_PUBLIC_APP_ORIGIN, else VITE_API_BASE_URL, else prod. */
+export function resolveNativePublicAppOrigin(
+  publicAppOrigin: string | undefined,
+  apiBaseUrl: string | undefined,
+): string {
+  return (
+    sanitizeHttpsOrigin(publicAppOrigin) ??
+    sanitizeHttpsOrigin(apiBaseUrl) ??
+    DEFAULT_PUBLIC_APP_ORIGIN
+  );
+}
+
+/**
+ * Origin used for shareable links (invite URLs). On native builds this is
+ * VITE_PUBLIC_APP_ORIGIN, else VITE_API_BASE_URL (the API and web app share an
+ * origin), else prod. A staging build that only sets
+ * VITE_API_BASE_URL=https://app.fantasyfitness.club therefore shares staging
+ * invite links rather than prod ones. On the web it is the page's own origin.
+ */
 export function getPublicAppOrigin(): string {
   if (isNativeApp()) {
-    return sanitizeHttpsOrigin(readViteEnv("VITE_PUBLIC_APP_ORIGIN")) ?? DEFAULT_PUBLIC_APP_ORIGIN;
+    return resolveNativePublicAppOrigin(
+      readViteEnv("VITE_PUBLIC_APP_ORIGIN"),
+      readViteEnv("VITE_API_BASE_URL"),
+    );
   }
   if (typeof window !== "undefined" && window.location?.origin) {
     const origin = window.location.origin;
