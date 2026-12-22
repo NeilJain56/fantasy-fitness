@@ -3,12 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { fixtureDetail } from "../lib/test-league-fixture.js";
 import type { SyncVerificationStatus } from "../lib/types.js";
-import { DataPullCheckCard } from "./DataPullCheckCard.js";
 import { LeagueManagePanel } from "./LeagueManagePanel.js";
 import { LeaguesView } from "./LeaguesView.js";
 import { LoginView } from "./LoginView.js";
 import { SettingsView } from "./SettingsView.js";
 import { WatchConnectPanel } from "./WatchConnectPanel.js";
+import { WatchSyncDetails } from "./WatchSyncDetails.js";
 
 const BANNED_COPY = [
   "Fitbit",
@@ -77,7 +77,7 @@ const tokenOnlyNoDataStatus: SyncVerificationStatus = {
   verifiedAt: null,
 };
 
-describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts", () => {
+describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", () => {
   it("renders all 4 supported wearables and zero banned legacy copy in WatchConnectPanel", () => {
     const html = renderToStaticMarkup(
       createElement(WatchConnectPanel, {
@@ -99,29 +99,22 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     }
   });
 
-  it("renders DATA PULL VERIFIED receipt including WHOOP 0-step day and optional resting HR", () => {
+  it("renders the verified latest day including WHOOP 0-step day and optional resting HR", () => {
     const html = renderToStaticMarkup(
-      createElement(DataPullCheckCard, {
+      createElement(WatchSyncDetails, {
         timezone: "America/Los_Angeles",
         selectedBrand: "whoop",
         syncStatus: verifiedWhoopStatus,
-        onCheckDataPull: vi.fn(async () => undefined),
-        showContinueBar: true,
-        pendingJoinCode: "ff_inv_abc123",
-        onContinue: vi.fn(),
       }),
     );
     const text = stripTags(html);
 
-    expect(text).toContain("DATA PULL VERIFIED");
-    expect(text).toContain("Check Data Pull");
+    expect(text).toContain("DATA COMING IN");
+    expect(text).not.toContain("Check Data Pull");
     expect(text).toContain("Steps 0");
-    expect(text).toContain("5 watch day(s)");
-    expect(text).toContain("3 watch workout(s) synced");
     expect(text).toContain("Resting HR");
     expect(text).toContain("51 bpm");
     expect(text).toContain("7h 40m");
-    expect(text).toContain("Continue to League Invite");
     for (const banned of BANNED_COPY) {
       expect(text.toLowerCase()).not.toContain(banned.toLowerCase());
     }
@@ -129,12 +122,11 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
 
   it("renders 0 RECORDS FOUND troubleshooting tailored to the selected watch", () => {
     const html = renderToStaticMarkup(
-      createElement(DataPullCheckCard, {
+      createElement(WatchSyncDetails, {
         timezone: "America/Los_Angeles",
         selectedBrand: "garmin",
         syncStatus: tokenOnlyNoDataStatus,
         lastPullNoData: true,
-        onCheckDataPull: vi.fn(async () => undefined),
       }),
     );
     const text = stripTags(html);
@@ -142,7 +134,6 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     expect(text).toContain("0 RECORDS FOUND");
     expect(text).toContain("Garmin Connect");
     expect(text).toContain("Connected Apps");
-    expect(text).toContain("Check Data Pull");
   });
 
   it("renders Web LoginView with WEB SCOREBOARD badge, Copy Invite Code, and MobileAppCallout", () => {
@@ -214,7 +205,8 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     );
     expect(nativeHtml).toContain("watch-brand-card");
     expect(stripTags(nativeHtml)).toContain("Your watch");
-    expect(stripTags(nativeHtml)).toContain("Check Data Pull");
+    expect(stripTags(nativeHtml)).not.toContain("Check Data Pull");
+    expect(stripTags(nativeHtml)).toContain("DATA COMING IN");
 
     const webHtml = renderToStaticMarkup(
       createElement(SettingsView, {
@@ -235,7 +227,9 @@ describe("4-watch onboarding, DataPullCheckCard & Web Scoreboard SSR contracts",
     expect(webHtml).not.toContain("watch-brand-card");
     expect(webText).toContain("Connect your watch in the app");
     expect(webText).toContain("Apple Health (iOS)");
-    expect(webText).toContain("Check Data Pull");
+    expect(webText).not.toContain("Check Data Pull");
+    expect(webText).toContain("Refresh");
+    expect(webText).toContain("DATA COMING IN");
     expect(webText).toContain("Privacy & Data Control");
   });
 

@@ -67,6 +67,12 @@ export interface NormalizeNativeHealthOptions {
   zone2MaxBpm?: number | undefined;
   maxDaysPerBatch?: number | undefined;
   maxWorkoutsPerBatch?: number | undefined;
+  /**
+   * Drop days (and their workouts) before this local date. Background syncs read sleep from the
+   * evening before their window so the first day's sleep is complete, which would otherwise emit a
+   * partial earlier day that overwrites a good stored total.
+   */
+  fromLocalDate?: string | undefined;
 }
 
 export interface NativeHealthDayPayload {
@@ -114,10 +120,9 @@ const DEFAULT_MAX_WORKOUTS_PER_BATCH = 100;
 const SLEEP_CLUSTER_GAP_MS = 3 * 60 * 60 * 1000;
 // Garmin Connect writes heart rate to Apple Health / Health Connect at ~2-minute cadence (Apple Watch
 // records every few seconds during a workout). Inside a recorded workout a gap up to 150s is credited
-// in full so a Garmin run is not scored at half its Zone 2 time. Outside workouts stay strict.
+// in full so a Garmin run is not scored at half its Zone 2 time. Heart rate outside a recorded
+// workout earns no Zone 2.
 const WORKOUT_GAP_CAP_SEC = 150;
-const NON_WORKOUT_GAP_CAP_SEC = 60;
-const PER_SAMPLE_MAX_CREDIT_SEC = 60;
 const WORKOUT_OVERLAP_COLLAPSE_RATIO = 0.5;
 
 const ASLEEP_STAGES = new Set([
@@ -627,17 +632,17 @@ export function normalizeNativeHealthSamples(
     const dtSec = (next.ts - curr.ts) / 1000;
     if (dtSec <= 0) continue;
 
+    // Zone 2 counts inside recorded workouts only: every supported watch records workout heart rate,
+    // but all-day heart rate density varies too much by brand to score fairly.
     const matchingWorkouts = keptWorkouts.filter((w) => isTimestampInWorkout(curr.ts, w));
-    const maxGapSec = matchingWorkouts.length > 0 ? WORKOUT_GAP_CAP_SEC : NON_WORKOUT_GAP_CAP_SEC;
-    if (dtSec > maxGapSec) continue;
+    if (matchingWorkouts.length === 0 || dtSec > WORKOUT_GAP_CAP_SEC) continue;
 
     for (const w of matchingWorkouts) {
       w.hasHrSamples = true;
     }
 
     if (curr.bpm >= zone2MinBpm && curr.bpm <= zone2MaxBpm) {
-      const creditedSec =
-        matchingWorkouts.length > 0 ? dtSec : Math.min(dtSec, PER_SAMPLE_MAX_CREDIT_SEC);
+      const creditedSec = dtSec;
       const localDate = getShiftedLocalDateInTimeZone(
         new Date(curr.ts).toISOString(),
         timeZone,
@@ -682,16 +687,22 @@ export function normalizeNativeHealthSamples(
   }
 
   // 7. Build final days (omitting all-zero empty days so locked devices never wipe valid totals)
+  const fromLocalDate =
+    typeof options.fromLocalDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(options.fromLocalDate)
+      ? options.fromLocalDate
+      : undefined;
   let omittedEmptyDays = 0;
   const days: NativeHealthDayPayload[] = [];
   const sortedDates = [...dayMap.keys()].sort();
   for (const localDate of sortedDates) {
+    if (fromLocalDate !== undefined && localDate < fromLocalDate) continue;
     const acc = dayMap.get(localDate);
     if (!acc) continue;
     const steps = clamp(Math.round(acc.steps), 0, 250_000);
     const sleepMinutes = clamp(Math.round(acc.sleepMinutes), 0, 1440);
     const workoutMinutes = totalIntervalMinutes(acc.workoutIntervals);
-    const activeMinutes = clamp(Math.round(Math.max(acc.exerciseMinutes, workoutMinutes)), 0, 1440);
+    // Active minutes are recorded workout minutes (the same on every watch), not Apple's Exercise ring.
+    const activeMinutes = clamp(Math.round(workoutMinutes), 0, 1440);
     const zone2Minutes = clamp(
       Math.round(acc.hrZone2Sec / 60 + acc.explicitZone2FallbackMin),
       0,
@@ -740,7 +751,11 @@ export function normalizeNativeHealthSamples(
     });
   }
 
-  const workouts: NativeHealthWorkoutPayload[] = keptWorkouts.map((w) => {
+  const emittedWorkouts =
+    fromLocalDate === undefined
+      ? keptWorkouts
+      : keptWorkouts.filter((w) => w.localDate >= fromLocalDate);
+  const workouts: NativeHealthWorkoutPayload[] = emittedWorkouts.map((w) => {
     const derivedMin = Math.round(w.derivedZone2Sec / 60);
     const zone2Minutes = w.hasHrSamples
       ? clamp(derivedMin, 0, Math.min(1440, Math.ceil(w.durationSec / 60)))

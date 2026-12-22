@@ -243,8 +243,11 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(metrics.snapshots).toHaveLength(2); // 1 historical manual + 1 upserted watch row
     expect(metrics.workouts).toHaveLength(1);
     expect(metrics.breakdown.categories.steps).toBe(10);
-    expect(metrics.breakdown.categories.activeMinutes).toBe(13);
-    expect(metrics.breakdown.ownTotalPoints).toBe(32.5);
+    // Active minutes come from the recorded 30-minute workout (7.5) plus its +3 bonus; the snapshot's
+    // daily 40 active / 30 Zone 2 minutes are not scored on watch days.
+    expect(metrics.breakdown.categories.activeMinutes).toBe(10.5);
+    expect(metrics.breakdown.categories.zone2Minutes).toBe(0);
+    expect(metrics.breakdown.ownTotalPoints).toBe(25.5);
   });
 
   it("enforces watch-only ingestion: rejects manual/omitted/clearManualWorkoutDates with 403 MANUAL_LOGGING_DISABLED, non-watch token sources with 403 FORBIDDEN_SOURCE, and retired webhooks with 410 WEBHOOK_RETIRED", async () => {

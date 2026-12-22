@@ -1255,8 +1255,8 @@ export function MatchupView({
                   <>
                     <p className="small muted" style={{ marginTop: 0 }}>
                       Every lineup locks weekly on your league&apos;s {detail.league.timezone}{" "}
-                      Mon–Sun calendar. All scores sync automatically once a day from your watch via
-                      Apple Health or Health Connect.
+                      Mon–Sun calendar. All scores sync automatically through the day from your
+                      watch via Apple Health or Health Connect.
                     </p>
                     <div className="table-scroll">
                       <table className="data-table">
@@ -1303,8 +1303,8 @@ export function MatchupView({
                               <strong>Zone 2 Aerobic</strong>
                             </td>
                             <td className="tabular">
-                              {rules.zone2PointsPerMinute} pt/min · weekly cap{" "}
-                              {rules.zone2WeeklyCapMinutes}m
+                              {rules.zone2PointsPerMinute} pt/min during recorded workouts · weekly
+                              cap {rules.zone2WeeklyCapMinutes}m
                             </td>
                           </tr>
                           <tr>
@@ -1315,7 +1315,7 @@ export function MatchupView({
                               <strong>Active + Workouts</strong>
                             </td>
                             <td className="tabular">
-                              {rules.activePointsPerMinute} pt/min (cap{" "}
+                              {rules.activePointsPerMinute} pt per recorded workout minute (cap{" "}
                               {rules.activeDailyCapMinutes}
                               m/day) + {rules.workoutBonusPoints} pts per &gt;=
                               {rules.workoutBonusMinMinutes}m workout (max{" "}
@@ -1344,8 +1344,8 @@ export function MatchupView({
                               <strong>Cardio Trend</strong>
                             </td>
                             <td className="tabular">
-                              +{rules.cardioTrendWeeklyBonus} pts/wk when VO2 Max / RHR improves vs
-                              your 28-day baseline
+                              +{rules.cardioTrendWeeklyBonus} pts/wk when your resting heart rate
+                              holds or improves vs your 28-day baseline
                             </td>
                           </tr>
                           <tr>

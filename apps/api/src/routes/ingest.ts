@@ -16,6 +16,7 @@ import {
   SimulatorConnector,
   type WearableConnector,
 } from "@fantasy-fitness/connectors";
+import { normalizeNativeHealthSamples } from "@fantasy-fitness/connectors/native-health";
 import {
   addCalendarDays,
   buildSeasonWeeks,
@@ -34,6 +35,7 @@ import {
   resolveRequestAuth,
 } from "../auth.js";
 import { HttpError, readJsonBody, sendJson } from "../http.js";
+import { MAX_NATIVE_RAW_BODY_BYTES, parseNativeRawUpload } from "../native-raw.js";
 import type { AppStore } from "../store.js";
 import { computeUserSyncVerification } from "../sync-verification.js";
 
@@ -59,6 +61,10 @@ const WEARABLE_ONLY_SOURCES = new Set([
   "strava",
   "fitbit",
 ]);
+
+function isPlainRecordLike(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -811,6 +817,72 @@ export async function handleIngestRoutes(
       workoutsUpserted: result.workoutsUpserted,
       ...(clearManualDates.length > 0 ? { workoutsDeleted: result.workoutsDeleted } : {}),
       ...(result.skippedLockedCount > 0 ? { skippedLockedCount: result.skippedLockedCount } : {}),
+    });
+    return true;
+  }
+
+  // Background sync from native code: raw samples, normalized here with the app's own normalizer.
+  if (pathname === "/api/ingest/native-raw" && method === "POST") {
+    const auth = await resolveRequestAuth({
+      authHeader: req.headers.authorization,
+      store: deps.store,
+      authVerifier: deps.authVerifier,
+    });
+    if (auth.kind !== "ingest_token") {
+      throw new HttpError(
+        403,
+        "FORBIDDEN_SOURCE",
+        "Background syncs must use the device's personal sync token.",
+      );
+    }
+    const body = await readJsonBody(req, { maxBytes: MAX_NATIVE_RAW_BODY_BYTES });
+    const timeZoneForWindow =
+      isPlainRecordLike(body) && typeof body.timeZone === "string" && isValidTimeZone(body.timeZone)
+        ? body.timeZone
+        : "UTC";
+    const upload = parseNativeRawUpload(
+      body,
+      getLocalDateInTimeZone(deps.now().toISOString(), timeZoneForWindow),
+    );
+    const normalizedRaw = normalizeNativeHealthSamples(upload.raw, {
+      source: upload.source,
+      timeZone: upload.timeZone,
+      dayResetHour: upload.dayResetHour,
+      fromLocalDate: upload.fromLocalDate,
+    });
+    const connector =
+      upload.source === "apple_healthkit" ? appleHealthKitConnector : healthConnectConnector;
+
+    let snapshotsUpserted = 0;
+    let workoutsUpserted = 0;
+    let skippedLockedCount = 0;
+    for (const batch of normalizedRaw.batches) {
+      let normalized: NormalizedPayload;
+      try {
+        normalized = connector.normalize(batch, { userId: auth.uid, defaultTimeZone: "UTC" });
+      } catch (err) {
+        if (err instanceof ConnectorValidationError) {
+          throw new HttpError(400, err.code, err.message);
+        }
+        throw err;
+      }
+      const result = await applyNormalizedIngest({
+        store: deps.store,
+        auth,
+        normalized,
+        now: deps.now,
+      });
+      snapshotsUpserted += result.snapshotsUpserted;
+      workoutsUpserted += result.workoutsUpserted;
+      skippedLockedCount += result.skippedLockedCount;
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      source: upload.source,
+      snapshotsUpserted,
+      workoutsUpserted,
+      ...(skippedLockedCount > 0 ? { skippedLockedCount } : {}),
     });
     return true;
   }

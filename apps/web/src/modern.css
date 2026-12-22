@@ -446,6 +446,40 @@ select.input {
   padding: 12px;
 }
 
+/* Sync results inside the "Your watch" card, under Sync Now. */
+.watch-sync-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.watch-day-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.watch-day-cards .ledger-card {
+  padding: 8px 12px;
+}
+
+.watch-day-cards .ledger-card-top {
+  margin-bottom: 2px;
+}
+
+.watch-day-cards .ledger-card-top strong {
+  font-size: 0.86rem;
+}
+
+.watch-day-cards .ledger-card-stats {
+  gap: 0 10px;
+  line-height: 1.45;
+}
+
+.watch-sync-details:empty {
+  display: none;
+}
+
 .watch-brand-check {
   margin-left: auto;
   color: var(--navy);

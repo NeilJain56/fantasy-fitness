@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { type MouseEvent, useEffect, useState } from "react";
 import { APP_VERSION } from "../lib/app-version.js";
-import { getTimeZoneOptions } from "../lib/mvp-helpers.js";
+import { getTimeZoneOptions, resolvePersonalLedgerRows } from "../lib/mvp-helpers.js";
 import type { NativeHealthDayTotals, NativeHealthReadReportEntry } from "../lib/native-health.js";
 import {
   getNativePlatform,
@@ -29,18 +29,16 @@ import { THEME_OPTIONS, type ThemePreference } from "../lib/theme.js";
 import type {
   BlockedUserRecord,
   NotificationPrefs,
+  PersonalSnapshotEntry,
+  PersonalWorkoutEntry,
   SyncVerificationStatus,
   UserProfilePatch,
   UserProfileRecord,
 } from "../lib/types.js";
-import { DataPullCheckCard } from "./DataPullCheckCard.js";
 import { ModuleDisclosure } from "./Disclosure.js";
 import { MobileAppCallout } from "./MobileAppCallout.js";
-import {
-  PersonalActivityLedger,
-  type PersonalActivityLedgerProps,
-} from "./PersonalActivityLedger.js";
 import { WatchConnectPanel } from "./WatchConnectPanel.js";
+import { WatchSyncDetails } from "./WatchSyncDetails.js";
 
 export const DAY_RESET_HOUR_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 0, label: "12:00 AM Midnight (Standard)" },
@@ -144,19 +142,24 @@ export interface SettingsViewProps {
   lastPullReadReport?: NativeHealthReadReportEntry[] | undefined;
   lastPullDays?: NativeHealthDayTotals[] | undefined;
   onConnectNativeWatch?: (() => Promise<void>) | undefined;
-  onSyncNativeWatch?: (() => Promise<void>) | undefined;
   onDisconnectNativeWatch?: (() => Promise<void>) | undefined;
   onOpenNativeHealthSettings?: (() => Promise<void>) | undefined;
   onOpenPrivacyModal: () => void;
+  /**
+   * Sync Now in the app (permission check, sync, then status refresh); Refresh on the web viewer,
+   * which re-reads the server's sync status.
+   */
   onCheckDataPull: () => Promise<void>;
   /** Omitted when signed out: the Account row then offers `onSignIn` instead. */
   onSignOut?: (() => void) | undefined;
   onSignIn?: (() => void) | undefined;
-  /**
-   * Your own daily watch stats (steps, sleep, Zone 2, active, workouts), shown under the watch
-   * connection. Moved here from the old Ally tab.
-   */
-  activity?: PersonalActivityLedgerProps | undefined;
+  /** Your stored daily watch totals; the watch card lists the last 7 days. */
+  activity?:
+    | {
+        personalMetrics: PersonalSnapshotEntry[];
+        personalWorkouts: PersonalWorkoutEntry[];
+      }
+    | undefined;
   blockedUsers?: BlockedUserRecord[] | undefined;
   onUnmuteUser?: ((blockedUid: string) => Promise<void>) | undefined;
   onDeleteAccount?: (() => Promise<boolean>) | undefined;
@@ -184,6 +187,38 @@ function formatWatchSourceLabel(source: SyncVerificationStatus["activeSource"]):
   return "Managed in Mobile App";
 }
 
+/**
+ * The last 7 days for the watch card: stored totals (what scoring uses) when there are any,
+ * otherwise what the last on-device sync read.
+ */
+function resolveRecentDays(
+  activity: SettingsViewProps["activity"],
+  timeZone: string,
+  lastPullDays: NativeHealthDayTotals[] | undefined,
+): NativeHealthDayTotals[] | undefined {
+  if (activity && activity.personalMetrics.length > 0) {
+    const rows = resolvePersonalLedgerRows({
+      snapshots: activity.personalMetrics,
+      workouts: activity.personalWorkouts,
+      timeZone,
+      maxDays: 7,
+    });
+    if (rows.length > 0) {
+      return rows
+        .map((row) => ({
+          localDate: row.snapshot.localDate,
+          steps: row.snapshot.steps ?? 0,
+          sleepMinutes: row.snapshot.sleepMinutes ?? 0,
+          zone2Minutes: row.snapshot.zone2Minutes ?? 0,
+          activeMinutes: row.snapshot.activeMinutes ?? 0,
+          workoutCount: row.workoutCount,
+        }))
+        .sort((a, b) => a.localDate.localeCompare(b.localDate));
+    }
+  }
+  return lastPullDays;
+}
+
 export function SettingsView({
   displayName,
   profile = null,
@@ -200,7 +235,6 @@ export function SettingsView({
   lastPullReadReport,
   lastPullDays,
   onConnectNativeWatch,
-  onSyncNativeWatch,
   onDisconnectNativeWatch,
   onOpenNativeHealthSettings,
   onOpenPrivacyModal,
@@ -227,6 +261,28 @@ export function SettingsView({
   const canDeleteAccount = deleteConfirmText.trim().toUpperCase() === "DELETE ACCOUNT";
   const showProfile = Boolean(onSaveProfile);
   const focusWatch = openSection === "watch";
+  const syncDetails = (
+    <WatchSyncDetails
+      timezone={timezone}
+      selectedBrand={selectedBrand}
+      syncStatus={syncStatus}
+      checking={busy || Boolean(nativeWatchState?.syncing)}
+      lastPullNoData={lastPullNoData}
+      lastPullError={lastPullError}
+      readReport={lastPullReadReport}
+      days={resolveRecentDays(activity, timezone, lastPullDays)}
+      permissionDenied={Boolean(nativeWatchState?.permissionDenied)}
+      onOpenHealthSettings={onOpenNativeHealthSettings}
+      onRefresh={native ? undefined : onCheckDataPull}
+      idleHint={
+        native
+          ? nativeWatchState?.connected
+            ? "Tap Sync Now to pull your latest stats."
+            : undefined
+          : "Synced stats from the app appear here."
+      }
+    />
+  );
 
   return (
     <div className="settings-sections">
@@ -264,13 +320,15 @@ export function SettingsView({
               mobileApps={mobileApps}
               nativeWatchState={nativeWatchState}
               onConnectNativeWatch={onConnectNativeWatch}
-              onSyncNativeWatch={onSyncNativeWatch}
+              onSyncNativeWatch={onCheckDataPull}
               onDisconnectNativeWatch={onDisconnectNativeWatch}
               onOpenNativeHealthSettings={onOpenNativeHealthSettings}
               busy={busy}
               platformOverride={platformOverride}
               isNativeOverride={native}
-            />
+            >
+              {syncDetails}
+            </WatchConnectPanel>
           ) : (
             <section className="module" aria-label="Mobile app watch connection">
               <div className="module-bar">
@@ -294,25 +352,10 @@ export function SettingsView({
                   body="Apple Watch, Garmin, Pixel Watch, and WHOOP are supported."
                   mobileApps={mobileApps}
                 />
+                {syncDetails}
               </div>
             </section>
           )}
-
-          <DataPullCheckCard
-            timezone={timezone}
-            selectedBrand={selectedBrand}
-            syncStatus={syncStatus}
-            checking={busy || Boolean(nativeWatchState?.syncing)}
-            lastPullNoData={lastPullNoData}
-            lastPullError={lastPullError}
-            readReport={lastPullReadReport}
-            days={lastPullDays}
-            permissionDenied={Boolean(nativeWatchState?.permissionDenied)}
-            onCheckDataPull={onCheckDataPull}
-            onOpenHealthSettings={onOpenNativeHealthSettings}
-          />
-
-          {activity ? <PersonalActivityLedger {...activity} /> : null}
         </div>
       </ModuleDisclosure>
 

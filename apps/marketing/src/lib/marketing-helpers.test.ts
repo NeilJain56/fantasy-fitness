@@ -5,6 +5,7 @@ import {
   type ScoringPresetId,
   scoreUserWeek,
   type WeekWindow,
+  type WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -324,6 +325,33 @@ describe("isInAppWebView", () => {
   });
 });
 
+/** Recorded workouts that carry a day's active minutes (and the week's Zone 2 on day one). */
+function previewWorkouts(
+  localDates: readonly string[],
+  workoutsForDay: (idx: number) => number,
+  activeMinutesForDay: (idx: number) => number,
+  weeklyZone2Minutes: number,
+): WorkoutEvent[] {
+  const out: WorkoutEvent[] = [];
+  localDates.forEach((localDate, idx) => {
+    const count = workoutsForDay(idx);
+    for (let i = 0; i < count; i++) {
+      out.push({
+        idempotencyKey: `w-${idx}-${i}`,
+        userId: "u1",
+        source: "apple_watch",
+        externalId: `w-${idx}-${i}`,
+        type: "running",
+        startedAt: `${localDate}T${String(6 + i * 3).padStart(2, "0")}:00:00.000Z`,
+        durationSec: Math.round((activeMinutesForDay(idx) / count) * 60),
+        ...(idx === 0 && i === 0 ? { zone2Minutes: weeklyZone2Minutes } : {}),
+        provenance: "watch",
+      });
+    }
+  });
+  return out;
+}
+
 describe("computeInteractiveWeekPreview", () => {
   it.each(["balanced", "strength", "endurance", "casual"] as ScoringPresetId[])(
     "matches scoreUserWeek production math exactly for preset %s",
@@ -360,7 +388,7 @@ describe("computeInteractiveWeekPreview", () => {
           zone2Minutes: idx === 0 ? weeklyZone2Minutes : 0,
           activeMinutes: avgDailyActiveMinutes,
           workoutCount: base + (idx < rem ? 1 : 0),
-          vo2Max: 46,
+          restingHr: 58,
           provenance: "watch",
         }),
       );
@@ -370,7 +398,13 @@ describe("computeInteractiveWeekPreview", () => {
         window: TEST_WEEK_WINDOW,
         timeZone: "UTC",
         snapshots,
-        baseline: { avgVo2Max: 45 },
+        workouts: previewWorkouts(
+          TEST_WEEK_WINDOW.localDates,
+          (idx) => base + (idx < rem ? 1 : 0),
+          () => avgDailyActiveMinutes,
+          weeklyZone2Minutes,
+        ),
+        baseline: { avgRestingHr: 60 },
         ruleset,
       });
 
@@ -490,13 +524,25 @@ describe("computeInteractiveWeekPreview", () => {
     expect(stepsStreak.consistencyStreakDays).toBe(7);
     expect(stepsStreak.consistencyPoints).toBe(5);
 
+    // Active minutes count only on days with a recorded workout.
     const activeStreak = computeInteractiveWeekPreview({
       ...base,
       avgSleepHours: 0,
       avgDailyActiveMinutes: 20,
+      workoutsPerWeek: 7,
     });
     expect(activeStreak.consistencyStreakDays).toBe(7);
     expect(activeStreak.consistencyPoints).toBe(5);
+
+    const activeWithoutWorkouts = computeInteractiveWeekPreview({
+      ...base,
+      avgSleepHours: 0,
+      avgDailyActiveMinutes: 45,
+      weeklyZone2Minutes: 90,
+    });
+    expect(activeWithoutWorkouts.activeMinutesPoints).toBe(0);
+    expect(activeWithoutWorkouts.zone2Points).toBe(0);
+    expect(activeWithoutWorkouts.consistencyStreakDays).toBe(0);
 
     // 10.9 truncates to 10; strength preset caps at 2 workouts/day => 10 * 6 = 60 pts.
     const truncatedWorkouts = computeInteractiveWeekPreview({
@@ -766,6 +812,12 @@ describe("computeInteractiveWeekPreview", () => {
       window: TEST_WEEK_WINDOW,
       timeZone: "UTC",
       snapshots,
+      workouts: previewWorkouts(
+        TEST_WEEK_WINDOW.localDates,
+        (idx) => (idx < activeDays ? base + (idx < rem ? 1 : 0) : 0),
+        (idx) => (idx < activeDays ? avgDailyActiveMinutes : 0),
+        weeklyZone2Minutes,
+      ),
       ruleset: SCORING_PRESETS.strength.ruleset,
     });
     expect(preview.stepPoints).toBe(real.categories.steps);

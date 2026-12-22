@@ -248,10 +248,12 @@ describe("Settings: collapsible sections", () => {
     expect(list.slice(1).every((s) => !s.open)).toBe(true);
   });
 
-  it("keeps Data Pull Check and the watch panel under Watch and data", () => {
+  it("keeps one watch card (no separate Data Pull Check or ledger) under Watch and data", () => {
     const watch = sectionHtml(renderSettings(), "Watch and data");
-    expect(stripTags(watch)).toContain("Check Data Pull");
     expect(stripTags(watch)).toContain("Your watch");
+    expect(stripTags(watch)).not.toContain("Data Pull Check");
+    expect(stripTags(watch)).not.toContain("Check Data Pull");
+    expect(stripTags(watch)).not.toContain("7-Day Watch Activity Ledger");
   });
 });
 

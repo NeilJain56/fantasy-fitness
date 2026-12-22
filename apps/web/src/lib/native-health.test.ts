@@ -207,9 +207,12 @@ describe("syncNativeWatchHealth & platform permissions", () => {
     openHealthConnectSettings: async () => undefined,
   };
 
-  it("splits read scopes by platform and enforces iOS denied checks on steps and workouts", async () => {
-    expect(getNativeReadScopes("ios")).toContain("exerciseTime");
-    expect(getNativeReadScopes("android")).not.toContain("exerciseTime");
+  it("requests the same five scored read scopes on both platforms and enforces iOS denied checks on steps and workouts", async () => {
+    for (const platform of ["ios", "android"] as const) {
+      expect([...getNativeReadScopes(platform)].sort()).toEqual(
+        ["heartRate", "restingHeartRate", "sleep", "steps", "workouts"].sort(),
+      );
+    }
 
     const androidReq = vi.fn(async () => ({
       readAuthorized: ["steps" as HealthDataType],
@@ -316,8 +319,8 @@ describe("syncNativeWatchHealth & platform permissions", () => {
     expect(queryAggregated).not.toHaveBeenCalled();
   });
 
-  it("enforces once-a-day local calendar throttle, 24h boundary, future throttle, force bypass, and never marks no_data connected", async () => {
-    expect(NATIVE_SYNC_THROTTLE_MS).toBe(24 * 60 * 60 * 1000);
+  it("enforces the 15-minute same-day throttle, its boundary, future throttle, force bypass, and never marks no_data connected", async () => {
+    expect(NATIVE_SYNC_THROTTLE_MS).toBe(15 * 60 * 1000);
     const now = new Date("2026-04-20T12:00:00.000Z");
     const queryAggregated = vi.fn().mockResolvedValue({ samples: [] });
     const setLastSyncAt = vi.fn().mockResolvedValue(undefined);
@@ -341,8 +344,8 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       now: () => now,
     });
 
-    // Same local calendar day, < 24h ago -> throttled
-    const earlierSameDay = "2026-04-20T01:00:00.000Z";
+    // Same local calendar day, < 15 min ago -> throttled
+    const earlierSameDay = "2026-04-20T11:50:00.000Z";
     expect(
       await syncNativeWatchHealth({
         getFirebaseIdToken: async () => "jwt",
@@ -361,8 +364,8 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       }),
     ).toMatchObject({ skipped: true, skipReason: "throttled" });
 
-    // Previous local calendar day even when < 24h elapsed -> pulls
-    const previousLocalDay = "2026-04-19T23:30:00.000Z";
+    // Previous local calendar day -> pulls
+    const previousLocalDay = "2026-04-19T23:55:00.000Z";
     expect(
       await syncNativeWatchHealth({
         getFirebaseIdToken: async () => "jwt",
@@ -371,7 +374,7 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       }),
     ).toMatchObject({ skipped: true, skipReason: "no_data", syncedAt: null });
 
-    // Exactly 24h ago -> pulls
+    // Exactly 15 min ago -> pulls
     const exactBoundary = new Date(now.getTime() - NATIVE_SYNC_THROTTLE_MS).toISOString();
     expect(
       await syncNativeWatchHealth({
@@ -406,7 +409,7 @@ describe("syncNativeWatchHealth & platform permissions", () => {
     expect(setWatchConnected).not.toHaveBeenCalled();
   });
 
-  it("aligns rolling window to dayResetHour in timeZone, queries 7 descending HR buckets, and reads exerciseTime via readSamples on iOS only", async () => {
+  it("aligns rolling window to dayResetHour in timeZone, queries 7 descending HR buckets, and never reads exercise minutes or VO2 Max", async () => {
     const now = new Date("2026-04-20T18:00:00.000Z"); // 11:00 PDT in America/Los_Angeles
     const queryAggregated = vi.fn().mockResolvedValue({ samples: [] });
     const readSamples = vi.fn().mockResolvedValue({ samples: [] });
@@ -476,16 +479,14 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       expect(call[0]).toMatchObject({ dataType: "heartRate", ascending: false, limit: 5000 });
     }
     expect(
-      iosReadSamples.mock.calls.some(
-        (call) => (call[0] as { dataType: string }).dataType === "exerciseTime",
+      iosReadSamples.mock.calls.some((call) =>
+        ["exerciseTime", "vo2Max"].includes((call[0] as { dataType: string }).dataType),
       ),
-    ).toBe(true);
-    const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as {
-      days: Array<{ localDate: string; activeMinutes?: number }>;
-    };
-    expect(sentBody.days[0]).toMatchObject({ localDate: "2026-04-20", activeMinutes: 32 });
+    ).toBe(false);
+    // Exercise ring minutes alone never make a synced day
+    expect(fetchMock).not.toHaveBeenCalled();
 
-    // Android skips exerciseTime entirely
+    // Android never reads them either
     await syncNativeWatchHealth({
       getFirebaseIdToken: async () => "jwt",
       timeZone: "UTC",
@@ -510,13 +511,14 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       },
     });
     expect(
-      readSamples.mock.calls.some(
-        (call) => (call[0] as { dataType: string }).dataType === "exerciseTime",
+      readSamples.mock.calls.some((call) =>
+        ["exerciseTime", "vo2Max"].includes((call[0] as { dataType: string }).dataType),
       ),
     ).toBe(false);
   });
 
   it("filters HKWasUserEntered='1'/'yes' and undefined-stage sleep while keeping automatic negative controls", async () => {
+    const configureBackgroundSync = vi.fn().mockResolvedValue(undefined);
     const now = new Date("2026-04-20T12:00:00.000Z");
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
       new Response(JSON.stringify({ snapshotsUpserted: 2, workoutsUpserted: 2 }), {
@@ -622,7 +624,16 @@ describe("syncNativeWatchHealth & platform permissions", () => {
         ensureToken: vi.fn().mockResolvedValue("ff_sync_tok"),
         fetchFn: fetchMock,
         now: () => now,
+        configureBackgroundSync,
       },
+    });
+
+    // A successful sync hands the native background sync its token and day settings
+    expect(configureBackgroundSync).toHaveBeenCalledWith({
+      apiBaseUrl: DEFAULT_PUBLIC_APP_ORIGIN,
+      token: "ff_sync_tok",
+      timeZone: "UTC",
+      dayResetHour: 0,
     });
 
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as {
@@ -1032,7 +1043,10 @@ describe("syncNativeWatchHealth read report", () => {
     expect(byType.get("sleep")).toMatchObject({ count: 0, error: "Authorization not determined" });
     expect(byType.get("heartRate")).toMatchObject({ count: 0 });
     expect(byType.get("heartRate")?.error).toBeUndefined();
-    expect(byType.has("exerciseTime")).toBe(true);
+    // Exercise minutes and VO2 Max are not scored, so they are neither requested nor read
+    expect([...byType.keys()].sort()).toEqual(
+      ["heartRate", "restingHeartRate", "sleep", "steps", "workouts"].sort(),
+    );
   });
 
   it("names who wrote steps, dates each type's newest record, and returns every synced day", async () => {

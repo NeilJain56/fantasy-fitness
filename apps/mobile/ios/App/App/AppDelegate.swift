@@ -7,7 +7,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // HealthKit relaunches the app in the background for new samples; observers must be
+        // registered here for those wakes to be delivered.
+        BackgroundHealthSync.shared.startIfConfigured()
         return true
     }
 

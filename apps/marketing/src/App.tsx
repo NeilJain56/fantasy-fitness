@@ -87,10 +87,18 @@ const HOW_IT_WORKS: readonly { title: string; body: string; icon: ReactNode }[] 
 const SCORING_CATEGORIES: readonly { name: string; hint: string; icon: ReactNode }[] = [
   { name: "Steps", hint: "Daily walking", icon: <Footprints size={20} aria-hidden="true" /> },
   { name: "Sleep", hint: "Rest and recovery", icon: <Moon size={20} aria-hidden="true" /> },
-  { name: "Zone 2", hint: "Steady cardio", icon: <HeartPulse size={20} aria-hidden="true" /> },
-  { name: "Active", hint: "Minutes and workouts", icon: <Timer size={20} aria-hidden="true" /> },
+  {
+    name: "Zone 2",
+    hint: "Steady cardio in workouts",
+    icon: <HeartPulse size={20} aria-hidden="true" />,
+  },
+  { name: "Active", hint: "Recorded workouts", icon: <Timer size={20} aria-hidden="true" /> },
   { name: "Streak", hint: "Showing up most days", icon: <Flame size={20} aria-hidden="true" /> },
-  { name: "Cardio", hint: "Fitness trending up", icon: <Activity size={20} aria-hidden="true" /> },
+  {
+    name: "Cardio",
+    hint: "Resting heart rate trending down",
+    icon: <Activity size={20} aria-hidden="true" />,
+  },
 ];
 
 const SUPPORTED_GEAR = ["Apple Watch", "Garmin", "Pixel Watch", "WHOOP"] as const;
@@ -99,7 +107,7 @@ const FAQ_ITEMS = [
   {
     question: "Which watches and wearables work?",
     answer:
-      "Apple Watch, Garmin, Pixel Watch, and WHOOP. Connect once through Apple Health on iPhone or Health Connect on Android for automatic daily pulls and an anytime data-pull check, with no manual logging or file uploads.",
+      "Apple Watch, Garmin, Pixel Watch, and WHOOP. Connect once through Apple Health on iPhone or Health Connect on Android for automatic syncs through the day and an anytime data-pull check, with no manual logging or file uploads.",
   },
   {
     question: "Is it fair if one friend runs marathons and another lifts weights?",

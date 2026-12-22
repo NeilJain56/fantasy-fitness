@@ -160,7 +160,7 @@ export const SUPPORT_HTML = `<!doctype html>
       <p class="meta">Need help with watch syncing, leagues, or account deletion? Reach us anytime at <a href="mailto:support@fantasyfitness.club">support@fantasyfitness.club</a>.</p>
 
       <h2>1. Connecting Your Watch (4 Supported Watches)</h2>
-      <p>Fantasy Fitness reads activity data once a day (and whenever you tap <strong>Check Data Pull</strong>) through <strong>Apple Health</strong> on iOS and <strong>Health Connect</strong> on Android. We never write to your health store and never allow manual entry or file uploads.</p>
+      <p>Fantasy Fitness syncs activity data automatically through the day (and whenever you tap <strong>Sync Now</strong> in Settings &rarr; Watch and data) through <strong>Apple Health</strong> on iOS and <strong>Health Connect</strong> on Android. We never write to your health store and never allow manual entry or file uploads.</p>
       <ul>
         <li><strong>Apple Watch (iOS):</strong> Select Apple Watch, tap Connect, and allow read-only access in Apple Health.</li>
         <li><strong>Garmin (iOS or Android):</strong> Open Garmin Connect once, turn on sharing to Apple Health or Health Connect, then tap Connect Garmin.</li>
@@ -172,7 +172,7 @@ export const SUPPORT_HTML = `<!doctype html>
       <ul>
         <li>Open your watch&rsquo;s companion app so today&rsquo;s metrics finish syncing into Apple Health or Health Connect.</li>
         <li>Confirm read permissions are turned on in <strong>iOS Settings &rarr; Privacy &amp; Security &rarr; Health</strong> or <strong>Android Health Connect &rarr; App permissions</strong>.</li>
-        <li>Return to Fantasy Fitness and tap <strong>Check Data Pull</strong>.</li>
+        <li>Return to Fantasy Fitness and tap <strong>Sync Now</strong> in Settings &rarr; Watch and data.</li>
       </ul>
 
       <h2 id="delete-account">3. Delete Your Health Data or Account</h2>

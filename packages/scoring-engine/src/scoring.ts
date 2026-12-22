@@ -35,20 +35,15 @@ const FLOAT_EPSILON = 1e-9;
 const WORKOUT_OVERLAP_COLLAPSE_RATIO = 0.5;
 
 /**
- * Weeks starting on or after this local date score only what every supported watch (Apple Watch,
- * Garmin, Pixel Watch, WHOOP) can provide: watch-day Active and Zone 2 minutes come from recorded
- * workouts (not Apple's Exercise ring or all-day heart rate), and the cardio trend uses resting HR
- * only (VO2 Max reaches Apple Health / Health Connect from too few watches). Earlier weeks keep the
- * rules they were played under.
+ * Cross-watch metrics: score only what every supported watch (Apple Watch, Garmin, Pixel Watch,
+ * WHOOP) can provide. Watch-day Active and Zone 2 minutes come from recorded workouts (not Apple's
+ * Exercise ring or all-day heart rate), and the cardio trend uses resting HR only (VO2 Max reaches
+ * Apple Health / Health Connect from too few watches).
+ *
+ * Applies to watch data (Apple Health / Health Connect, the only sources ingest still accepts) and to
+ * days with no snapshot value; never to manual patches, OAuth totals or the retired Shortcuts path.
  */
-export const CROSS_WATCH_METRICS_FROM_LOCAL_DATE = "2026-12-28";
-
-export function usesCrossWatchMetrics(window: Pick<WeekWindow, "startLocalDate">): boolean {
-  return window.startLocalDate >= CROSS_WATCH_METRICS_FROM_LOCAL_DATE;
-}
-
-/** Field provenances a watch-day override may replace (never manual patches or OAuth totals). */
-const CROSS_WATCH_OVERRIDABLE = new Set<Provenance | undefined>(["watch", "shortcut", undefined]);
+const CROSS_WATCH_OVERRIDABLE = new Set<Provenance | undefined>(["watch", undefined]);
 
 interface WorkoutSpan {
   startMs: number;
@@ -524,7 +519,6 @@ export function scoreWeeklyCardioTrend(
   resolvedSnapshots: readonly DailyMetricSnapshot[],
   baseline: CardioBaseline | undefined,
   ruleset: ScoringRuleset = DEFAULT_SCORING_RULESET,
-  options: { restingHrOnly?: boolean | undefined } = {},
 ): number {
   if (ruleset !== DEFAULT_SCORING_RULESET) {
     validateScoringRuleset(ruleset);
@@ -532,24 +526,15 @@ export function scoreWeeklyCardioTrend(
   if (!baseline) {
     return 0;
   }
-  if (baseline.avgVo2Max !== undefined) {
-    assertPositiveFinite(baseline.avgVo2Max, "baseline.avgVo2Max");
+  // Resting HR only: VO2 Max reaches Apple Health / Health Connect from too few watches to score fairly.
+  if (baseline.avgRestingHr === undefined) {
+    return 0;
   }
-  if (baseline.avgRestingHr !== undefined) {
-    assertPositiveFinite(baseline.avgRestingHr, "baseline.avgRestingHr");
-  }
+  assertPositiveFinite(baseline.avgRestingHr, "baseline.avgRestingHr");
 
-  let vo2Sum = 0;
-  let vo2Count = 0;
   let hrSum = 0;
   let hrCount = 0;
-
   for (const snap of resolvedSnapshots) {
-    if (snap.vo2Max !== undefined) {
-      assertPositiveFinite(snap.vo2Max, "snapshot.vo2Max");
-      vo2Sum += snap.vo2Max;
-      vo2Count += 1;
-    }
     if (snap.restingHr !== undefined) {
       assertPositiveFinite(snap.restingHr, "snapshot.restingHr");
       hrSum += snap.restingHr;
@@ -557,17 +542,8 @@ export function scoreWeeklyCardioTrend(
     }
   }
 
-  const vo2ImprovedOrHeld =
-    !options.restingHrOnly &&
-    vo2Count > 0 &&
-    baseline.avgVo2Max !== undefined &&
-    vo2Sum / vo2Count + FLOAT_EPSILON >= baseline.avgVo2Max;
-  const hrImprovedOrHeld =
-    hrCount > 0 &&
-    baseline.avgRestingHr !== undefined &&
-    hrSum / hrCount - FLOAT_EPSILON <= baseline.avgRestingHr;
-
-  return vo2ImprovedOrHeld || hrImprovedOrHeld ? roundPoints(ruleset.cardioTrendWeeklyBonus) : 0;
+  const hrImprovedOrHeld = hrCount > 0 && hrSum / hrCount - FLOAT_EPSILON <= baseline.avgRestingHr;
+  return hrImprovedOrHeld ? roundPoints(ruleset.cardioTrendWeeklyBonus) : 0;
 }
 
 export interface ScoreUserWeekInput {
@@ -580,14 +556,11 @@ export interface ScoreUserWeekInput {
   workouts?: readonly WorkoutEvent[] | undefined;
   baseline?: CardioBaseline | undefined;
   ruleset?: ScoringRuleset | undefined;
-  /** Forces the cross-watch rules on or off; defaults to the week's start date. */
-  crossWatchMetrics?: boolean | undefined;
 }
 
 export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdown {
   const ruleset = input.ruleset ?? DEFAULT_SCORING_RULESET;
   validateScoringRuleset(ruleset);
-  const crossWatch = input.crossWatchMetrics ?? usesCrossWatchMetrics(input.window);
 
   const effectiveTz = input.memberTimeZone ?? input.timeZone;
   const effectiveResetHour = input.dayResetHour ?? 0;
@@ -791,7 +764,7 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
       }
     }
 
-    if (crossWatch) {
+    {
       const dayWatchWorkouts = watchWorkoutsByDate.get(localDate) ?? [];
       if (CROSS_WATCH_OVERRIDABLE.has(fieldProvenance.activeMinutes)) {
         activeMinutes = Math.round(
@@ -930,9 +903,7 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
       : 0;
 
   const zone2CategoryPoints = scoreWeeklyZone2(zone2MinutesTotal, ruleset);
-  const cardioTrendPoints = scoreWeeklyCardioTrend(resolvedSnapshots, input.baseline, ruleset, {
-    restingHrOnly: crossWatch,
-  });
+  const cardioTrendPoints = scoreWeeklyCardioTrend(resolvedSnapshots, input.baseline, ruleset);
 
   const categories = {
     steps: roundPoints(stepsTotal),

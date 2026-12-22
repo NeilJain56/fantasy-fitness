@@ -304,7 +304,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
 
   const [personalMetrics, setPersonalMetrics] = useState<PersonalSnapshotEntry[]>([]);
   const [personalWorkouts, setPersonalWorkouts] = useState<PersonalWorkoutEntry[]>([]);
-  const [metricsRange, setMetricsRange] = useState<{ from: string; to: string } | null>(null);
 
   const [pendingJoinCode, setPendingJoinCode] = useState<string | null>(() =>
     getInitialPendingJoinCode(),
@@ -488,7 +487,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       if (isStale?.()) return;
       setPersonalMetrics(res.snapshots);
       setPersonalWorkouts(res.workouts);
-      setMetricsRange(res.from && res.to ? { from: res.from, to: res.to } : null);
     },
     [],
   );
@@ -626,7 +624,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setLiveAllyPicks({});
       setPersonalMetrics([]);
       setPersonalWorkouts([]);
-      setMetricsRange(null);
       setFreshInviteCode(null);
       setPullCheckResult({ lastPullNoData: false, lastPullError: null });
       coldLaunchSyncAttemptedRef.current = null;
@@ -1122,94 +1119,12 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         setBannerSuccess(
           gotData
             ? `Watch connected! Synced ${result.daysSynced} day(s) and ${result.workoutsSynced} workout(s).`
-            : "Watch connected! Daily totals will sync automatically once a day.",
+            : "Watch connected! Your stats will sync automatically through the day.",
         );
       }
     } catch (err) {
       if (!isStale()) {
         const msg = err instanceof Error ? err.message : "Could not connect watch sync.";
-        setPullCheckResult({ lastPullNoData: false, lastPullError: msg });
-        setBannerError(msg);
-      }
-    } finally {
-      if (nativeSyncEpochRef.current === epoch) {
-        nativeSyncInFlightRef.current = false;
-        setNativeWatchState((prev) => ({ ...prev, syncing: false }));
-      }
-    }
-  }
-
-  async function handleSyncNativeWatch(): Promise<void> {
-    if (!session || nativeSyncInFlightRef.current) return;
-    if (isMockWatchPreview) {
-      await handlePreviewWatchSync();
-      return;
-    }
-    const activeSession = session;
-    const originalUid = activeSession.uid;
-    const epoch = nativeSyncEpochRef.current;
-    const isStale = () =>
-      nativeSyncEpochRef.current !== epoch || sessionRef.current?.uid !== originalUid;
-    clearAlerts();
-    nativeSyncInFlightRef.current = true;
-    setNativeWatchState((prev) => ({ ...prev, syncing: true, permissionDenied: false }));
-    try {
-      const browserTz =
-        typeof Intl !== "undefined"
-          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
-          : "America/Los_Angeles";
-      const liveLeague = isLiveAuthenticated && liveDetail ? liveDetail.league : null;
-      const myPrefs = liveLeague?.memberPreferences?.[originalUid];
-      const tz = myPrefs?.timeZone ?? liveLeague?.timezone ?? browserTz;
-      const result = await syncNativeWatchHealth({
-        getFirebaseIdToken: () => activeSession.getToken(),
-        userId: originalUid,
-        timeZone: tz,
-        dayResetHour: myPrefs?.dayResetHour,
-        force: true,
-        isStale,
-      });
-      if (isStale() || result.skipReason === "cancelled") return;
-      setNativeWatchState((prev) => ({
-        ...prev,
-        connected: result.skipReason === "no_data" ? prev.connected : true,
-        lastSyncedAt: result.syncedAt ?? prev.lastSyncedAt,
-      }));
-      setPullCheckResult({
-        lastPullNoData: result.skipReason === "no_data",
-        lastPullError: null,
-        readReport: result.readReport,
-        days: result.days,
-      });
-      if (isLiveAuthenticated) {
-        await refreshLiveWorkspace(
-          activeSession,
-          activeLeagueId,
-          selectedWeek,
-          includeProvisionalRef.current,
-        );
-      } else {
-        const nextSync = await runWithFreshToken(activeSession, async (tok) => {
-          const status = await fetchMySyncStatus(tok);
-          await loadPersonalMetricsWindow(tok, tz, isStale);
-          return status;
-        });
-        if (isStale()) return;
-        setSyncStatus(nextSync);
-      }
-      if (isStale()) return;
-      if (result.skipReason === "no_data") {
-        setBannerError("0 watch records found in the last 7 days. Check the tips below.");
-      } else {
-        setBannerSuccess(
-          result.daysSynced > 0 || result.workoutsSynced > 0
-            ? `Synced ${result.daysSynced} day(s) and ${result.workoutsSynced} workout(s) from your watch.`
-            : "Your watch stats are already up to date.",
-        );
-      }
-    } catch (err) {
-      if (!isStale()) {
-        const msg = err instanceof Error ? err.message : "Could not sync watch data.";
         setPullCheckResult({ lastPullNoData: false, lastPullError: msg });
         setBannerError(msg);
       }
@@ -1910,8 +1825,13 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
+  /** Settings → Sync Now (app) / Refresh (web viewer): sync, then reload status and totals. */
   async function handleCheckDataPull(): Promise<void> {
     if (!session) {
+      return;
+    }
+    if (isMockWatchPreview) {
+      await handlePreviewWatchSync();
       return;
     }
     clearAlerts();
@@ -1991,11 +1911,11 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         if (noData) {
           setBannerError("0 watch records found in the last 7 days. Check the tips below.");
         } else if (nextSync.verified) {
-          setBannerSuccess("Data pull verified! Your watch totals are up to date.");
+          setBannerSuccess("Synced. Your watch totals are up to date.");
         }
       } catch (err) {
         if (!isStale()) {
-          const msg = err instanceof Error ? err.message : "Could not check watch data pull.";
+          const msg = err instanceof Error ? err.message : "Could not sync your watch.";
           setPullCheckResult({ lastPullNoData: false, lastPullError: msg });
           setBannerError(msg);
         }
@@ -2085,7 +2005,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       setSelectedWatchBrandState(getNativePlatform() === "android" ? "pixel_watch" : "apple_watch");
       setPersonalMetrics([]);
       setPersonalWorkouts([]);
-      setMetricsRange(null);
       setPullCheckResult({ lastPullNoData: false, lastPullError: null });
       coldLaunchSyncAttemptedRef.current = null;
       setSyncStatus({
@@ -2857,21 +2776,13 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             lastPullReadReport={pullCheckResult.readReport}
             lastPullDays={pullCheckResult.days}
             onConnectNativeWatch={handleConnectNativeWatch}
-            onSyncNativeWatch={handleSyncNativeWatch}
             onDisconnectNativeWatch={handleDisconnectNativeWatch}
             onOpenNativeHealthSettings={handleOpenNativeHealthSettings}
             onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
             onCheckDataPull={handleCheckDataPull}
             onSignOut={session ? () => void handleSignOut() : undefined}
             onSignIn={session ? undefined : () => void handleSignIn()}
-            activity={{
-              personalMetrics,
-              personalWorkouts,
-              metricsRange,
-              timeZone: activeSyncTimeZone,
-              onCheckDataPull: handleCheckDataPull,
-              checking: busy || nativeWatchState.syncing,
-            }}
+            activity={{ personalMetrics, personalWorkouts }}
             blockedUsers={blockedUsers}
             onUnmuteUser={handleUnmuteUser}
             onDeleteAccount={session ? handleDeleteAccount : undefined}
