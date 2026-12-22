@@ -426,8 +426,9 @@ describe("computeInteractiveWeekPreview", () => {
       expect(preview.consistencyPoints).toBe(real.consistencyBonusPoints);
       expect(preview.cardioTrendPoints).toBe(real.cardioTrendPoints);
       expect(preview.ownTotalPoints).toBe(real.ownTotalPoints);
-      expect(preview.allyFlexPoints).toBe(35);
-      expect(preview.totalPoints).toBe(real.ownTotalPoints + 35);
+      // Ally Flex banks half of the ally's category points.
+      expect(preview.allyFlexPoints).toBe(17.5);
+      expect(preview.totalPoints).toBe(real.ownTotalPoints + 17.5);
     },
   );
 
@@ -490,7 +491,7 @@ describe("computeInteractiveWeekPreview", () => {
     expect(computeInteractiveWeekPreview({ ...base, avgSleepHours: 6.9 }).sleepPoints).toBe(14);
     expect(computeInteractiveWeekPreview({ ...base, avgSleepHours: 7.0 }).sleepPoints).toBe(35);
     expect(computeInteractiveWeekPreview({ ...base, avgSleepHours: 9.0 }).sleepPoints).toBe(35);
-    expect(computeInteractiveWeekPreview({ ...base, avgSleepHours: 9.5 }).sleepPoints).toBe(35);
+    expect(computeInteractiveWeekPreview({ ...base, avgSleepHours: 9.5 }).sleepPoints).toBe(21);
 
     expect(
       computeInteractiveWeekPreview({

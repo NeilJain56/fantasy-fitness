@@ -276,6 +276,51 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     }
   });
 
+  it("creates leagues from the two season lengths (long 13+3, short 6+2) and edits them before kickoff", async () => {
+    const { baseUrl } = await startLeagueServer("2026-04-04T12:00:00.000Z");
+    const create = (body: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/leagues`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify({ name: "Length Club", seasonStartDate: "2026-04-13", ...body }),
+      });
+
+    const long = await create({ seasonLength: "long" });
+    expect(long.status).toBe(201);
+    const longJson = (await long.json()) as {
+      league: {
+        leagueId: string;
+        totalWeeks: number;
+        regularSeasonWeeks: number;
+        scoringPreset: string;
+      };
+    };
+    expect(longJson.league).toMatchObject({
+      totalWeeks: 16,
+      regularSeasonWeeks: 13,
+      scoringPreset: "balanced",
+    });
+
+    const short = await create({ seasonLength: "short" });
+    expect(short.status).toBe(201);
+    await expect(short.json()).resolves.toMatchObject({
+      league: { totalWeeks: 8, regularSeasonWeeks: 6 },
+    });
+
+    const bad = await create({ seasonLength: "medium" });
+    expect(bad.status).toBe(400);
+
+    const edited = await fetch(`${baseUrl}/api/leagues/${longJson.league.leagueId}`, {
+      method: "PATCH",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ seasonLength: "short" }),
+    });
+    expect(edited.status).toBe(200);
+    await expect(edited.json()).resolves.toMatchObject({
+      league: { totalWeeks: 8, regularSeasonWeeks: 6 },
+    });
+  });
+
   it("enforces invite redaction, invalid codes (404), maxUses exhaustion (409), 12-member cap (409 LEAGUE_FULL), revocation (410), and expiration (410)", async () => {
     const { baseUrl, setNow } = await startLeagueServer("2026-04-04T12:00:00.000Z");
 
@@ -491,27 +536,21 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         ? aliceW2Matchup.away.userId
         : (aliceW2Matchup?.home.userId ?? "");
     const nonOppMembers = ["u-bob", "u-carol", "u-dave"].filter((id) => id !== aliceW2Opp);
-    const allyUid = nonOppMembers[0] ?? "";
-    const irUserUid = nonOppMembers[1] ?? "";
-    const allyTok = `tok-${allyUid.slice(2)}`;
-    const irTok = `tok-${irUserUid.slice(2)}`;
 
-    // Attempting to pick Week 2's opponent -> 409 CANNOT_PICK_OPPONENT
-    const oppPick = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/2/ally-pick`, {
+    // Choosing Week 2's category succeeds before Week 2 locks. The server draws the ally (never the
+    // opponent) and ignores any targetUserId the client sends, even the opponent's.
+    const validPick = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/2/ally-pick`, {
       method: "PUT",
       headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
       body: JSON.stringify({ targetUserId: aliceW2Opp, metricCategory: "steps" }),
     });
-    expect(oppPick.status).toBe(409);
-    await expect(oppPick.json()).resolves.toMatchObject({ code: "CANNOT_PICK_OPPONENT" });
-
-    // Picking non-opponent ally for Week 2 succeeds before Week 2 locks!
-    const validPick = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/2/ally-pick`, {
-      method: "PUT",
-      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-      body: JSON.stringify({ targetUserId: allyUid, metricCategory: "steps" }),
-    });
     expect(validPick.status).toBe(200);
+    const validPickJson = (await validPick.json()) as { pick: { targetUserId: string } };
+    const allyUid = validPickJson.pick.targetUserId;
+    expect(nonOppMembers).toContain(allyUid);
+    const irUserUid = nonOppMembers.find((id) => id !== allyUid) ?? "";
+    const allyTok = `tok-${allyUid.slice(2)}`;
+    const irTok = `tok-${irUserUid.slice(2)}`;
 
     // Advance clock into Week 2 (Mon 2026-04-15) so Week 1 is final and Week 2 is live!
     setNow("2026-04-15T12:00:00.000Z");
@@ -578,8 +617,8 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       .find((s) => s.userId === "u-alice");
     expect(aliceW2?.ownBreakdown.ownTotalPoints).toBe(20);
     expect(aliceW2?.allyFlex.valid).toBe(true);
-    expect(aliceW2?.allyFlex.points).toBe(20);
-    expect(aliceW2?.totalPoints).toBe(40);
+    expect(aliceW2?.allyFlex.points).toBe(10); // half of the ally's 20 step points
+    expect(aliceW2?.totalPoints).toBe(30);
 
     // Standings toggle: includeProvisional=false counts only finalized Week 1 (gamesPlayed: 1); true adds live Week 2 (2)
     const standingsFinalOnly = await fetch(
@@ -646,23 +685,26 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
           irPassApplied: boolean;
           irPassFloorPoints: number;
           totalPoints: number;
+          ownBreakdown: { ownTotalPoints: number };
+          allyFlex: { points: number };
         };
         away: {
           userId: string;
           irPassApplied: boolean;
           irPassFloorPoints: number;
           totalPoints: number;
+          ownBreakdown: { ownTotalPoints: number };
+          allyFlex: { points: number };
         };
       }[];
     };
     const irSide = w2AfterIrJson.matchups
       .flatMap((m) => [m.home, m.away])
       .find((s) => s.userId === irUserUid);
-    expect(irSide).toMatchObject({
-      irPassApplied: true,
-      irPassFloorPoints: 7,
-      totalPoints: 7,
-    });
+    expect(irSide).toMatchObject({ irPassApplied: true, irPassFloorPoints: 7 });
+    expect(irSide?.totalPoints).toBe(
+      Math.max(7, (irSide?.ownBreakdown.ownTotalPoints ?? 0) + (irSide?.allyFlex.points ?? 0)),
+    );
   });
 
   it("enforces playoff length rules, out-of-order ruleset resolution (v2 Week 5 vs v3 Week 2), and playoff-week Ally Flex opponent blocking", async () => {
@@ -792,30 +834,21 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         : w5BracketMatch?.homeUserId;
     expect(w5PlayoffOpponent).toBeTruthy();
 
-    // Playoff-week Ally Flex blocks Alice's Week 5 playoff opponent (409 CANNOT_PICK_OPPONENT) and allows a non-opponent
-    const blockedPlayoffPick = await fetch(
-      `${baseUrl}/api/leagues/${league.leagueId}/weeks/5/ally-pick`,
-      {
-        method: "PUT",
-        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-        body: JSON.stringify({ targetUserId: w5PlayoffOpponent, metricCategory: "steps" }),
-      },
-    );
-    expect(blockedPlayoffPick.status).toBe(409);
-    await expect(blockedPlayoffPick.json()).resolves.toMatchObject({
-      code: "CANNOT_PICK_OPPONENT",
+    // Playoff-week Ally Flex: whatever target the client sends (even the playoff opponent), the
+    // server draws an ally who is not Alice's Week 5 opponent.
+    const playoffPick = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/5/ally-pick`, {
+      method: "PUT",
+      headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+      body: JSON.stringify({ targetUserId: w5PlayoffOpponent, metricCategory: "sleep" }),
     });
-
-    const validPlayoffAlly = ["u-bob", "u-carol", "u-dave"].find((id) => id !== w5PlayoffOpponent);
-    const allowedPlayoffPick = await fetch(
-      `${baseUrl}/api/leagues/${league.leagueId}/weeks/5/ally-pick`,
-      {
-        method: "PUT",
-        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-        body: JSON.stringify({ targetUserId: validPlayoffAlly, metricCategory: "sleep" }),
-      },
-    );
-    expect(allowedPlayoffPick.status).toBe(200);
+    expect(playoffPick.status).toBe(200);
+    const playoffPickJson = (await playoffPick.json()) as {
+      pick: { targetUserId: string; opponentUserId: string | null; metricCategory: string };
+    };
+    expect(playoffPickJson.pick.opponentUserId).toBe(w5PlayoffOpponent);
+    expect(playoffPickJson.pick.targetUserId).not.toBe(w5PlayoffOpponent);
+    expect(playoffPickJson.pick.targetUserId).not.toBe("u-alice");
+    expect(playoffPickJson.pick.metricCategory).toBe("sleep");
 
     // Advance into Week 5 (2026-05-05) and ingest 10k steps; verify Week 5 uses v2 (30 pts)
     setNow("2026-05-05T12:00:00.000Z");
@@ -1315,9 +1348,20 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     const cheerPickRes = await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/1/ally-pick`, {
       method: "PUT",
       headers: { authorization: `Bearer ${cheererTok}`, "content-type": "application/json" },
-      body: JSON.stringify({ targetUserId: "u-alice", metricCategory: "steps" }),
+      body: JSON.stringify({ metricCategory: "steps" }),
     });
     expect(cheerPickRes.status).toBe(200);
+    const cheerTarget = ((await cheerPickRes.json()) as { pick: { targetUserId: string } }).pick
+      .targetUserId;
+    expect(["u-alice", "u-bob", "u-carol", "u-dave"]).toContain(cheerTarget);
+    const cheererW1Match = preLockW1.matchups.find(
+      (m) => m.home.userId === cheererUid || m.away.userId === cheererUid,
+    );
+    const cheererOppUid =
+      cheererW1Match?.home.userId === cheererUid
+        ? cheererW1Match.away.userId
+        : cheererW1Match?.home.userId;
+    expect([cheererUid, cheererOppUid]).not.toContain(cheerTarget);
 
     const previewLocked = await fetch(`${baseUrl}/api/leagues/invites/preview`, {
       method: "POST",
@@ -1390,7 +1434,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     const cheererOwnSide = cheererOwnView.matchups
       .flatMap((m) => [m.home, m.away])
       .find((s) => s.userId === cheererUid);
-    expect(cheererOwnSide?.allyFlex).toMatchObject({ valid: true, targetUserId: "u-alice" });
+    expect(cheererOwnSide?.allyFlex).toMatchObject({ valid: true, targetUserId: cheerTarget });
 
     // Already-enrolled Bob can idempotently re-join even after SCHEDULE_LOCKED
     const reJoinLocked = await fetch(`${baseUrl}/api/leagues/join`, {
@@ -1506,7 +1550,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
             authorization: `Bearer tok-${w2CheererUid.slice(2)}`,
             "content-type": "application/json",
           },
-          body: JSON.stringify({ targetUserId: "u-alice", metricCategory: "sleep" }),
+          body: JSON.stringify({ metricCategory: "sleep" }),
         })
       ).status,
     ).toBe(200);
@@ -1516,10 +1560,29 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     });
     const postLockCheerJson = (await postLockCheerCheck.json()) as {
       cheeringForMe: { pickerId: string; metricCategory: string }[];
+      matchups: {
+        home: {
+          userId: string;
+          allyFlex: { targetUserId: string | null; metricCategory: string | null };
+        };
+        away: {
+          userId: string;
+          allyFlex: { targetUserId: string | null; metricCategory: string | null };
+        };
+      }[];
     };
-    expect(postLockCheerJson.cheeringForMe).toEqual([
-      { pickerId: cheererUid, metricCategory: "steps" },
-    ]);
+    // Every manager now has a drawn ally, so cheeringForMe lists everyone whose ally is Alice.
+    const drawnForAlice = postLockCheerJson.matchups
+      .flatMap((m) => [m.home, m.away])
+      .filter((side) => side.allyFlex.targetUserId === "u-alice")
+      .map((side) => ({ pickerId: side.userId, metricCategory: side.allyFlex.metricCategory }));
+    expect(postLockCheerJson.cheeringForMe).toEqual(drawnForAlice);
+    if (cheerTarget === "u-alice") {
+      expect(postLockCheerJson.cheeringForMe).toContainEqual({
+        pickerId: cheererUid,
+        metricCategory: "steps",
+      });
+    }
     // Slice 03 quota hardening: live Week 1 reads perform zero redundant Firestore matchup writes.
     expect(upsertMatchupCalls).toBe(0);
 
@@ -1528,8 +1591,12 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/1/matchups`, {
         headers: { authorization: "Bearer tok-bob" },
       })
-    ).json()) as { cheeringForMe: unknown[] };
-    expect(bobW1Cheer.cheeringForMe).toEqual([]);
+    ).json()) as { cheeringForMe: { pickerId: string }[] };
+    const drawnForBob = postLockCheerJson.matchups
+      .flatMap((m) => [m.home, m.away])
+      .filter((side) => side.allyFlex.targetUserId === "u-bob")
+      .map((side) => side.userId);
+    expect(bobW1Cheer.cheeringForMe.map((c) => c.pickerId)).toEqual(drawnForBob);
 
     const aliceW2Cheer = (await (
       await fetch(`${baseUrl}/api/leagues/${leagueId}/weeks/2/matchups`, {
@@ -1929,23 +1996,30 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
           irPassApplied?: boolean;
           irPassFloorPoints?: number;
           totalPoints: number;
+          ownBreakdown: { ownTotalPoints: number };
+          allyFlex: { points: number };
         };
         away: {
           userId: string;
           irPassApplied?: boolean;
           irPassFloorPoints?: number;
           totalPoints: number;
+          ownBreakdown: { ownTotalPoints: number };
+          allyFlex: { points: number };
         };
       }[];
     };
     const daveW1Side = w1AfterDaveIr.matchups
       .flatMap((m) => [m.home, m.away])
       .find((s) => s.userId === "u-dave");
-    expect(daveW1Side).toMatchObject({
-      irPassApplied: true,
-      irPassFloorPoints: 7,
-      totalPoints: 7,
-    });
+    expect(daveW1Side).toMatchObject({ irPassApplied: true, irPassFloorPoints: 7 });
+    // The floor applies unless own points plus the drawn ally's half-category already beat it.
+    expect(daveW1Side?.totalPoints).toBe(
+      Math.max(
+        7,
+        (daveW1Side?.ownBreakdown.ownTotalPoints ?? 0) + (daveW1Side?.allyFlex.points ?? 0),
+      ),
+    );
     expect(upsertCalls).toBe(0);
 
     // Advance into post-week correcting window (Mon 2026-04-13 06:00Z, within 24h correction)
@@ -2543,7 +2617,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       ).status,
     ).toBe(403);
 
-    // Pre-season Week 1: deterministically pick a manager NOT facing Bob so picker ALWAYS drafts Bob as Ally Flex
+    // Pre-season Week 1: a manager NOT facing Bob saves a Week 1 Ally Flex category (the ally is drawn)
     const w1View = (await (
       await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
         headers: { authorization: "Bearer tok-alice" },
@@ -2565,7 +2639,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     const preAllyRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/ally-pick`, {
       method: "PUT",
       headers: { authorization: `Bearer ${pickerTok}`, "content-type": "application/json" },
-      body: JSON.stringify({ targetUserId: "u-bob", metricCategory: "steps" }),
+      body: JSON.stringify({ metricCategory: "steps" }),
     });
     expect(preAllyRes.status).toBe(200);
 
@@ -2783,7 +2857,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       ).status,
     ).toBe(403);
 
-    // Historical Week 1 box score still reflects Bob's Week 1 score, departed label & pickerUid's 10 Ally Flex pts!
+    // Historical Week 1 box score still reflects Bob's Week 1 score, departed label & Ally Flex drawn on Bob
     const w1PostDrop = (await (
       await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
         headers: { authorization: "Bearer tok-carol" },
@@ -2795,11 +2869,13 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
           userId: string;
           ownBreakdown: { ownTotalPoints: number } | null;
           allyFlex: { valid: boolean; targetUserId: string | null; points: number };
+          totalPoints: number;
         };
         away: {
           userId: string;
           ownBreakdown: { ownTotalPoints: number } | null;
           allyFlex: { valid: boolean; targetUserId: string | null; points: number };
+          totalPoints: number;
         };
       }[];
     };
@@ -2808,14 +2884,14 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       .flatMap((m) => [m.home, m.away])
       .find((s) => s.userId === "u-bob");
     expect(bobHist?.ownBreakdown?.ownTotalPoints).toBe(10);
-    const pickerHist = w1PostDrop.matchups
-      .flatMap((m) => [m.home, m.away])
-      .find((s) => s.userId === pickerUid);
-    expect(pickerHist?.allyFlex).toMatchObject({
-      valid: true,
-      targetUserId: "u-bob",
-      points: 10,
-    });
+    const w1Sides = w1PostDrop.matchups.flatMap((m) => [m.home, m.away]);
+    const pickerHist = w1Sides.find((s) => s.userId === pickerUid);
+    expect(pickerHist?.allyFlex.valid).toBe(true);
+    // Anyone whose drawn ally was Bob still banks half of his 10 step points after he leaves.
+    for (const side of w1Sides.filter((s) => s.allyFlex.targetUserId === "u-bob")) {
+      expect(side.allyFlex).toMatchObject({ valid: true, points: 5 });
+    }
+    const aliceW1AllyPoints = w1Sides.find((s) => s.userId === "u-alice")?.allyFlex.points ?? 0;
 
     // Post-drop standings retain 3 active teams & preserve Week 1 records/points against Bob
     const standingsPostDrop = (await (
@@ -2837,10 +2913,10 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       "u-dave",
     ]);
     const bobW1OppRow = standingsPostDrop.standings.find((s) => s.userId === bobW1Opp);
-    expect(bobW1OppRow).toMatchObject({ losses: 1, pointsAgainst: 10 });
+    expect(bobW1OppRow).toMatchObject({ losses: 1, pointsAgainst: bobHist?.totalPoints });
     const alicePostDropRow = standingsPostDrop.standings.find((s) => s.userId === "u-alice");
     expect(alicePostDropRow).toMatchObject({
-      pointsFor: pickerUid === "u-alice" ? 18 : 8,
+      pointsFor: 8 + aliceW1AllyPoints,
       wins: bobW1Opp === "u-alice" ? 0 : 1,
     });
 

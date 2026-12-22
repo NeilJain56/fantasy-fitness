@@ -45,7 +45,7 @@ describe("universal scoring curves & bounds", () => {
     expect(scoreDailySteps(35000)).toBe(13);
   });
 
-  it("scores contiguous sleep curve (full 5 pts for >=7h without >9h recovery penalty) and supports custom caps", () => {
+  it("scores the sleep bell curve (5 pts for 7–9h, 3 pts over 9h) and supports custom caps", () => {
     expect(scoreDailySleep(0)).toBe(0);
     expect(scoreDailySleep(299)).toBe(0);
     expect(scoreDailySleep(300)).toBe(2);
@@ -53,9 +53,9 @@ describe("universal scoring curves & bounds", () => {
     expect(scoreDailySleep(420)).toBe(5);
     expect(scoreDailySleep(480)).toBe(5);
     expect(scoreDailySleep(540)).toBe(5);
-    expect(scoreDailySleep(541)).toBe(5);
-    expect(scoreDailySleep(720)).toBe(5);
-    expect(scoreDailySleep(541, { ...DEFAULT_SCORING_RULESET, sleepOverMaxPoints: 3 })).toBe(3);
+    expect(scoreDailySleep(541)).toBe(3);
+    expect(scoreDailySleep(720)).toBe(3);
+    expect(scoreDailySleep(541, { ...DEFAULT_SCORING_RULESET, sleepOverMaxPoints: 5 })).toBe(5);
   });
 
   it("scores weekly Zone 2 minutes with 180 min/wk cap (27 pts max)", () => {
@@ -65,21 +65,21 @@ describe("universal scoring curves & bounds", () => {
     expect(scoreWeeklyZone2(360)).toBe(27);
   });
 
-  it("scores active minutes (60 min/day cap) + workout bonus (daily cap 1 = 18 pts max)", () => {
+  it("scores active minutes (45 min/day cap) + workout bonus (daily cap 1 = 14.25 pts max)", () => {
     expect(scoreDailyActiveAndWorkouts(40, 0)).toEqual({
       activePoints: 10,
       workoutBonusPoints: 0,
       totalPoints: 10,
     });
     expect(scoreDailyActiveAndWorkouts(60, 1)).toEqual({
-      activePoints: 15,
+      activePoints: 11.25,
       workoutBonusPoints: 3,
-      totalPoints: 18,
+      totalPoints: 14.25,
     });
     expect(scoreDailyActiveAndWorkouts(150, 4)).toEqual({
-      activePoints: 15,
+      activePoints: 11.25,
       workoutBonusPoints: 3,
-      totalPoints: 18,
+      totalPoints: 14.25,
     });
   });
 
@@ -160,6 +160,36 @@ describe("cross-watch metrics (every week)", () => {
     expect(tue).toMatchObject({ activeMinutes: 0, zone2Minutes: 0, steps: 8000 });
     // Steps still carry the consistency day
     expect(tue?.isConsistencyDay).toBe(true);
+  });
+
+  it("gives walking workouts nothing beyond their steps, whichever watch logged them", () => {
+    if (!week) throw new Error("week missing");
+    const walk = (externalId: string, startedAt: string, durationSec: number): WorkoutEvent => ({
+      ...watchWorkout(externalId, startedAt, durationSec, 8),
+      type: "walking",
+    });
+    const score = scoreUserWeek({
+      userId: "u-alice",
+      window: week,
+      timeZone: "UTC",
+      // The watch's own workoutCount includes the walk and a 10-minute session.
+      snapshots: [
+        watchDay("2026-12-28", { workoutCount: 1 }),
+        watchDay("2026-12-29", { workoutCount: 3 }),
+      ],
+      workouts: [
+        walk("mon-walk", "2026-12-28T12:00:00.000Z", 1800),
+        walk("tue-walk", "2026-12-29T07:00:00.000Z", 1500),
+        watchWorkout("tue-short", "2026-12-29T09:00:00.000Z", 600, 2),
+        watchWorkout("tue-run", "2026-12-29T18:00:00.000Z", 2400, 20),
+      ],
+    });
+    const [mon, tue] = score.dailyBreakdowns;
+    expect(mon).toMatchObject({ activeMinutes: 0, zone2Minutes: 0, qualifyingWorkoutCount: 0 });
+    expect(mon?.workoutBonusPoints).toBe(0);
+    // Run (40 min) + short session (10 min) count toward Active; only the run earns the bonus.
+    expect(tue).toMatchObject({ activeMinutes: 50, zone2Minutes: 22, qualifyingWorkoutCount: 1 });
+    expect(tue?.activePoints).toBe(11.25);
   });
 
   it("applies to every week, whatever its start date", () => {
@@ -394,18 +424,25 @@ describe("source precedence, simulator isolation & workout deduplication", () =>
     ];
     expect(scoreWeeklyCardioTrend(vo2Only, { avgVo2Max: 46 })).toBe(0);
 
-    // Resting HR mean [56, 60] = 58 meets baseline 58 (fails if `/ hrCount` omitted -> 116 > 58, or branch dropped)
+    // Holding the baseline is not enough: mean [56, 60] = 58 equals baseline 58 -> 0
     const meetsHr = [
       makeSnapshot({ localDate: "2026-04-06", restingHr: 56 }),
       makeSnapshot({ localDate: "2026-04-07", restingHr: 60 }),
     ];
-    expect(scoreWeeklyCardioTrend(meetsHr, { avgRestingHr: 58 })).toBe(4);
+    expect(scoreWeeklyCardioTrend(meetsHr, { avgRestingHr: 58 })).toBe(0);
+    // Resting HR mean [56, 58] = 57 is 1 bpm below baseline 58 (fails if `/ hrCount` omitted)
+    const droppedHr = [
+      makeSnapshot({ localDate: "2026-04-06", restingHr: 56 }),
+      makeSnapshot({ localDate: "2026-04-07", restingHr: 58 }),
+    ];
+    expect(scoreWeeklyCardioTrend(droppedHr, { avgRestingHr: 58 })).toBe(4);
+    expect(scoreWeeklyCardioTrend(droppedHr, { avgRestingHr: 57.9 })).toBe(0);
 
-    // Identical decimals (58.3 * 7 / 7) tolerance
-    const heldFloat = Array.from({ length: 7 }, (_, i) =>
-      makeSnapshot({ localDate: `2026-04-0${i + 6}`, restingHr: 58.3 }),
+    // Exactly 1 bpm below in decimals (57.3 * 7 / 7 vs 58.3) passes the float tolerance
+    const droppedFloat = Array.from({ length: 7 }, (_, i) =>
+      makeSnapshot({ localDate: `2026-04-0${i + 6}`, restingHr: 57.3 }),
     );
-    expect(scoreWeeklyCardioTrend(heldFloat, { avgRestingHr: 58.3 })).toBe(4);
+    expect(scoreWeeklyCardioTrend(droppedFloat, { avgRestingHr: 58.3 })).toBe(4);
   });
 
   it("ignores cross-user data, deduplicates externalId workouts, enforces daily workout precedence & NY timezone", () => {

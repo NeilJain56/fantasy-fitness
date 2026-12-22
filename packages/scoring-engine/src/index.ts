@@ -1,10 +1,14 @@
 export {
-  type EffectiveAllyPickOutcome,
-  type PriorAllyFlexPickRecord,
-  type ResolveEffectiveAllyPickInput,
-  resolveEffectiveAllyPickForWeek,
+  ALLY_FLEX_MULTIPLIER,
+  type AssignWeeklyAllyInput,
+  assignWeeklyAlly,
+  DEFAULT_ALLY_FLEX_CATEGORY,
+  type PriorAllyFlexCategoryRecord,
+  type ResolveWeeklyAllyPickInput,
+  resolveWeeklyAllyPick,
   type ValidateAllyFlexInput,
   validateAllyFlexPick,
+  type WeeklyAllyPickOutcome,
 } from "./ally-flex.js";
 export {
   addCalendarDays,
@@ -38,13 +42,19 @@ export {
   computeStandings,
   type GenerateScheduleInput,
   generateRegularSeasonSchedule,
+  type PlayoffMatchupOutcome,
+  playoffMatchupsForWeek,
+  playoffMatchupWeeks,
   replaceDepartedMemberInSchedule,
+  resolvePlayoffMatchupOutcome,
   type SeedPlayoffBracketInput,
   seedPlayoffBracket,
 } from "./schedule.js";
 export {
+  CARDIO_TREND_MIN_DROP_BPM,
   type ComputeTrailingBaselineInput,
   computeTrailingCardioBaseline,
+  isWalkingWorkoutType,
   type MergedDailySnapshotRecord,
   mergeDailySnapshotsForWeek,
   PROVENANCE_PRECEDENCE,

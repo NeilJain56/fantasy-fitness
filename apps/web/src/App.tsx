@@ -1294,21 +1294,18 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
-  async function handleSaveAllyPick(
-    weekNumber: number,
-    targetUserId: string,
-    metricCategory: MetricCategory,
-  ) {
+  async function handleSaveAllyPick(weekNumber: number, metricCategory: MetricCategory) {
     clearAlerts();
     setBusy(true);
     try {
       if (isLiveAuthenticated && session) {
         const token = await session.getToken();
-        await saveAllyPick(token, activeLeagueId, weekNumber, { targetUserId, metricCategory });
+        // The server draws the ally; only the category is ours to choose.
+        const saved = await saveAllyPick(token, activeLeagueId, weekNumber, { metricCategory });
         const key = `${activeLeagueId}:${weekNumber}`;
         setLiveAllyPicks((prev) => ({
           ...prev,
-          [key]: { targetUserId, metricCategory },
+          [key]: { targetUserId: saved.pick.targetUserId, metricCategory },
         }));
         await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
       } else {
@@ -1395,15 +1392,12 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     name: string;
     timezone: string;
     seasonStartDate?: string | undefined;
-    totalWeeks: number;
-    regularSeasonWeeks: number;
+    seasonLength: "long" | "short";
     statCorrectionHours: number;
     irPassesPerSeason: number;
     useLeagueMedian: boolean;
-    scoringPreset?: ScoringPresetId | undefined;
     maxMembers?: number | undefined;
     consolationBracketName?: string | undefined;
-    autoRolloverAllyFlex?: boolean | undefined;
   }): Promise<boolean> {
     if (!session) {
       void handleSignIn();

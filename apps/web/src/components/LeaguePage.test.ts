@@ -245,11 +245,21 @@ describe("Ally sub-tab: only the weekly Ally pick", () => {
     const html = renderAlly({ readOnlyViewer: true });
     const text = stripTags(html);
     expect(text).toContain(
-      "Draft or update your weekly Ally Flex pick in the Fantasy Fitness mobile app",
+      "Choose your weekly Ally Flex category in the Fantasy Fitness mobile app",
     );
     expect(text).not.toMatch(/Save Week \d+ Ally Flex/);
     expect(html).not.toContain('class="ally-card"');
     expect(stripTags(renderAlly())).toMatch(/Save Week \d+ Ally Flex/);
+  });
+
+  it("shows one drawn ally (never a teammate list to choose from) and only asks for the category", () => {
+    const html = renderAlly();
+    const text = stripTags(html);
+    expect(text).toMatch(/WEEK \d+ ALLY/);
+    expect(text).toContain("Drawn at random for you this week");
+    expect(text).toContain("50% of its points");
+    expect(html.match(/class="ally-card"/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(text).not.toContain("Eligible Teammate");
   });
 });
 

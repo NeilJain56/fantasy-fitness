@@ -56,6 +56,10 @@ export function watchSetupTip(brand: WatchBrandId, platform: NativePlatformName)
     case "garmin":
       return `Turn on ${hub} sharing in Garmin Connect.`;
     case "whoop":
-      return `Turn on ${hub} sharing in the WHOOP app (keep Steps on).`;
+      // WHOOP writes its own step count to Apple Health, but its steps often never reach Health
+      // Connect, where the phone's step count is what scores.
+      return platform === "android"
+        ? "Turn on Health Connect sharing in the WHOOP app. WHOOP steps often don't reach Health Connect, so the steps your phone counts are what score: keep it with you."
+        : "Turn on Apple Health sharing in the WHOOP app and keep Steps on, so WHOOP's step count is what scores.";
   }
 }

@@ -1,8 +1,4 @@
-import {
-  SCORING_PRESETS,
-  type ScoringPresetId,
-  type ScoringRuleset,
-} from "@fantasy-fitness/scoring-engine";
+import type { ScoringPresetId, ScoringRuleset } from "@fantasy-fitness/scoring-engine";
 import {
   Check,
   Copy,
@@ -103,6 +99,13 @@ export interface LeagueManagePanelProps {
  * Schedule), Scoring rules, League Roster (Drop), and Delete league; managers get the read-only
  * roster, scoring rules, and Leave League.
  */
+/** Which of the two season lengths a league uses, or null for an older custom length. */
+function seasonLengthOf(totalWeeks: number, regularSeasonWeeks: number): "long" | "short" | null {
+  if (totalWeeks === 16 && regularSeasonWeeks === 13) return "long";
+  if (totalWeeks === 8 && regularSeasonWeeks === 6) return "short";
+  return null;
+}
+
 export function LeagueManagePanel({
   detail,
   invites,
@@ -124,7 +127,6 @@ export function LeagueManagePanel({
   const isCommissioner = league.commissionerUid === currentUserId;
   const isRealLeague = !readOnlyViewer;
   const canManage = isRealLeague && isCommissioner;
-  const presetList = Object.values(SCORING_PRESETS);
 
   // Commissioner tools (active league)
   const [inviteMaxUses, setInviteMaxUses] = useState<string>("12");
@@ -133,17 +135,15 @@ export function LeagueManagePanel({
   const [editLgName, setEditLgName] = useState<string>(league.name);
   const [editLgTz, setEditLgTz] = useState<string>(league.timezone);
   const [editLgStart, setEditLgStart] = useState<string>(league.seasonStartDate);
-  const [editLgTotal, setEditLgTotal] = useState<string>(String(league.totalWeeks));
-  const [editLgReg, setEditLgReg] = useState<string>(String(league.regularSeasonWeeks));
+  const [editLgLength, setEditLgLength] = useState<"long" | "short" | null>(
+    seasonLengthOf(league.totalWeeks, league.regularSeasonWeeks),
+  );
   const [editLgCorr, setEditLgCorr] = useState<string>(String(league.statCorrectionHours));
   const [editLgIr, setEditLgIr] = useState<string>(String(league.irPassesPerSeason));
   const [editLgMedian, setEditLgMedian] = useState<boolean>(league.useLeagueMedian);
   const [editMaxMembers, setEditMaxMembers] = useState<string>(String(league.maxMembers ?? 12));
   const [editConsolationName, setEditConsolationName] = useState<string>(
     league.consolationBracketName ?? "Redemption Cup",
-  );
-  const [editAutoRollover, setEditAutoRollover] = useState<boolean>(
-    league.autoRolloverAllyFlex !== false,
   );
   const [confirmDropUid, setConfirmDropUid] = useState<string | null>(null);
   const [dropReason, setDropReason] = useState<string>("");
@@ -152,9 +152,6 @@ export function LeagueManagePanel({
   const nextEditableWeek = Math.min(league.totalWeeks, detail.currentWeekNumber + 1);
   const latestRuleset = detail.rulesets[detail.rulesets.length - 1];
   const [ruleEffectiveWeek, setRuleEffectiveWeek] = useState<string>(String(nextEditableWeek));
-  const [rulePresetId, setRulePresetId] = useState<ScoringPresetId | "">(
-    league.scoringPreset ?? "",
-  );
   const [stepsPts, setStepsPts] = useState<string>(
     String(latestRuleset?.ruleset.stepsTier1PerThousand ?? 1),
   );
@@ -167,30 +164,22 @@ export function LeagueManagePanel({
 
   useEffect(() => {
     setRuleEffectiveWeek(String(Math.min(detail.league.totalWeeks, detail.currentWeekNumber + 1)));
-    setRulePresetId(detail.league.scoringPreset ?? "");
     const latest = detail.rulesets[detail.rulesets.length - 1]?.ruleset;
     setStepsPts(String(latest?.stepsTier1PerThousand ?? 1));
     setZone2Pts(String(latest?.zone2PointsPerMinute ?? 0.15));
     setSleepSweetPts(String(latest?.sleepSweetSpotPoints ?? 5));
-  }, [
-    detail.league.totalWeeks,
-    detail.league.scoringPreset,
-    detail.currentWeekNumber,
-    detail.rulesets,
-  ]);
+  }, [detail.league.totalWeeks, detail.currentWeekNumber, detail.rulesets]);
 
   useEffect(() => {
     setEditLgName(detail.league.name);
     setEditLgTz(detail.league.timezone);
     setEditLgStart(detail.league.seasonStartDate);
-    setEditLgTotal(String(detail.league.totalWeeks));
-    setEditLgReg(String(detail.league.regularSeasonWeeks));
+    setEditLgLength(seasonLengthOf(detail.league.totalWeeks, detail.league.regularSeasonWeeks));
     setEditLgCorr(String(detail.league.statCorrectionHours));
     setEditLgIr(String(detail.league.irPassesPerSeason));
     setEditLgMedian(detail.league.useLeagueMedian);
     setEditMaxMembers(String(detail.league.maxMembers ?? 12));
     setEditConsolationName(detail.league.consolationBracketName ?? "Redemption Cup");
-    setEditAutoRollover(detail.league.autoRolloverAllyFlex !== false);
     setConfirmDropUid(null);
     setDropReason("");
     setConfirmDangerAction(null);
@@ -549,13 +538,11 @@ export function LeagueManagePanel({
                 ...(parsedConsolation.length >= 2
                   ? { consolationBracketName: parsedConsolation }
                   : {}),
-                autoRolloverAllyFlex: editAutoRollover,
               };
               if (!seasonLocked) {
                 payload.timezone = editLgTz.trim();
                 payload.seasonStartDate = editLgStart;
-                payload.totalWeeks = parseNumberInput(editLgTotal, league.totalWeeks);
-                payload.regularSeasonWeeks = parseNumberInput(editLgReg, league.regularSeasonWeeks);
+                if (editLgLength) payload.seasonLength = editLgLength;
                 payload.statCorrectionHours = parseNumberInput(
                   editLgCorr,
                   league.statCorrectionHours,
@@ -648,34 +635,27 @@ export function LeagueManagePanel({
                 />
               </div>
               <div className="field-group">
-                <label className="field-label" htmlFor="edit-lg-total">
-                  Total Weeks
-                </label>
-                <input
-                  id="edit-lg-total"
-                  type="number"
-                  min={2}
-                  max={26}
-                  className="input tabular"
-                  disabled={seasonLocked}
-                  value={editLgTotal}
-                  onChange={(e) => setEditLgTotal(e.target.value)}
-                />
-              </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="edit-lg-reg">
-                  Regular Weeks
-                </label>
-                <input
-                  id="edit-lg-reg"
-                  type="number"
-                  min={1}
-                  max={26}
-                  className="input tabular"
-                  disabled={seasonLocked}
-                  value={editLgReg}
-                  onChange={(e) => setEditLgReg(e.target.value)}
-                />
+                <span className="field-label">Season Length</span>
+                <div className="quick-preset-row">
+                  {(["long", "short"] as const).map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`btn btn-sm ${editLgLength === id ? "btn-navy" : "btn-secondary"}`}
+                      aria-pressed={editLgLength === id}
+                      disabled={seasonLocked}
+                      onClick={() => setEditLgLength(id)}
+                    >
+                      {id === "long" ? "Long (13 + 3)" : "Short (6 + 2)"}
+                    </button>
+                  ))}
+                </div>
+                {editLgLength === null ? (
+                  <span className="small muted tabular">
+                    Custom: {league.regularSeasonWeeks} regular +{" "}
+                    {league.totalWeeks - league.regularSeasonWeeks} playoff weeks
+                  </span>
+                ) : null}
               </div>
               <div className="field-group">
                 <label className="field-label" htmlFor="edit-lg-corr">
@@ -722,14 +702,6 @@ export function LeagueManagePanel({
               />
               League Median Ghost for odd member counts
             </label>
-            <label style={CHECKBOX_ROW_STYLE}>
-              <input
-                type="checkbox"
-                checked={editAutoRollover}
-                onChange={(e) => setEditAutoRollover(e.target.checked)}
-              />
-              Auto-carry last Ally Flex pick when eligible
-            </label>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
               <button
                 type="submit"
@@ -769,41 +741,13 @@ export function LeagueManagePanel({
             style={{ display: "flex", flexDirection: "column", gap: "10px" }}
             onSubmit={(e) => {
               e.preventDefault();
-              void onPublishRuleset(
-                parseNumberInput(ruleEffectiveWeek, nextEditableWeek),
-                {
-                  stepsTier1PerThousand: parseNumberInput(stepsPts, 1),
-                  zone2PointsPerMinute: parseNumberInput(zone2Pts, 0.15),
-                  sleepSweetSpotPoints: parseNumberInput(sleepSweetPts, 5),
-                },
-                rulePresetId || undefined,
-              );
+              void onPublishRuleset(parseNumberInput(ruleEffectiveWeek, nextEditableWeek), {
+                stepsTier1PerThousand: parseNumberInput(stepsPts, 1),
+                zone2PointsPerMinute: parseNumberInput(zone2Pts, 0.15),
+                sleepSweetSpotPoints: parseNumberInput(sleepSweetPts, 5),
+              });
             }}
           >
-            <fieldset className="preset-grid-fieldset">
-              <legend className="field-label" style={{ marginBottom: "6px" }}>
-                Apply Preset From Effective Week
-              </legend>
-              <div className="preset-grid">
-                {presetList.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="preset-card"
-                    aria-pressed={rulePresetId === preset.id}
-                    onClick={() => {
-                      setRulePresetId(preset.id);
-                      setStepsPts(String(preset.ruleset.stepsTier1PerThousand));
-                      setZone2Pts(String(preset.ruleset.zone2PointsPerMinute));
-                      setSleepSweetPts(String(preset.ruleset.sleepSweetSpotPoints));
-                    }}
-                  >
-                    <div className="preset-card-title">{preset.name}</div>
-                    <div className="preset-card-sub">{preset.subtitle}</div>
-                  </button>
-                ))}
-              </div>
-            </fieldset>
             <div className="grid-2 form-grid">
               <div className="field-group">
                 <label className="field-label" htmlFor="rule-eff-week">

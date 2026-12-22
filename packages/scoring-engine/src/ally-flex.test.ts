@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  assignWeeklyAlly,
+  LEAGUE_MEDIAN_OPPONENT_ID,
   type MetricCategory,
-  resolveEffectiveAllyPickForWeek,
+  resolveWeeklyAllyPick,
   validateAllyFlexPick,
 } from "./index.js";
 
@@ -176,109 +178,112 @@ describe("validateAllyFlexPick", () => {
   });
 });
 
-describe("resolveEffectiveAllyPickForWeek", () => {
+describe("assignWeeklyAlly", () => {
+  const members = ["u-alice", "u-bob", "u-carol", "u-dave", "u-erin", "u-fay"];
+
+  it("draws a teammate who is never yourself or your opponent, the same on every call", () => {
+    for (let week = 1; week <= 16; week++) {
+      for (const picker of members) {
+        const opponent = members[(members.indexOf(picker) + week) % members.length] as string;
+        const opp = opponent === picker ? null : opponent;
+        const input = {
+          pickerId: picker,
+          weekNumber: week,
+          opponentUserId: opp,
+          leagueMemberIds: members,
+          seed: 42,
+        };
+        const ally = assignWeeklyAlly(input);
+        expect(ally).not.toBeNull();
+        expect(ally).not.toBe(picker);
+        expect(ally).not.toBe(opp);
+        expect(members).toContain(ally);
+        expect(assignWeeklyAlly({ ...input, leagueMemberIds: [...members].reverse() })).toBe(ally);
+      }
+    }
+  });
+
+  it("spreads allies around instead of always landing on one teammate", () => {
+    const drawn = new Map<string, number>();
+    for (let week = 1; week <= 13; week++) {
+      for (const picker of members) {
+        const ally = assignWeeklyAlly({
+          pickerId: picker,
+          weekNumber: week,
+          opponentUserId: null,
+          leagueMemberIds: members,
+          seed: 7,
+        }) as string;
+        drawn.set(ally, (drawn.get(ally) ?? 0) + 1);
+      }
+    }
+    expect(drawn.size).toBe(members.length);
+    // 78 draws over 6 teammates: nobody is anyone's ally more than about twice as often as average.
+    expect(Math.max(...drawn.values())).toBeLessThanOrEqual(26);
+  });
+
+  it("returns null in 2-player leagues and for non-members, ignoring the League Median ghost", () => {
+    const base = { weekNumber: 1, opponentUserId: null, seed: 1 };
+    expect(
+      assignWeeklyAlly({
+        ...base,
+        pickerId: "u-alice",
+        leagueMemberIds: ["u-alice", "u-bob", LEAGUE_MEDIAN_OPPONENT_ID],
+      }),
+    ).toBeNull();
+    expect(assignWeeklyAlly({ ...base, pickerId: "u-zed", leagueMemberIds: members })).toBeNull();
+  });
+});
+
+describe("resolveWeeklyAllyPick", () => {
   const members = ["u-alice", "u-bob", "u-carol", "u-dave"];
+  const base = {
+    pickerId: "u-alice",
+    weekNumber: 3,
+    opponentUserId: "u-carol",
+    leagueMemberIds: members,
+    seed: 9,
+  };
 
-  it("rolls over prior ally pick after lock and reassigns cleanly when last week's ally is this week's opponent", () => {
-    // Explicit pick always wins (not rolled over)
-    expect(
-      resolveEffectiveAllyPickForWeek({
+  it("uses this week's category, else the latest earlier one, else Steps", () => {
+    const ally = assignWeeklyAlly(base);
+    expect(resolveWeeklyAllyPick({ ...base, explicitCategory: "sleep", priorPicks: [] })).toEqual({
+      pick: {
         pickerId: "u-alice",
-        weekNumber: 3,
+        targetUserId: ally,
         opponentUserId: "u-carol",
-        leagueMemberIds: members,
-        explicitPick: {
-          pickerId: "u-alice",
-          targetUserId: "u-bob",
-          opponentUserId: "u-carol",
-          metricCategory: "activeMinutes",
-        },
-        priorPicks: [{ weekNumber: 2, targetUserId: "u-carol", metricCategory: "sleep" }],
-        isWeekLocked: true,
-        autoRollover: true,
-      }),
-    ).toMatchObject({
+        metricCategory: "sleep",
+      },
       isAutoRolledOver: false,
-      pick: { targetUserId: "u-bob", metricCategory: "activeMinutes" },
     });
-
-    // Week 3: prior pick was u-carol (who is now u-alice's opponent!) -> auto-reassigns cleanly to u-bob!
-    const collided = resolveEffectiveAllyPickForWeek({
-      pickerId: "u-alice",
-      weekNumber: 3,
-      opponentUserId: "u-carol",
-      leagueMemberIds: members,
-      explicitPick: null,
+    const rolled = resolveWeeklyAllyPick({
+      ...base,
+      explicitCategory: null,
       priorPicks: [
-        { weekNumber: 1, targetUserId: "u-dave", metricCategory: "steps" },
-        { weekNumber: 2, targetUserId: "u-carol", metricCategory: "sleep" },
+        { weekNumber: 1, metricCategory: "zone2Minutes" },
+        { weekNumber: 2, metricCategory: "activeMinutes" },
+        { weekNumber: 3, metricCategory: "sleep" },
       ],
-      isWeekLocked: true,
-      autoRollover: true,
     });
-    expect(collided.isAutoRolledOver).toBe(true);
-    expect(collided.pick?.targetUserId).toBe("u-bob");
-    expect(collided.pick?.metricCategory).toBe("sleep");
-    expect(collided.pick?.targetUserId).not.toBe("u-carol");
-
-    // Non-colliding rollover keeps previous ally (ignoring weekNumber >= input.weekNumber records)
-    const unchanged = resolveEffectiveAllyPickForWeek({
-      pickerId: "u-alice",
-      weekNumber: 3,
-      opponentUserId: "u-bob",
-      leagueMemberIds: members,
-      explicitPick: null,
-      priorPicks: [
-        { weekNumber: 1, targetUserId: "u-carol", metricCategory: "steps" },
-        { weekNumber: 2, targetUserId: "u-dave", metricCategory: "sleep" },
-        { weekNumber: 3, targetUserId: "u-carol", metricCategory: "zone2Minutes" },
-      ],
-      isWeekLocked: true,
-      autoRollover: true,
-    });
-    expect(unchanged).toMatchObject({
+    expect(rolled).toMatchObject({
       isAutoRolledOver: true,
-      pick: { targetUserId: "u-dave", metricCategory: "sleep" },
+      pick: { metricCategory: "activeMinutes" },
     });
-
-    // Opted out (autoRollover = false) or league shrunk to <= 2 human members -> null
     expect(
-      resolveEffectiveAllyPickForWeek({
-        pickerId: "u-alice",
-        weekNumber: 3,
-        opponentUserId: "u-bob",
-        leagueMemberIds: members,
-        explicitPick: null,
-        priorPicks: [{ weekNumber: 2, targetUserId: "u-dave", metricCategory: "sleep" }],
-        isWeekLocked: true,
-        autoRollover: false,
-      }),
-    ).toEqual({ pick: null, isAutoRolledOver: false });
+      resolveWeeklyAllyPick({ ...base, explicitCategory: undefined, priorPicks: [] }),
+    ).toMatchObject({
+      isAutoRolledOver: true,
+      pick: { targetUserId: ally, metricCategory: "steps" },
+    });
+  });
 
+  it("never hands out an ally in a 2-player league", () => {
     expect(
-      resolveEffectiveAllyPickForWeek({
-        pickerId: "u-alice",
-        weekNumber: 3,
-        opponentUserId: null,
-        leagueMemberIds: ["u-alice", "u-dave", "LEAGUE_MEDIAN"],
-        explicitPick: null,
-        priorPicks: [{ weekNumber: 2, targetUserId: "u-dave", metricCategory: "sleep" }],
-        isWeekLocked: true,
-        autoRollover: true,
-      }),
-    ).toEqual({ pick: null, isAutoRolledOver: false });
-
-    // Pre-lock never auto-fills
-    expect(
-      resolveEffectiveAllyPickForWeek({
-        pickerId: "u-alice",
-        weekNumber: 3,
-        opponentUserId: "u-carol",
-        leagueMemberIds: members,
-        explicitPick: null,
-        priorPicks: [{ weekNumber: 2, targetUserId: "u-dave", metricCategory: "sleep" }],
-        isWeekLocked: false,
-        autoRollover: true,
+      resolveWeeklyAllyPick({
+        ...base,
+        leagueMemberIds: ["u-alice", "u-carol"],
+        explicitCategory: "steps",
+        priorPicks: [],
       }),
     ).toEqual({ pick: null, isAutoRolledOver: false });
   });

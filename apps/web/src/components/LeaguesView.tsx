@@ -1,4 +1,3 @@
-import { SCORING_PRESETS, type ScoringPresetId } from "@fantasy-fitness/scoring-engine";
 import { ChevronRight, Shield, Ticket, Users } from "lucide-react";
 import { useState } from "react";
 import { buildLeagueCardStats } from "../lib/league-card.js";
@@ -17,11 +16,12 @@ function parseNumberInput(raw: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-const SEASON_LENGTH_OPTIONS: readonly { label: string; total: number; regular: number }[] = [
-  { label: "6 wks (4+2)", total: 6, regular: 4 },
-  { label: "8 wks (6+2)", total: 8, regular: 6 },
-  { label: "12 wks (9+3)", total: 12, regular: 9 },
-  { label: "16 wks (13+3)", total: 16, regular: 13 },
+export type SeasonLengthId = "long" | "short";
+
+/** The two season lengths; every league uses the same All-Around scoring. */
+const SEASON_LENGTH_OPTIONS: readonly { id: SeasonLengthId; label: string; detail: string }[] = [
+  { id: "long", label: "Long", detail: "16 weeks: 13 regular + 3 playoff" },
+  { id: "short", label: "Short", detail: "8 weeks: 6 regular + 2 playoff" },
 ];
 
 const LEAGUE_CAP_OPTIONS = [12, 16, 24] as const;
@@ -39,15 +39,12 @@ export interface CreateLeaguePayload {
   name: string;
   timezone: string;
   seasonStartDate?: string | undefined;
-  totalWeeks: number;
-  regularSeasonWeeks: number;
+  seasonLength: SeasonLengthId;
   statCorrectionHours: number;
   irPassesPerSeason: number;
   useLeagueMedian: boolean;
-  scoringPreset?: ScoringPresetId | undefined;
   maxMembers?: number | undefined;
   consolationBracketName?: string | undefined;
-  autoRolloverAllyFlex?: boolean | undefined;
 }
 
 export interface LeaguesViewProps {
@@ -92,7 +89,6 @@ export function LeaguesView({
       ? Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles"
       : "America/Los_Angeles";
   const tzOptions = getTimeZoneOptions(detectedTimeZone);
-  const presetList = Object.values(SCORING_PRESETS);
   const hasLeagues = leagues.length > 0;
 
   // Join / create
@@ -103,12 +99,9 @@ export function LeaguesView({
   const [seasonStartDate, setSeasonStartDate] = useState<string>(() =>
     getDefaultSeasonStartMonday(detectedTimeZone),
   );
-  const [scoringPreset, setScoringPreset] = useState<ScoringPresetId>("balanced");
   const [maxMembers, setMaxMembers] = useState<string>("12");
   const [consolationBracketName, setConsolationBracketName] = useState<string>("Redemption Cup");
-  const [autoRolloverAllyFlex, setAutoRolloverAllyFlex] = useState<boolean>(true);
-  const [totalWeeks, setTotalWeeks] = useState<string>("16");
-  const [regularSeasonWeeks, setRegularSeasonWeeks] = useState<string>("13");
+  const [seasonLength, setSeasonLength] = useState<SeasonLengthId>("long");
   const [statCorrectionHours, setStatCorrectionHours] = useState<string>("36");
   const [irPassesPerSeason, setIrPassesPerSeason] = useState<string>("1");
   const [useLeagueMedian, setUseLeagueMedian] = useState<boolean>(true);
@@ -273,17 +266,14 @@ export function LeaguesView({
                     name: leagueName.trim(),
                     timezone: effectiveTz,
                     seasonStartDate: seasonStartDate || undefined,
-                    totalWeeks: parseNumberInput(totalWeeks, 16),
-                    regularSeasonWeeks: parseNumberInput(regularSeasonWeeks, 13),
+                    seasonLength,
                     statCorrectionHours: parseNumberInput(statCorrectionHours, 36),
                     irPassesPerSeason: parseNumberInput(irPassesPerSeason, 1),
                     useLeagueMedian,
-                    scoringPreset,
                     maxMembers: parsedCap,
                     ...(parsedConsolation.length >= 2
                       ? { consolationBracketName: parsedConsolation }
                       : {}),
-                    autoRolloverAllyFlex,
                   }).then((ok) => {
                     if (!ok) return;
                     setLeagueName("");
@@ -363,84 +353,29 @@ export function LeaguesView({
                     </div>
                   ) : null}
                 </div>
-                <span className="small muted">
-                  Defaults: 16 weeks (13 + 3 playoff), Balanced scoring, 12 managers.
-                </span>
+                <div className="field-group">
+                  <span className="field-label">Season Length</span>
+                  <div className="quick-preset-row">
+                    {SEASON_LENGTH_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`btn btn-sm ${seasonLength === opt.id ? "btn-navy" : "btn-secondary"}`}
+                        aria-pressed={seasonLength === opt.id}
+                        onClick={() => setSeasonLength(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="small muted">
+                    {SEASON_LENGTH_OPTIONS.find((opt) => opt.id === seasonLength)?.detail}. Every
+                    league uses the same All-Around scoring.
+                  </span>
+                </div>
 
                 <DisclosureGroup inset title="Advanced options">
-                  <fieldset className="preset-grid-fieldset">
-                    <legend className="field-label" style={{ marginBottom: "6px" }}>
-                      Scoring Preset
-                    </legend>
-                    <div className="preset-grid">
-                      {presetList.map((preset) => (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          className="preset-card"
-                          aria-pressed={scoringPreset === preset.id}
-                          onClick={() => setScoringPreset(preset.id)}
-                        >
-                          <div className="preset-card-title">{preset.name}</div>
-                          <div className="preset-card-sub">{preset.subtitle}</div>
-                        </button>
-                      ))}
-                    </div>
-                  </fieldset>
-
-                  <div className="field-group">
-                    <span className="field-label">Season Length</span>
-                    <div className="quick-preset-row">
-                      {SEASON_LENGTH_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.total}
-                          type="button"
-                          className={`btn btn-sm ${
-                            parseNumberInput(totalWeeks, 16) === opt.total &&
-                            parseNumberInput(regularSeasonWeeks, 13) === opt.regular
-                              ? "btn-navy"
-                              : "btn-secondary"
-                          }`}
-                          onClick={() => {
-                            setTotalWeeks(String(opt.total));
-                            setRegularSeasonWeeks(String(opt.regular));
-                          }}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
                   <div className="grid-2 form-grid">
-                    <div className="field-group">
-                      <label className="field-label" htmlFor="new-lg-total">
-                        Total Weeks (2–26)
-                      </label>
-                      <input
-                        id="new-lg-total"
-                        type="number"
-                        min={2}
-                        max={26}
-                        className="input tabular"
-                        value={totalWeeks}
-                        onChange={(e) => setTotalWeeks(e.target.value)}
-                      />
-                    </div>
-                    <div className="field-group">
-                      <label className="field-label" htmlFor="new-lg-reg">
-                        Regular Weeks
-                      </label>
-                      <input
-                        id="new-lg-reg"
-                        type="number"
-                        min={1}
-                        max={26}
-                        className="input tabular"
-                        value={regularSeasonWeeks}
-                        onChange={(e) => setRegularSeasonWeeks(e.target.value)}
-                      />
-                    </div>
                     <div className="field-group">
                       <label className="field-label" htmlFor="new-lg-cap">
                         Max Managers (4–24)
@@ -522,14 +457,6 @@ export function LeaguesView({
                       onChange={(e) => setUseLeagueMedian(e.target.checked)}
                     />
                     League Median Ghost for odd member counts
-                  </label>
-                  <label style={CHECKBOX_ROW_STYLE}>
-                    <input
-                      type="checkbox"
-                      checked={autoRolloverAllyFlex}
-                      onChange={(e) => setAutoRolloverAllyFlex(e.target.checked)}
-                    />
-                    Auto-carry last Ally Flex pick when eligible
                   </label>
                 </DisclosureGroup>
 

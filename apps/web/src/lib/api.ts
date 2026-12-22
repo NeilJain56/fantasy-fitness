@@ -116,15 +116,12 @@ export function createPrivateLeague(
     name: string;
     timezone: string;
     seasonStartDate?: string | undefined;
-    totalWeeks: number;
-    regularSeasonWeeks: number;
+    seasonLength: "long" | "short";
     statCorrectionHours: number;
     irPassesPerSeason: number;
     useLeagueMedian: boolean;
-    scoringPreset?: ScoringPresetId | undefined;
     maxMembers?: number | undefined;
     consolationBracketName?: string | undefined;
-    autoRolloverAllyFlex?: boolean | undefined;
   },
 ): Promise<CreateLeagueResponse> {
   return requestJson<CreateLeagueResponse>("/api/leagues", { method: "POST", token, body });
@@ -174,7 +171,7 @@ export function saveAllyPick(
   token: string,
   leagueId: string,
   weekNumber: number,
-  body: { targetUserId: string; metricCategory: MetricCategory },
+  body: { metricCategory: MetricCategory },
 ): Promise<{ pick: AllyPickRecord }> {
   return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/weeks/${weekNumber}/ally-pick`, {
     method: "PUT",

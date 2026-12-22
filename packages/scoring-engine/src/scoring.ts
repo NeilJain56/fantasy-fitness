@@ -45,6 +45,22 @@ const WORKOUT_OVERLAP_COLLAPSE_RATIO = 0.5;
  */
 const CROSS_WATCH_OVERRIDABLE = new Set<Provenance | undefined>(["watch", undefined]);
 
+/**
+ * Walking workouts earn nothing beyond their steps: some watches log an unplanned walk as a workout
+ * on their own (Pixel Watch, WHOOP), some ask first (Apple Watch) and some never do (Garmin), so
+ * crediting walks as workouts would reward the brand, not the person (docs/BALANCE_SIM.md).
+ */
+export function isWalkingWorkoutType(type: string): boolean {
+  const normalized = type
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+  return normalized === "walking" || normalized === "walk";
+}
+
+/** The weekly Cardio Trend bonus needs average resting HR at least this far below the baseline. */
+export const CARDIO_TREND_MIN_DROP_BPM = 1;
+
 interface WorkoutSpan {
   startMs: number;
   endMs: number;
@@ -542,8 +558,10 @@ export function scoreWeeklyCardioTrend(
     }
   }
 
-  const hrImprovedOrHeld = hrCount > 0 && hrSum / hrCount - FLOAT_EPSILON <= baseline.avgRestingHr;
-  return hrImprovedOrHeld ? roundPoints(ruleset.cardioTrendWeeklyBonus) : 0;
+  const hrImproved =
+    hrCount > 0 &&
+    hrSum / hrCount - FLOAT_EPSILON <= baseline.avgRestingHr - CARDIO_TREND_MIN_DROP_BPM;
+  return hrImproved ? roundPoints(ruleset.cardioTrendWeeklyBonus) : 0;
 }
 
 export interface ScoreUserWeekInput {
@@ -587,8 +605,11 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
   const workoutsByDate = new Map<string, WorkoutEvent[]>();
   const oauthWorkoutsByDate = new Map<string, WorkoutEvent[]>();
   const autoWorkoutDates = new Set<string>();
-  // Every deduped watch workout per day, any length: the cross-watch source of Active and Zone 2.
+  // Every deduped non-walking watch workout per day, any length: the cross-watch source of Active,
+  // Zone 2 and the workout bonus.
   const watchWorkoutsByDate = new Map<string, WorkoutEvent[]>();
+  // Days with any watch workout at all (walks included), whose snapshot workoutCount is replaced.
+  const watchWorkoutDates = new Set<string>();
   const minDurationSec = ruleset.workoutBonusMinMinutes * 60;
 
   const keptSpansBySource = new Map<string, WorkoutSpan[]>();
@@ -644,6 +665,10 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
     }
 
     if (workout.provenance === "watch") {
+      watchWorkoutDates.add(localDate);
+      if (isWalkingWorkoutType(workout.type)) {
+        continue;
+      }
       const watchList = watchWorkoutsByDate.get(localDate) ?? [];
       watchList.push(workout);
       watchWorkoutsByDate.set(localDate, watchList);
@@ -777,6 +802,17 @@ export function scoreUserWeek(input: ScoreUserWeekInput): WeeklyUserScoreBreakdo
           dayWatchWorkouts.reduce((sum, w) => sum + (w.zone2Minutes ?? 0), 0),
         );
         if (zone2Minutes > 0) fieldProvenance.zone2Minutes = "watch";
+      }
+      // The watch's own daily workoutCount counts walks and short sessions; recount from workouts.
+      if (
+        watchWorkoutDates.has(localDate) &&
+        CROSS_WATCH_OVERRIDABLE.has(fieldProvenance.workoutCount)
+      ) {
+        qualifyingWorkoutCount = dayWatchWorkouts.filter(
+          (w) => w.durationSec >= minDurationSec,
+        ).length;
+        if (qualifyingWorkoutCount > 0) fieldProvenance.workoutCount = "watch";
+        else delete fieldProvenance.workoutCount;
       }
     }
 

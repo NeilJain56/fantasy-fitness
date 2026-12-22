@@ -180,7 +180,7 @@ describe("Leagues list: Your leagues · Join · Create (no league tools)", () =>
     }
   });
 
-  it("Create defaults to name + start date + timezone; everything else is under Advanced options", () => {
+  it("Create shows name, start date, timezone and Long/Short season length; everything else is under Advanced options", () => {
     const html = renderLeagues();
     const createStart = html.indexOf("Create a League");
     const advancedStart = html.indexOf("Advanced options");
@@ -191,7 +191,17 @@ describe("Leagues list: Your leagues · Join · Create (no league tools)", () =>
       expect(at, id).toBeGreaterThan(createStart);
       expect(at, id).toBeLessThan(advancedStart);
     }
-    for (const id of ["new-lg-total", "new-lg-reg", "new-lg-cap", "new-lg-corr", "new-lg-ir"]) {
+    const text = stripTags(html);
+    const seasonLengthAt = html.indexOf("Season Length");
+    expect(seasonLengthAt).toBeGreaterThan(createStart);
+    expect(seasonLengthAt).toBeLessThan(advancedStart);
+    expect(text).toContain("16 weeks: 13 regular + 3 playoff");
+    // One league type: no scoring presets and no custom week counts.
+    expect(html).not.toContain("preset-card");
+    for (const id of ["new-lg-total", "new-lg-reg"]) {
+      expect(html.indexOf(`id="${id}"`), id).toBe(-1);
+    }
+    for (const id of ["new-lg-cap", "new-lg-corr", "new-lg-ir"]) {
       expect(html.indexOf(`id="${id}"`), id).toBeGreaterThan(advancedStart);
     }
     expect(detailsOpenTagFor(html, "Advanced options")).toContain("is-inset");

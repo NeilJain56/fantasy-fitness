@@ -319,3 +319,12 @@ describe("App shell (source contract): walkthrough, no sync gate page, edge-to-e
     expect(cap).toContain('backgroundColor: "#edeff2"');
   });
 });
+
+describe("WHOOP step source tip", () => {
+  it("says WHOOP's own steps count on iPhone and phone steps count on Android", () => {
+    expect(watchSetupTip("whoop", "ios")).toContain("keep Steps on");
+    expect(watchSetupTip("whoop", "android")).toContain(
+      "the steps your phone counts are what score",
+    );
+  });
+});

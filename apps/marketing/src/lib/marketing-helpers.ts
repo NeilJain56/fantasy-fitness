@@ -1,4 +1,5 @@
 import {
+  ALLY_FLEX_MULTIPLIER,
   type DailyMetricSnapshot,
   type MetricCategory,
   roundPoints,
@@ -422,7 +423,7 @@ export function computeInteractiveWeekPreview(input: InteractiveWeekInput): Inte
 
   const allyFlexPoints =
     input.allyFlexCategory && input.allyFlexTargetPoints !== undefined
-      ? roundPoints(clampNonNegative(input.allyFlexTargetPoints))
+      ? roundPoints(clampNonNegative(input.allyFlexTargetPoints) * ALLY_FLEX_MULTIPLIER)
       : 0;
 
   const ownTotalPoints = roundPoints(
