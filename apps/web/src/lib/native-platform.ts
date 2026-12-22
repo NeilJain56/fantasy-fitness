@@ -28,9 +28,17 @@ const PREF_WATCH_CONNECTED_UID_KEY = "ff_native_watch_connected_uid_v1";
 const PREF_WATCH_BRAND_KEY = "ff_native_watch_brand_v1";
 const PREF_WATCH_BRAND_UID_KEY = "ff_native_watch_brand_uid_v1";
 
-function readViteEnv(name: string): string | undefined {
-  const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
-  const raw = meta.env?.[name];
+type ViteEnv = { VITE_API_BASE_URL?: string; VITE_PUBLIC_APP_ORIGIN?: string } | undefined;
+
+/**
+ * Vite replaces only static `import.meta.env.VITE_*` reads at build time; a dynamic key
+ * (`env[name]`) stays undefined in production bundles, so each variable is read by name.
+ */
+function readViteEnv(name: "VITE_API_BASE_URL" | "VITE_PUBLIC_APP_ORIGIN"): string | undefined {
+  const raw =
+    name === "VITE_API_BASE_URL"
+      ? (import.meta as unknown as { env: ViteEnv }).env?.VITE_API_BASE_URL
+      : (import.meta as unknown as { env: ViteEnv }).env?.VITE_PUBLIC_APP_ORIGIN;
   return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined;
 }
 
