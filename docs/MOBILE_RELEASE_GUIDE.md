@@ -14,7 +14,7 @@ Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capa
 - **Auth Ownership:** `skipNativeAuth: true` — Capacitor provides native Google/Apple credentials while Firebase JS SDK (`apps/web/src/lib/firebase.ts`) owns the session via `signInWithCredential()`.
 - **Health Sync Permissions (Strictly Read-Only):**
   - **iOS (`App.entitlements` & `Info.plist`):** `com.apple.developer.healthkit = true`, `com.apple.developer.applesignin = ["Default"]`, `NSHealthShareUsageDescription` only (no write key, no clinical records).
-  - **Android (`AndroidManifest.xml`):** Only 5 Health Connect read permissions remain after merging (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`). All other read/write permissions (including `READ_VO2_MAX`, which scoring no longer uses) are stripped via `tools:node="remove"`.
+  - **Android (`AndroidManifest.xml`):** Only 5 Health Connect read permissions remain after merging (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`), plus `READ_HEALTH_DATA_IN_BACKGROUND` for background sync (WorkManager job `BackgroundHealthSyncWorker`, asked for once after the first foreground sync). All other read/write permissions (including `READ_VO2_MAX`, which scoring no longer uses) are stripped via `tools:node="remove"`.
   - **Privacy Policy Rationale:** `health_connect_privacy_policy_url = https://fantasyfitness.club/privacy`.
 
 ## 2. Store Submission Metadata & Required URLs (Ready to Paste)
@@ -29,7 +29,7 @@ Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capa
 | **Terms URL** | `https://fantasyfitness.club/terms` | `https://fantasyfitness.club/terms` |
 | **Account Deletion URL** | In-app (`Settings → Account & Privacy → Delete Account`) | `https://fantasyfitness.club/support#delete-account` (links to web self-serve deletion) |
 | **Privacy Manifest / Data Safety** | `PrivacyInfo.xcprivacy`: `NSPrivacyTracking = false`; Health & Fitness, User ID, Name, Email = App Functionality (not tracking) | Encrypted in transit; not shared with third parties; self-serve Health Data Purge + Account Deletion |
-| **Reviewer Notes** | *"Free private friend-league game (no wagering, prizes, or IAP). Requests read-only Apple HealthKit access strictly for capped weekly matchup points (once-a-day pull + anytime Check Data Pull). Never writes to Apple Health. Includes Locker Room Chat Report/Mute controls and in-app Delete Health Data + Delete Account in Settings."* | Complete **Health Connect Console Declaration** for the 5 read scopes (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`) + attach a short walkthrough video showing Connect Watch → Check Data Pull → Delete Account. |
+| **Reviewer Notes** | *"Free private friend-league game (no wagering, prizes, or IAP). Requests read-only Apple HealthKit access strictly for capped weekly matchup points (automatic syncs, including HealthKit background delivery, + anytime Check Data Pull). Never writes to Apple Health. Includes Locker Room Chat Report/Mute controls and in-app Delete Health Data + Delete Account in Settings."* | Complete **Health Connect Console Declaration** for the 5 read scopes (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`) and `READ_HEALTH_DATA_IN_BACKGROUND` (justification: keeps weekly matchup scores current without opening the app) + attach a short walkthrough video showing Connect Watch → Check Data Pull → Delete Account. |
 
 ## 3. Local Sync Workflow
 
@@ -48,7 +48,7 @@ npx cap sync
 
 ## 4. iOS App Store Connect & TestFlight Setup (One-Time)
 
-1. **Apple Developer Portal:** Register App ID `club.fantasyfitness.app`, enable **HealthKit** (read-only) and **Sign in with Apple**.
+1. **Apple Developer Portal:** Register App ID `club.fantasyfitness.app`, enable **HealthKit** (read-only, with **Background Delivery**; `App.entitlements` sets `com.apple.developer.healthkit.background-delivery`) and **Sign in with Apple**.
 2. **Firebase iOS App:** Register `club.fantasyfitness.app` in Firebase Console (`dynamic-arcade-d5zxv`), download `GoogleService-Info.plist` into `apps/mobile/ios/App/App/` (gitignored), add its `REVERSED_CLIENT_ID` URL scheme to `Info.plist`, and enable **Apple** Sign-In.
 3. **Build & Upload:** Open `apps/mobile/ios/App/App.xcodeproj` in **Xcode 16.3+**, select your Team under Signing & Capabilities, archive (`Product > Archive`), and upload to **TestFlight**.
 

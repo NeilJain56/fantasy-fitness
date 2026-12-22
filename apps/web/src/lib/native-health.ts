@@ -21,6 +21,10 @@ import {
   localDateTimeToUtcIso,
 } from "@fantasy-fitness/scoring-engine";
 import {
+  type BackgroundHealthSyncConfig,
+  configureBackgroundHealthSync,
+} from "./background-sync.js";
+import {
   clearStoredSyncToken,
   ensureNativeSyncToken,
   getApiBaseUrl,
@@ -32,7 +36,8 @@ import {
   setNativeWatchConnected,
 } from "./native-platform.js";
 
-export const NATIVE_SYNC_THROTTLE_MS = 24 * 60 * 60 * 1000;
+// Opening the app syncs again once 15 minutes have passed (background syncs fill the gaps between).
+export const NATIVE_SYNC_THROTTLE_MS = 15 * 60 * 1000;
 const ROLLING_SYNC_DAYS = 7;
 const MAX_WORKOUT_PAGES = 5;
 const STEP_SOURCE_SAMPLE_LIMIT = 1000;
@@ -115,6 +120,8 @@ export interface NativeHealthSyncDeps {
     userId?: string,
   ) => Promise<string>;
   now: () => Date;
+  /** Hands the native background sync what it needs after a foreground sync. Optional in tests. */
+  configureBackgroundSync?: (config: BackgroundHealthSyncConfig) => Promise<void>;
 }
 
 function getDefaultDeps(): NativeHealthSyncDeps {
@@ -131,6 +138,7 @@ function getDefaultDeps(): NativeHealthSyncDeps {
     ensureToken: (getFirebaseIdToken, forceRotate, userId) =>
       ensureNativeSyncToken(getFirebaseIdToken, getNativePlatform(), { forceRotate, userId }),
     now: () => new Date(),
+    configureBackgroundSync: configureBackgroundHealthSync,
   };
 }
 
@@ -673,6 +681,14 @@ export async function syncNativeWatchHealth(params: {
   if (!hadReadError) {
     await deps.setLastSyncAt(syncedAt, params.userId);
     await deps.setWatchConnected(true, params.userId);
+    await deps
+      .configureBackgroundSync?.({
+        apiBaseUrl: apiBase,
+        token: syncToken,
+        timeZone: params.timeZone,
+        dayResetHour: resetHour,
+      })
+      .catch(() => undefined);
   }
   return {
     skipped: false,

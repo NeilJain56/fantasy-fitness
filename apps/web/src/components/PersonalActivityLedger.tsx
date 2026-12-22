@@ -49,7 +49,7 @@ export function PersonalActivityLedger({
         <span className="tabular">
           {metricsRange
             ? `${formatCalendarRange(metricsRange.from, metricsRange.to)} · Read-only watch totals`
-            : "Read-only watch totals synced automatically once a day"}
+            : "Read-only watch totals, synced automatically through the day"}
         </span>
       </div>
 

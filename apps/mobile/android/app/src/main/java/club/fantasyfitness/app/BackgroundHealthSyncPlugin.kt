@@ -1,0 +1,113 @@
+package club.fantasyfitness.app
+
+import androidx.activity.result.ActivityResult
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
+import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.permission.HealthPermission
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
+import com.getcapacitor.annotation.CapacitorPlugin
+import java.time.ZoneId
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+/** JS bridge for `apps/web/src/lib/background-sync.ts`. */
+@CapacitorPlugin(name = "BackgroundHealthSync")
+class BackgroundHealthSyncPlugin : Plugin() {
+    private val scope = CoroutineScope(Dispatchers.Main)
+
+    private val store: BackgroundSyncStore
+        get() = BackgroundSyncStore(context)
+
+    @PluginMethod
+    fun configure(call: PluginCall) {
+        val apiBaseUrl = call.getString("apiBaseUrl")?.takeIf { it.isNotBlank() }
+        val token = call.getString("token")?.takeIf { it.isNotBlank() }
+        val timeZone = call.getString("timeZone")?.takeIf { runCatching { ZoneId.of(it) }.isSuccess }
+        if (apiBaseUrl == null || token == null || timeZone == null) {
+            call.reject("apiBaseUrl, token and a valid timeZone are required")
+            return
+        }
+        store.save(BackgroundSyncStore.Config(apiBaseUrl, timeZone, call.getInt("dayResetHour") ?: 0), token)
+        schedule()
+
+        scope.launch {
+            val granted = backgroundReadGranted()
+            // Ask once; a player who declines is not asked again after every sync.
+            if (granted == false && backgroundReadSupported() && !store.backgroundPermissionRequested) {
+                store.backgroundPermissionRequested = true
+                val intent =
+                    PermissionController.createRequestPermissionResultContract()
+                        .createIntent(context, setOf(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND))
+                startActivityForResult(call, intent, "onBackgroundPermissionResult")
+            } else {
+                call.resolve(statusPayload(granted))
+            }
+        }
+    }
+
+    @ActivityCallback
+    private fun onBackgroundPermissionResult(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        scope.launch { call.resolve(statusPayload(backgroundReadGranted())) }
+    }
+
+    @PluginMethod
+    fun disable(call: PluginCall) {
+        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        store.clear()
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun status(call: PluginCall) {
+        scope.launch { call.resolve(statusPayload(backgroundReadGranted())) }
+    }
+
+    private fun schedule() {
+        val request =
+            PeriodicWorkRequestBuilder<BackgroundHealthSyncWorker>(1, TimeUnit.HOURS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+        WorkManager.getInstance(context)
+            .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    private fun backgroundReadSupported(): Boolean {
+        if (HealthConnectClient.getSdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) return false
+        val client = HealthConnectClient.getOrCreate(context)
+        return client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+            HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    }
+
+    /** null when Health Connect is unavailable on this phone. */
+    private suspend fun backgroundReadGranted(): Boolean? {
+        if (HealthConnectClient.getSdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) return null
+        val granted = HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
+        return HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in granted
+    }
+
+    private fun statusPayload(backgroundReadGranted: Boolean?): JSObject {
+        val payload = JSObject()
+        payload.put("enabled", store.config() != null && store.token() != null)
+        backgroundReadGranted?.let { payload.put("backgroundReadGranted", it) }
+        store.lastRunAt?.let { payload.put("lastRunAt", it) }
+        store.lastResult?.let { payload.put("lastResult", it) }
+        return payload
+    }
+
+    private companion object {
+        const val WORK_NAME = "ff-background-health-sync"
+    }
+}

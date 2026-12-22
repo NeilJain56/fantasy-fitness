@@ -231,7 +231,7 @@ export function SetupWalkthrough({
             </h1>
             <p className="walkthrough-text">
               {connected
-                ? `${watchBrandName(selectedBrand)} data syncs once a day.`
+                ? `${watchBrandName(selectedBrand)} data syncs automatically through the day.`
                 : watchSetupTip(selectedBrand, platform)}
             </p>
             {connected && pullVerified ? (

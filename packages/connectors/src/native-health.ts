@@ -67,6 +67,12 @@ export interface NormalizeNativeHealthOptions {
   zone2MaxBpm?: number | undefined;
   maxDaysPerBatch?: number | undefined;
   maxWorkoutsPerBatch?: number | undefined;
+  /**
+   * Drop days (and their workouts) before this local date. Background syncs read sleep from the
+   * evening before their window so the first day's sleep is complete, which would otherwise emit a
+   * partial earlier day that overwrites a good stored total.
+   */
+  fromLocalDate?: string | undefined;
 }
 
 export interface NativeHealthDayPayload {
@@ -681,10 +687,15 @@ export function normalizeNativeHealthSamples(
   }
 
   // 7. Build final days (omitting all-zero empty days so locked devices never wipe valid totals)
+  const fromLocalDate =
+    typeof options.fromLocalDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(options.fromLocalDate)
+      ? options.fromLocalDate
+      : undefined;
   let omittedEmptyDays = 0;
   const days: NativeHealthDayPayload[] = [];
   const sortedDates = [...dayMap.keys()].sort();
   for (const localDate of sortedDates) {
+    if (fromLocalDate !== undefined && localDate < fromLocalDate) continue;
     const acc = dayMap.get(localDate);
     if (!acc) continue;
     const steps = clamp(Math.round(acc.steps), 0, 250_000);
@@ -740,7 +751,11 @@ export function normalizeNativeHealthSamples(
     });
   }
 
-  const workouts: NativeHealthWorkoutPayload[] = keptWorkouts.map((w) => {
+  const emittedWorkouts =
+    fromLocalDate === undefined
+      ? keptWorkouts
+      : keptWorkouts.filter((w) => w.localDate >= fromLocalDate);
+  const workouts: NativeHealthWorkoutPayload[] = emittedWorkouts.map((w) => {
     const derivedMin = Math.round(w.derivedZone2Sec / 60);
     const zone2Minutes = w.hasHrSamples
       ? clamp(derivedMin, 0, Math.min(1440, Math.ceil(w.durationSec / 60)))

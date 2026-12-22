@@ -272,7 +272,7 @@ export function WatchConnectPanel({
       </div>
 
       <div className="sync-module-footer">
-        <span className="small muted">Syncs once a day.</span>
+        <span className="small muted">Syncs automatically through the day.</span>
         {onOpenPrivacyModal ? (
           <button
             type="button"

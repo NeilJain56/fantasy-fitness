@@ -1122,7 +1122,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         setBannerSuccess(
           gotData
             ? `Watch connected! Synced ${result.daysSynced} day(s) and ${result.workoutsSynced} workout(s).`
-            : "Watch connected! Daily totals will sync automatically once a day.",
+            : "Watch connected! Your stats will sync automatically through the day.",
         );
       }
     } catch (err) {

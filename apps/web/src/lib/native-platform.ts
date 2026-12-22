@@ -1,6 +1,7 @@
 import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
 import { Preferences } from "@capacitor/preferences";
+import { disableBackgroundHealthSync } from "./background-sync";
 
 export type NativePlatformName = "ios" | "android" | "web";
 export type WatchBrandId = "apple_watch" | "garmin" | "pixel_watch" | "whoop";
@@ -171,6 +172,7 @@ export async function clearStoredSyncToken(): Promise<void> {
 
 export async function clearAllNativeWatchPrefs(): Promise<void> {
   await Promise.all([
+    disableBackgroundHealthSync(),
     Preferences.remove({ key: PREF_SYNC_TOKEN_KEY }),
     Preferences.remove({ key: PREF_SYNC_TOKEN_UID_KEY }),
     Preferences.remove({ key: PREF_LAST_SYNC_AT_KEY }),

@@ -107,7 +107,7 @@ const FAQ_ITEMS = [
   {
     question: "Which watches and wearables work?",
     answer:
-      "Apple Watch, Garmin, Pixel Watch, and WHOOP. Connect once through Apple Health on iPhone or Health Connect on Android for automatic daily pulls and an anytime data-pull check, with no manual logging or file uploads.",
+      "Apple Watch, Garmin, Pixel Watch, and WHOOP. Connect once through Apple Health on iPhone or Health Connect on Android for automatic syncs through the day and an anytime data-pull check, with no manual logging or file uploads.",
   },
   {
     question: "Is it fair if one friend runs marathons and another lifts weights?",
