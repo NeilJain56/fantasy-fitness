@@ -73,8 +73,8 @@ export function landingTab(urlTab: AppTab | null | undefined, input: NavInput): 
   return urlTab ? coerceTab(urlTab, input) : "leagues";
 }
 
-/** Sub-tabs inside a league page. `manage` is commissioner-only. */
-export type LeagueSubTab = "matchup" | "standings" | "ally" | "manage";
+/** Sub-tabs inside a league page: Matchup · Standings · Ally · Metrics, then Manage (commissioner only). */
+export type LeagueSubTab = "matchup" | "standings" | "ally" | "metrics" | "manage";
 
 export interface LeagueSubTabDef {
   id: LeagueSubTab;
@@ -86,6 +86,7 @@ export function leagueSubTabs(showManage: boolean): readonly LeagueSubTabDef[] {
     { id: "matchup", label: "Matchup" },
     { id: "standings", label: "Standings" },
     { id: "ally", label: "Ally" },
+    { id: "metrics", label: "Metrics" },
   ];
   return showManage ? [...base, { id: "manage", label: "Manage" }] : base;
 }

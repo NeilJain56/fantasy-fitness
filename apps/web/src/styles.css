@@ -3760,3 +3760,357 @@ a.settings-row:focus-visible {
   font-weight: 700;
   color: var(--ink-primary);
 }
+
+/* Matchup: swipe between this week's matchups */
+.matchup-pager {
+  justify-content: space-between;
+}
+
+.matchup-pager .week-stepper-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.matchup-pager-count {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.matchup-bye-note {
+  margin: 10px 16px 0;
+}
+
+.team-ally-line {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.team-ir-note {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--flag-gold);
+}
+
+.team-score-col.right .team-ir-note {
+  align-self: flex-end;
+}
+
+/* Small, quiet actions at the bottom of the matchup card */
+.matchup-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 8px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.btn-ghost {
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--bg-zebra);
+  color: var(--ink-primary);
+}
+
+.btn.btn-xs {
+  min-height: 32px;
+  padding: 4px 8px;
+  gap: 4px;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  font-weight: 600;
+  border-radius: 999px;
+}
+
+/* Metrics tab */
+.metrics-week {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.metrics-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.metrics-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-zebra);
+}
+
+.metrics-tile-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.metrics-tile-value {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.metrics-chips {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.metrics-chip {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.metrics-chip.is-on {
+  border-color: var(--navy);
+  background: var(--navy-tint);
+  color: var(--navy);
+}
+
+.metrics-chart {
+  display: block;
+  overflow: visible;
+}
+
+.metrics-bar {
+  fill: var(--navy);
+}
+
+.metrics-bar-empty {
+  fill: var(--border-subtle);
+}
+
+.metrics-bar-value {
+  font-size: 9px;
+  font-weight: 600;
+  fill: var(--ink-secondary);
+}
+
+.metrics-axis {
+  font-size: 10px;
+  fill: var(--ink-muted);
+}
+
+.metrics-line-me {
+  fill: none;
+  stroke: var(--navy);
+  stroke-width: 2;
+}
+
+.metrics-line-opp {
+  fill: none;
+  stroke: var(--ink-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.metrics-dot {
+  fill: var(--navy);
+}
+
+.metrics-dot-win {
+  fill: var(--turf-green);
+}
+
+.metrics-dot-loss {
+  fill: var(--broadcast-red);
+}
+
+.metrics-season {
+  margin: 0;
+}
+
+.metrics-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.metrics-key {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px solid var(--navy);
+}
+
+.metrics-key-opp {
+  margin-left: 8px;
+  border-top: 2px dashed var(--ink-muted);
+}
+
+.metrics-past {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.metrics-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.metrics-boxscore-summary {
+  justify-content: space-between;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.metrics-past-summary {
+  padding: 0 16px;
+}
+
+.metrics-summary::-webkit-details-marker {
+  display: none;
+}
+
+details[open] > .metrics-summary svg {
+  transform: rotate(180deg);
+}
+
+.metrics-past-week {
+  flex: 0 0 auto;
+}
+
+.metrics-past-score {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.metrics-result {
+  flex: 0 0 auto;
+  min-width: 18px;
+  font-weight: 800;
+  color: var(--ink-secondary);
+}
+
+.metrics-result.is-win {
+  color: var(--turf-green);
+}
+
+.metrics-result.is-loss {
+  color: var(--broadcast-red);
+}
+
+.metrics-past-body {
+  padding: 0 16px 16px;
+}
+
+/* Ally tab: week, ally, tap a metric */
+.ally-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ally-week-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.ally-lock {
+  font-weight: 600;
+  color: var(--flag-gold);
+}
+
+.ally-lock.is-locked {
+  color: var(--ink-muted);
+}
+
+.ally-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ally-name {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.ally-metrics {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.ally-metric {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ally-metric.is-on {
+  border: 2px solid var(--navy);
+  background: var(--navy-tint);
+  color: var(--navy);
+}
+
+.ally-metric:has(input:focus-visible) {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+
+.ally-metric.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ally-status {
+  margin: 0;
+  text-align: center;
+}

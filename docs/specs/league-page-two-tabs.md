@@ -29,19 +29,29 @@ People wanted to pick a league and then see everything about that one league.
 - **League page** (`LeagueDetailView`, still under the Leagues tab): the app header shows the league
   name as the page title with a back chevron (tapping the Leagues tab again or swiping right from the
   left edge also returns), then an accessible segmented tablist (≥ 44px, arrow-key navigation):
-  **Matchup · Standings · Ally**, plus **Manage** for the commissioner only. The role is announced to
+  **Matchup · Standings · Ally · Metrics**, plus **Manage** last for the commissioner only. The role is announced to
   screen readers. (Updated by [`mobile-walkthrough-and-modern-ui.md`](./mobile-walkthrough-and-modern-ui.md).)
   Tapping the Leagues tab again while on a league page returns to the list.
-  - **Matchup:** this week's matchup with a compact `‹ This week (Wk 3) ›` stepper on the matchup
-    card. You can step back to past weeks, and forward only up to this week. Before kickoff it is an
-    empty state for everyone: "Season starts {date}" and how many managers have joined (the
-    commissioner also gets an Invite friends button that opens Manage). Invites live only in Manage.
-    Once the season runs, the Scoring Rules modal, IR Pass, and share card stay here.
-  - **Standings:** the standings tables and brackets. Non-commissioners (and the web viewer) also
+  - **Matchup:** this week only. Your matchup comes first; swipe (or use the ‹ › arrows) to page
+    through the league's other matchups this week. Each shows both teams with record, ally name and
+    score, the win probability bar, and the head-to-head breakdown table (the highlight). Scoring
+    rules, Ally pick, IR pass and Share are small buttons at the bottom. Earlier weeks live in
+    Metrics. Before kickoff it is an empty state for everyone: "Season starts {date}" and how many
+    managers have joined (the commissioner also gets an Invite friends button that opens Manage).
+  - **Metrics:** your own numbers. This week first (steps per day, sleep average, Zone 2 and active
+    minutes, a daily chart you can switch between steps, sleep, Zone 2, active and points, and a
+    collapsed daily box score), then a season chart of your points against your opponent's each
+    week, then every earlier week as a collapsed row ("W 112.4–98.1 vs Alex") that opens to the same
+    stats and chart. Days with no synced data are left out of averages.
+  - **Standings:** the standings tables and brackets, counting final results only (no live-scores
+    toggle). Non-commissioners (and the web viewer) also
     get a collapsed **League Info** module at the bottom with the read-only roster, scoring rules,
     and Leave League (signed-in managers of real leagues).
-  - **Ally:** only the weekly Ally Flex pick. The web viewer shows the current pick and points to the
-    mobile app to change it.
+  - **Ally:** only the weekly Ally Flex pick, for the next week that hasn't locked. It states that
+    week, its dates and the lock countdown, shows the drawn ally, and lists the four pickable
+    metrics (Steps, Sleep, Zone 2, Active + workouts). Tapping one saves it; tap another to switch
+    until the lock. No week dropdown, Save button or summary line. The web viewer shows the
+    choices disabled and points to the mobile app.
   - **Manage** (`LeagueManagePanel variant="manage"`): Invites, League settings (including Lock
     Season Schedule), Scoring rules, League Roster (Drop), and Delete league, each collapsed.
 - **Removed:** `ScoreboardTicker`, the Season Schedule strip, "Week X / N · Rules vN" labels, the

@@ -25,6 +25,7 @@ import { LeagueManagePanel } from "./components/LeagueManagePanel.js";
 import { LeaguesView } from "./components/LeaguesView.js";
 import { LoginView } from "./components/LoginView.js";
 import { MatchupView } from "./components/MatchupView.js";
+import { MetricsView } from "./components/MetricsView.js";
 import { MobileAppCallout } from "./components/MobileAppCallout.js";
 import { PrivacyModal } from "./components/PrivacyModal.js";
 import { type ProfileSaveResult, SettingsView } from "./components/SettingsView.js";
@@ -191,13 +192,6 @@ function runWithFreshToken<T>(
   );
 }
 
-const CATEGORY_DISPLAY_NAMES: Record<MetricCategory, string> = {
-  steps: "Steps",
-  sleep: "Sleep Quality",
-  zone2Minutes: "Zone 2 Aerobic",
-  activeMinutes: "Active Minutes",
-};
-
 export interface AppProps {
   /** Optional overrides used for deterministic SSR tests. */
   isNativeOverride?: boolean | undefined;
@@ -273,7 +267,8 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   }>({ lastPullNoData: false, lastPullError: null });
 
   const [selectedWeek, setSelectedWeek] = useState<number>(3);
-  const [includeProvisional, setIncludeProvisional] = useState<boolean>(false);
+  // Standings count final results only (there is no live-scores toggle).
+  const [includeProvisional] = useState<boolean>(false);
 
   const [liveLeagues, setLiveLeagues] = useState<LeagueRecord[]>([]);
   /** League whose data is loaded into the live* state (NO_LEAGUE_ID = none loaded). */
@@ -1249,23 +1244,17 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
-  async function handleSelectWeek(nextWeek: number) {
-    setSelectedWeek(nextWeek);
-    clearAlerts();
-    if (isLiveAuthenticated && session) {
-      setBusy(true);
-      try {
-        const token = await session.getToken();
-        const m = await fetchWeekMatchups(token, activeLeagueId, nextWeek);
-        setLiveMatchups(m);
-        recordMatchupPick(activeLeagueId, nextWeek, session.uid, m);
-      } catch (err) {
-        setBannerError(err instanceof Error ? err.message : "Unable to load week matchups.");
-      } finally {
-        setBusy(false);
-      }
-    }
-  }
+  /** One earlier week's matchups for the Metrics tab (your own daily stats come with them). */
+  const handleLoadMetricsWeek = useCallback(
+    async (weekNumber: number): Promise<MatchupsResponse | null> => {
+      const activeSession = sessionRef.current;
+      if (!activeSession || activeLeagueId === NO_LEAGUE_ID) return null;
+      return runWithFreshToken(activeSession, (tok) =>
+        fetchWeekMatchups(tok, activeLeagueId, weekNumber),
+      ).catch(() => null);
+    },
+    [activeLeagueId],
+  );
 
   const handleLoadWeekPicks = useCallback(
     (weekNumber: number) => {
@@ -1284,44 +1273,27 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     [activeLeagueId, recordMatchupPick],
   );
 
-  async function handleToggleProvisional(next: boolean) {
-    setIncludeProvisional(next);
-    if (isLiveAuthenticated && session) {
-      setBusy(true);
-      try {
-        const token = await session.getToken();
-        const st = await fetchStandings(token, activeLeagueId, next);
-        setLiveStandings(st);
-      } catch (err) {
-        setBannerError(err instanceof Error ? err.message : "Unable to refresh standings.");
-      } finally {
-        setBusy(false);
-      }
-    }
-  }
-
-  async function handleSaveAllyPick(weekNumber: number, metricCategory: MetricCategory) {
+  async function handleSaveAllyPick(
+    weekNumber: number,
+    metricCategory: MetricCategory,
+  ): Promise<boolean> {
+    if (!isLiveAuthenticated || !session) return false;
     clearAlerts();
     setBusy(true);
     try {
-      if (isLiveAuthenticated && session) {
-        const token = await session.getToken();
-        // The server draws the ally; only the category is ours to choose.
-        const saved = await saveAllyPick(token, activeLeagueId, weekNumber, { metricCategory });
-        const key = `${activeLeagueId}:${weekNumber}`;
-        setLiveAllyPicks((prev) => ({
-          ...prev,
-          [key]: { targetUserId: saved.pick.targetUserId, metricCategory },
-        }));
-        await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
-      } else {
-        return;
-      }
-      setBannerSuccess(
-        `Saved Week ${weekNumber} Ally Flex pick (${CATEGORY_DISPLAY_NAMES[metricCategory]}).`,
-      );
+      const token = await session.getToken();
+      // The server draws the ally; only the metric is ours to choose.
+      const saved = await saveAllyPick(token, activeLeagueId, weekNumber, { metricCategory });
+      const key = `${activeLeagueId}:${weekNumber}`;
+      setLiveAllyPicks((prev) => ({
+        ...prev,
+        [key]: { targetUserId: saved.pick.targetUserId, metricCategory },
+      }));
+      await refreshLiveWorkspace(session, activeLeagueId, selectedWeek, includeProvisional);
+      return true;
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Could not save Ally Flex pick.");
+      setBannerError(err instanceof Error ? err.message : "Couldn't save your ally pick.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -2634,7 +2606,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                   matchupsData={effectiveMatchups}
                   standingsData={effectiveStandings}
                   selectedWeek={selectedWeek}
-                  onSelectWeek={(w) => void handleSelectWeek(w)}
                   currentUserId={currentUserId}
                   onLoadIrPreview={handleLoadIrPreview}
                   onTriggerIrPass={handleTriggerIrPass}
@@ -2648,8 +2619,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
               <>
                 <StandingsView
                   standingsData={effectiveStandings}
-                  includeProvisional={includeProvisional}
-                  onToggleProvisional={(next) => void handleToggleProvisional(next)}
                   currentUserId={currentUserId}
                   useLeagueMedian={effectiveDetail.league.useLeagueMedian}
                   consolationBracketName={effectiveDetail.league.consolationBracketName}
@@ -2663,6 +2632,16 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                   />
                 ) : null}
               </>
+            ) : activeLeagueSubTab === "metrics" ? (
+              <MetricsView
+                key={`${sessionUid ?? "signed-out"}:${activeLeagueId}:metrics`}
+                detail={effectiveDetail}
+                currentWeekMatchups={effectiveMatchups}
+                currentWeekNumber={selectedWeek}
+                standingsData={effectiveStandings}
+                currentUserId={currentUserId}
+                onLoadWeek={handleLoadMetricsWeek}
+              />
             ) : activeLeagueSubTab === "ally" ? (
               <AllyPickView
                 key={`${sessionUid ?? "signed-out"}:${activeLeagueId}`}
@@ -2674,7 +2653,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                 playoffMatchups={effectiveStandings.playoffBracket?.matchups}
                 onLoadWeekPicks={handleLoadWeekPicks}
                 onSaveAllyPick={handleSaveAllyPick}
-                busy={busy}
                 readOnlyViewer={isWebViewer}
               />
             ) : (

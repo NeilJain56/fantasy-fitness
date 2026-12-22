@@ -9,8 +9,6 @@ import { TeamShield } from "./TeamShield.js";
 
 interface StandingsViewProps {
   standingsData: StandingsResponse;
-  includeProvisional: boolean;
-  onToggleProvisional: (next: boolean) => void;
   currentUserId: string;
   useLeagueMedian: boolean;
   consolationBracketName?: string | undefined;
@@ -110,8 +108,6 @@ function renderBracketMatchupCard(pm: PlayoffSeedMatchup, profiles: Record<strin
 
 export function StandingsView({
   standingsData,
-  includeProvisional,
-  onToggleProvisional,
   currentUserId,
   useLeagueMedian,
   consolationBracketName,
@@ -134,29 +130,6 @@ export function StandingsView({
             <Award size={16} aria-hidden="true" />
             League Standings
           </h2>
-          <label
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "8px",
-              cursor: "pointer",
-              minHeight: "44px",
-              padding: "4px 11px",
-              borderRadius: "var(--radius-sm)",
-              background: "var(--bg-surface)",
-              border: "1px solid var(--border-strong)",
-              color: "var(--ink-primary)",
-              fontSize: "0.8rem",
-              fontWeight: 700,
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={includeProvisional}
-              onChange={(e) => onToggleProvisional(e.target.checked)}
-            />
-            Include Live Week Scores
-          </label>
         </div>
         <div className="module-subbar">
           <span>

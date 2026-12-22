@@ -6,33 +6,23 @@ import {
   type MetricCategory,
 } from "@fantasy-fitness/scoring-engine";
 import {
-  Activity,
   BookOpen,
-  Calendar,
   CalendarDays,
-  Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
-  Lock,
+  Handshake,
   Share2,
   ShieldAlert,
-  Sparkles,
-  Users,
   X,
 } from "lucide-react";
-import { useRef, useState } from "react";
-import { downloadLeagueReminderIcs } from "../lib/calendar-ics.js";
+import { type TouchEvent, useRef, useState } from "react";
 import {
-  buildAllyHypeMessage,
-  describeSyncTrust,
   formatCalendarDate,
   formatCalendarRange,
   formatIrPassCount,
   formatLocalDateTime,
-  formatLockCountdown,
 } from "../lib/mvp-helpers.js";
-import { getPublicAppOrigin } from "../lib/native-platform.js";
+import { copyText } from "../lib/share.js";
 import { buildMatchupSharePayload, exportMatchupShareCard } from "../lib/share-card.js";
 import type {
   IrPreviewResponse,
@@ -50,7 +40,6 @@ export interface MatchupViewProps {
   matchupsData: MatchupsResponse;
   standingsData?: StandingsResponse | undefined;
   selectedWeek: number;
-  onSelectWeek: (week: number) => void;
   currentUserId: string;
   onLoadIrPreview: (weekNumber: number) => Promise<IrPreviewResponse>;
   onTriggerIrPass: (weekNumber: number) => Promise<boolean>;
@@ -83,30 +72,6 @@ function formatPoints(pts: number): string {
   return pts.toFixed(1);
 }
 
-function statusStampClass(status: string): string {
-  if (status === "live") return "stamp stamp-live";
-  if (status === "final") return "stamp stamp-final";
-  if (status === "correcting") return "stamp stamp-correcting";
-  return "stamp stamp-upcoming";
-}
-
-function provenanceStampClass(provenance: string | null): string {
-  if (provenance === "watch" || provenance === "shortcut" || provenance === "oauth") {
-    return "stamp stamp-turf";
-  }
-  if (provenance === "manual") return "stamp stamp-correcting";
-  if (provenance === "simulator") return "stamp stamp-navy";
-  return "stamp stamp-upcoming";
-}
-
-function provenanceLabel(provenance: string | null): string {
-  if (provenance === "watch" || provenance === "shortcut") return "Watch";
-  if (provenance === "oauth") return "Synced";
-  if (provenance === "manual") return "Manual";
-  if (provenance === "simulator") return "Simulated";
-  return "Empty";
-}
-
 function formatTeamRecordLine(
   standingsData: StandingsResponse | undefined,
   userId: string,
@@ -126,52 +91,150 @@ function formatTeamRecordLine(
   return `#${entry.rank} Seed · ${record}`;
 }
 
-/**
- * Compact "‹ This week (Wk 3) ›" stepper on the matchup card. It replaces the old season
- * schedule strip and top week ticker: managers step back through past weeks, up to this week.
- */
-export function WeekStepper({
-  selectedWeek,
-  currentWeekNumber,
-  totalWeeks,
-  regularSeasonWeeks,
-  onSelectWeek,
+const STATUS_LABEL: Record<string, string> = {
+  upcoming: "Upcoming",
+  live: "Live",
+  correcting: "Stat corrections",
+  final: "Final",
+};
+
+function allyLine(side: SideScore, profiles: Record<string, MemberProfile> | undefined): string {
+  if (side.isLeagueMedian) return "League benchmark";
+  if (side.allyFlex.valid && side.allyFlex.targetUserId) {
+    return `Ally: ${getProfileName(profiles, side.allyFlex.targetUserId)} · ${CATEGORY_SHORT[side.allyFlex.metricCategory ?? "steps"]}`;
+  }
+  return "No ally pick";
+}
+
+function ScoreColumn({
+  side,
+  profiles,
+  standingsData,
+  isYou = false,
+  alignRight = false,
 }: {
-  selectedWeek: number;
-  currentWeekNumber: number;
-  totalWeeks: number;
-  regularSeasonWeeks: number;
-  onSelectWeek: (week: number) => void;
+  side: SideScore;
+  profiles: Record<string, MemberProfile> | undefined;
+  standingsData: StandingsResponse | undefined;
+  isYou?: boolean;
+  alignRight?: boolean;
 }) {
-  const thisWeek = Math.max(1, Math.min(totalWeeks, currentWeekNumber || 1));
-  const maxWeek = Math.max(thisWeek, Math.min(totalWeeks, selectedWeek));
-  const weekLabel = `${selectedWeek > regularSeasonWeeks ? "PO " : ""}Wk ${selectedWeek}`;
-  const label = selectedWeek === thisWeek ? `This week (${weekLabel})` : weekLabel;
+  const name = getProfileName(profiles, side.userId);
   return (
-    <nav className="week-stepper" aria-label="Matchup week">
-      <button
-        type="button"
-        className="week-stepper-btn"
-        aria-label="Previous week"
-        disabled={selectedWeek <= 1}
-        onClick={() => onSelectWeek(selectedWeek - 1)}
-      >
-        <ChevronLeft size={18} aria-hidden="true" />
-      </button>
-      <span className="week-stepper-label tabular" aria-live="polite">
-        {label}
-      </span>
-      <button
-        type="button"
-        className="week-stepper-btn"
-        aria-label="Next week"
-        disabled={selectedWeek >= maxWeek}
-        onClick={() => onSelectWeek(selectedWeek + 1)}
-      >
-        <ChevronRight size={18} aria-hidden="true" />
-      </button>
-    </nav>
+    <div className={`team-score-col${alignRight ? " right" : ""}`}>
+      <TeamShield
+        userId={side.userId}
+        displayName={name}
+        size="lg"
+        isLeagueMedian={side.isLeagueMedian}
+      />
+      <div className="team-meta-col">
+        <div className="team-name-row">
+          {isYou ? <span className="stamp stamp-navy">YOU</span> : null}
+          <span className="team-name-lg">{name}</span>
+        </div>
+        <div className="team-record-line tabular">
+          {formatTeamRecordLine(standingsData, side.userId, side.isLeagueMedian)}
+        </div>
+        <div className="team-ally-line">{allyLine(side, profiles)}</div>
+        <div className="score-giant tabular">{formatPoints(side.totalPoints)}</div>
+        {side.irPassApplied ? (
+          <span className="team-ir-note tabular">
+            IR floor {formatPoints(side.irPassFloorPoints)}
+          </span>
+        ) : null}
+      </div>
+    </div>
   );
+}
+
+interface LineupRow {
+  slot: string;
+  label: string;
+  isFlex?: boolean | undefined;
+  leftPts: number;
+  rightPts: number | null;
+  leftMeta: string;
+  rightMeta: string;
+}
+
+function slotPoints(side: SideScore, slot: string): number {
+  const b = side.ownBreakdown;
+  switch (slot) {
+    case "STEP":
+      return b?.categories.steps ?? 0;
+    case "SLP":
+      return b?.categories.sleep ?? 0;
+    case "Z2":
+      return b?.categories.zone2Minutes ?? 0;
+    case "ACT":
+      return b?.categories.activeMinutes ?? 0;
+    case "STRK":
+      return b?.consistencyBonusPoints ?? 0;
+    case "CRDO":
+      return b?.cardioTrendPoints ?? 0;
+    default:
+      return side.allyFlex.points;
+  }
+}
+
+/**
+ * The small line under each slot. Your own side has its daily stats (steps, sleep, minutes);
+ * everyone else's daily stats stay private, so their rows show how many days are scored.
+ */
+function slotMeta(
+  side: SideScore,
+  slot: string,
+  profiles: Record<string, MemberProfile> | undefined,
+): string {
+  if (side.isLeagueMedian) return "Median benchmark";
+  const b = side.ownBreakdown;
+  const days = b?.dailyBreakdowns ?? [];
+  const resolved = `${b?.resolvedDayCount ?? 0}d scored`;
+  const sum = (pick: (d: (typeof days)[number]) => number) =>
+    days.reduce((total, d) => total + pick(d), 0);
+  switch (slot) {
+    case "STEP":
+      return days.length ? `${sum((d) => d.steps).toLocaleString()} steps` : resolved;
+    case "SLP": {
+      if (!days.length) return resolved;
+      const slept = days.filter((d) => d.sleepMinutes > 0);
+      return slept.length
+        ? `${formatSleepDuration(Math.round(sum((d) => d.sleepMinutes) / slept.length))} avg`
+        : "No sleep logged";
+    }
+    case "Z2":
+      return days.length ? `${sum((d) => d.zone2Minutes)} min aerobic` : resolved;
+    case "ACT": {
+      if (!days.length) return resolved;
+      const workouts = sum((d) => d.qualifyingWorkoutCount);
+      return `${sum((d) => d.activeMinutes)} min · ${workouts} workout${workouts === 1 ? "" : "s"}`;
+    }
+    case "STRK":
+      return `${b?.consistencyStreakDays ?? 0}d streak`;
+    case "CRDO":
+      return (b?.cardioTrendPoints ?? 0) > 0 ? "28d trend bonus" : "28d baseline";
+    default:
+      return side.allyFlex.valid && side.allyFlex.targetUserId
+        ? `${getProfileName(profiles, side.allyFlex.targetUserId)} · ${CATEGORY_SHORT[side.allyFlex.metricCategory ?? "steps"]}${side.allyFlex.isAutoRolledOver ? " (auto)" : ""}`
+        : "No ally pick";
+  }
+}
+
+function buildLineupRows(
+  left: SideScore,
+  right: SideScore,
+  profiles: Record<string, MemberProfile> | undefined,
+): LineupRow[] {
+  return LINEUP_SLOTS.map((def) => ({
+    slot: def.slot,
+    label: def.label,
+    isFlex: def.isFlex,
+    leftPts: slotPoints(left, def.slot),
+    rightPts: right.isLeagueMedian ? null : slotPoints(right, def.slot),
+    leftMeta: slotMeta(left, def.slot, profiles),
+    rightMeta: slotMeta(right, def.slot, profiles),
+  }));
 }
 
 export function MatchupView({
@@ -179,7 +242,6 @@ export function MatchupView({
   matchupsData,
   standingsData,
   selectedWeek,
-  onSelectWeek,
   currentUserId,
   onLoadIrPreview,
   onTriggerIrPass,
@@ -192,8 +254,10 @@ export function MatchupView({
   const isCommissioner = detail.league.commissionerUid === currentUserId;
   const maxMembers = detail.league.maxMembers ?? 12;
 
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [shareStatusLabel, setShareStatusLabel] = useState<string | null>(null);
+  /** Which of this week's matchups is on screen: 0 is yours, then the rest of the league. */
+  const [viewIndex, setViewIndex] = useState(0);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
   const [irPreviewData, setIrPreviewData] = useState<IrPreviewResponse | null>(null);
   const [irModalOpen, setIrModalOpen] = useState<boolean>(false);
@@ -205,14 +269,6 @@ export function MatchupView({
 
   useAccessibleModal(showRulesModal, rulesModalRef, () => setShowRulesModal(false));
   useAccessibleModal(irModalOpen, irModalRef, () => setIrModalOpen(false));
-
-  async function handleCopyText(key: string, text: string) {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      await navigator.clipboard.writeText(text).catch(() => undefined);
-    }
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
-  }
 
   async function handleOpenIrModal() {
     setIrError(null);
@@ -248,7 +304,6 @@ export function MatchupView({
   const myWinProb = myMatchup
     ? Math.round((isCallerHome ? myMatchup.homeWinProbability : myMatchup.awayWinProbability) * 100)
     : 50;
-  const oppWinProb = 100 - myWinProb;
 
   const selectedWindowObj =
     matchupsData.window ?? detail.weeks.find((w) => w.weekNumber === selectedWeek);
@@ -269,237 +324,77 @@ export function MatchupView({
     (myIrWindowStatus === "upcoming" || myIrWindowStatus === "live") &&
     irRemaining > 0 &&
     !myIrUsage.includes(selectedWeek);
-  const isIrClosedWindow =
-    myMatchup !== undefined &&
-    myIrWindowStatus === "correcting" &&
-    !mySide?.irPassApplied &&
-    irRemaining > 0;
-
-  const dailyRows = mySide?.ownBreakdown?.dailyBreakdowns ?? [];
-
-  const myStepsTotal = dailyRows.reduce((sum, d) => sum + d.steps, 0);
-  const mySleepDays = dailyRows.filter((d) => d.sleepMinutes > 0);
-  const mySleepAvgMin =
-    mySleepDays.length > 0
-      ? Math.round(mySleepDays.reduce((sum, d) => sum + d.sleepMinutes, 0) / mySleepDays.length)
-      : 0;
-  const myZone2Total = dailyRows.reduce((sum, d) => sum + d.zone2Minutes, 0);
-  const myActiveTotal = dailyRows.reduce((sum, d) => sum + d.activeMinutes, 0);
-  const myWorkoutsTotal = dailyRows.reduce((sum, d) => sum + d.qualifyingWorkoutCount, 0);
-
-  const myDisplayName = mySide ? getProfileName(profiles, mySide.userId) : "";
-  const oppDisplayName = oppSide ? getProfileName(profiles, oppSide.userId) : "";
-
-  const mySyncTrustMeta = describeSyncTrust(mySide?.ownBreakdown?.syncTrust, false);
-  const oppSyncTrustMeta = describeSyncTrust(
-    oppSide?.ownBreakdown?.syncTrust,
-    oppSide?.isLeagueMedian ?? false,
-  );
-
-  const myResolvedDays = mySide?.ownBreakdown?.resolvedDayCount ?? 0;
-  const myStreakDays = mySide?.ownBreakdown?.consistencyStreakDays ?? 0;
-  const oppResolvedDays = oppSide?.ownBreakdown?.resolvedDayCount ?? 0;
-  const oppStreakDays = oppSide?.ownBreakdown?.consistencyStreakDays ?? 0;
-
-  const margin = mySide && oppSide ? mySide.totalPoints - oppSide.totalPoints : 0;
-  const marginLabel =
-    Math.abs(margin) < 0.05 ? "TIED" : `${margin > 0 ? "+" : ""}${margin.toFixed(1)} PTS`;
-
   const weekDateRangeLabel = selectedWindowObj
     ? formatCalendarRange(selectedWindowObj.startLocalDate, selectedWindowObj.endLocalDate)
     : `Week ${selectedWeek}`;
 
-  const weekStepper = (
-    <WeekStepper
-      selectedWeek={selectedWeek}
-      currentWeekNumber={detail.currentWeekNumber}
-      totalWeeks={detail.league.totalWeeks}
-      regularSeasonWeeks={detail.league.regularSeasonWeeks}
-      onSelectWeek={onSelectWeek}
-    />
-  );
+  // Your matchup comes first; swipe (or the arrows) to see the rest of the league this week.
+  const orderedMatchups = myMatchup
+    ? [myMatchup, ...matchupsData.matchups.filter((m) => m !== myMatchup)]
+    : matchupsData.matchups;
+  const viewCount = orderedMatchups.length;
+  const safeIndex = Math.min(viewIndex, Math.max(0, viewCount - 1));
+  const viewed = orderedMatchups[safeIndex];
+  const viewingMine = viewed !== undefined && viewed === myMatchup;
+  const leftSide: SideScore | undefined = viewed ? (viewingMine ? mySide : viewed.home) : undefined;
+  const rightSide: SideScore | undefined = viewed
+    ? viewingMine
+      ? oppSide
+      : viewed.away
+    : undefined;
+  const leftWinProb = viewed
+    ? viewingMine
+      ? myWinProb
+      : Math.round(viewed.homeWinProbability * 100)
+    : 50;
+  const rightWinProb = 100 - leftWinProb;
+  const lineupRows = leftSide && rightSide ? buildLineupRows(leftSide, rightSide, profiles) : [];
 
-  const lineupRows =
-    mySide && oppSide
-      ? LINEUP_SLOTS.map((slotDef) => {
-          if (slotDef.slot === "STEP") {
-            return {
-              ...slotDef,
-              myPts: mySide.ownBreakdown?.categories.steps ?? 0,
-              oppPts: oppSide.isLeagueMedian ? null : (oppSide.ownBreakdown?.categories.steps ?? 0),
-              myMeta: `${myStepsTotal.toLocaleString()} steps · ${myResolvedDays}d`,
-              oppMeta: oppSide.isLeagueMedian ? "Median benchmark" : `${oppResolvedDays}d resolved`,
-            };
-          }
-          if (slotDef.slot === "SLP") {
-            return {
-              ...slotDef,
-              myPts: mySide.ownBreakdown?.categories.sleep ?? 0,
-              oppPts: oppSide.isLeagueMedian ? null : (oppSide.ownBreakdown?.categories.sleep ?? 0),
-              myMeta:
-                mySleepAvgMin > 0 ? `${formatSleepDuration(mySleepAvgMin)} avg` : "No sleep logged",
-              oppMeta: oppSide.isLeagueMedian ? "Median benchmark" : `${oppResolvedDays}d resolved`,
-            };
-          }
-          if (slotDef.slot === "Z2") {
-            return {
-              ...slotDef,
-              myPts: mySide.ownBreakdown?.categories.zone2Minutes ?? 0,
-              oppPts: oppSide.isLeagueMedian
-                ? null
-                : (oppSide.ownBreakdown?.categories.zone2Minutes ?? 0),
-              myMeta: `${myZone2Total} min aerobic`,
-              oppMeta: oppSide.isLeagueMedian ? "Median benchmark" : `${oppResolvedDays}d resolved`,
-            };
-          }
-          if (slotDef.slot === "ACT") {
-            return {
-              ...slotDef,
-              myPts: mySide.ownBreakdown?.categories.activeMinutes ?? 0,
-              oppPts: oppSide.isLeagueMedian
-                ? null
-                : (oppSide.ownBreakdown?.categories.activeMinutes ?? 0),
-              myMeta: `${myActiveTotal} min · ${myWorkoutsTotal} workout${myWorkoutsTotal === 1 ? "" : "s"}`,
-              oppMeta: oppSide.isLeagueMedian ? "Median benchmark" : `${oppResolvedDays}d resolved`,
-            };
-          }
-          if (slotDef.slot === "STRK") {
-            return {
-              ...slotDef,
-              myPts: mySide.ownBreakdown?.consistencyBonusPoints ?? 0,
-              oppPts: oppSide.isLeagueMedian
-                ? null
-                : (oppSide.ownBreakdown?.consistencyBonusPoints ?? 0),
-              myMeta: `${myStreakDays}d streak`,
-              oppMeta: oppSide.isLeagueMedian ? "Median benchmark" : `${oppStreakDays}d streak`,
-            };
-          }
-          if (slotDef.slot === "CRDO") {
-            const myCardioPts = mySide.ownBreakdown?.cardioTrendPoints ?? 0;
-            return {
-              ...slotDef,
-              myPts: myCardioPts,
-              oppPts: oppSide.isLeagueMedian
-                ? null
-                : (oppSide.ownBreakdown?.cardioTrendPoints ?? 0),
-              myMeta: myCardioPts > 0 ? "28d trend bonus" : "28d baseline",
-              oppMeta: oppSide.isLeagueMedian ? "Median benchmark" : "Cardio trend",
-            };
-          }
-          const myAllyLabel =
-            mySide.allyFlex.valid && mySide.allyFlex.targetUserId
-              ? `${getProfileName(profiles, mySide.allyFlex.targetUserId)} · ${CATEGORY_SHORT[mySide.allyFlex.metricCategory ?? "steps"]}${mySide.allyFlex.isAutoRolledOver ? " (Auto)" : ""}`
-              : "Unassigned (Draft in Roster)";
-          const oppAllyLabel = oppSide.isLeagueMedian
-            ? "Median benchmark"
-            : oppSide.allyFlex.valid && oppSide.allyFlex.targetUserId
-              ? `${getProfileName(profiles, oppSide.allyFlex.targetUserId)} · ${CATEGORY_SHORT[oppSide.allyFlex.metricCategory ?? "steps"]}`
-              : "Unassigned";
-          return {
-            ...slotDef,
-            myPts: mySide.allyFlex.points,
-            oppPts: oppSide.isLeagueMedian ? null : oppSide.allyFlex.points,
-            myMeta: myAllyLabel,
-            oppMeta: oppAllyLabel,
-          };
-        })
-      : [];
+  function stepMatchup(delta: number) {
+    setViewIndex(Math.max(0, Math.min(viewCount - 1, safeIndex + delta)));
+  }
 
-  const aroundLeagueCard = (
-    <section className="module around-league-module" aria-label="Around the league">
-      <div className="module-bar">
-        <h3 className="module-bar-title">
-          <Users size={16} aria-hidden="true" />
-          Around The League
-        </h3>
-        <span className="module-bar-sub tabular">
-          Week {selectedWeek} · {matchupsData.matchups.length} matchup
-          {matchupsData.matchups.length === 1 ? "" : "s"}
-        </span>
-      </div>
-      {matchupsData.matchups.length === 0 ? (
-        <div className="module-body">
-          <p className="muted small" style={{ margin: 0 }}>
-            No matchups are scheduled for Week {selectedWeek}.
-          </p>
-        </div>
-      ) : (
-        <div>
-          {matchupsData.matchups.map((m) => {
-            const isMine = m.home.userId === currentUserId || m.away.userId === currentUserId;
-            const homeName = getProfileName(profiles, m.home.userId);
-            const awayName = getProfileName(profiles, m.away.userId);
-            const homeWon = m.home.totalPoints > m.away.totalPoints;
-            const awayWon = m.away.totalPoints > m.home.totalPoints;
-            return (
-              <div
-                key={`${m.weekNumber}-${m.home.userId}-${m.away.userId}`}
-                className={`around-row${isMine ? " is-mine" : ""}`}
-              >
-                <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      fontSize: "0.84rem",
-                      fontWeight: homeWon ? 800 : 600,
-                    }}
-                  >
-                    <TeamShield
-                      userId={m.home.userId}
-                      displayName={homeName}
-                      size="xs"
-                      isLeagueMedian={m.home.isLeagueMedian}
-                    />
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{homeName}</span>
-                  </div>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      fontSize: "0.84rem",
-                      fontWeight: awayWon ? 800 : 600,
-                    }}
-                  >
-                    <TeamShield
-                      userId={m.away.userId}
-                      displayName={awayName}
-                      size="xs"
-                      isLeagueMedian={m.away.isLeagueMedian}
-                    />
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{awayName}</span>
-                  </div>
-                </div>
-                <div style={{ textAlign: "right", flexShrink: 0 }}>
-                  <div
-                    className="tabular"
-                    style={{
-                      fontFamily: "var(--font-display)",
-                      fontSize: "1.1rem",
-                      fontWeight: 800,
-                      lineHeight: 1.15,
-                    }}
-                  >
-                    <div style={{ color: homeWon ? "var(--ink-primary)" : "var(--ink-secondary)" }}>
-                      {formatPoints(m.home.totalPoints)}
-                    </div>
-                    <div style={{ color: awayWon ? "var(--ink-primary)" : "var(--ink-secondary)" }}>
-                      {formatPoints(m.away.totalPoints)}
-                    </div>
-                  </div>
-                  <div className="muted tabular" style={{ fontSize: "0.7rem", marginTop: "2px" }}>
-                    FLEX +{m.home.allyFlex.points.toFixed(1)} / +{m.away.allyFlex.points.toFixed(1)}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
-  );
+  function handleTouchStart(e: TouchEvent<HTMLElement>) {
+    const t = e.touches[0];
+    // Leave the left edge to the league page's back swipe.
+    swipeStart.current =
+      t && e.touches.length === 1 && t.clientX > 32 ? { x: t.clientX, y: t.clientY } : null;
+  }
+
+  function handleTouchEnd(e: TouchEvent<HTMLElement>) {
+    const start = swipeStart.current;
+    swipeStart.current = null;
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      stepMatchup(dx < 0 ? 1 : -1);
+    }
+  }
+
+  async function handleShare() {
+    if (!myMatchup || !mySide || !oppSide) return;
+    const sharePayload = buildMatchupSharePayload({
+      leagueName: detail.league.name,
+      weekNumber: selectedWeek,
+      status: myMatchup.status,
+      dateRangeLabel: weekDateRangeLabel,
+      mySide,
+      oppSide,
+      myWinProbPct: myWinProb,
+      getName: (uid) => getProfileName(profiles, uid),
+    });
+    try {
+      const mode = await exportMatchupShareCard(sharePayload);
+      setShareStatusLabel(mode === "shared" ? "Shared" : "Saved");
+    } catch {
+      const summary = `Week ${selectedWeek} · ${detail.league.name}: ${getProfileName(profiles, mySide.userId)} (${formatPoints(mySide.totalPoints)}) vs ${getProfileName(profiles, oppSide.userId)} (${formatPoints(oppSide.totalPoints)}).`;
+      const ok = await copyText(summary);
+      setShareStatusLabel(ok ? "Copied" : "Couldn't share");
+    }
+    setTimeout(() => setShareStatusLabel(null), 2000);
+  }
 
   // Before kickoff there is nothing to score yet: everyone sees the same empty state. Invites and
   // the Week 1 lock live in the commissioner's Manage tab.
@@ -533,523 +428,244 @@ export function MatchupView({
 
   return (
     <div className="matchup-stack">
-      {matchupsData.schedulePending ? null : !myMatchup || !mySide || !oppSide ? (
-        <>
-          <section className="module matchup-hero-module">
-            <div className="module-bar">
-              <h2 className="module-bar-title">Bye Week / No Active Matchup</h2>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className="btn btn-dark btn-sm"
-                  onClick={() => setShowRulesModal(true)}
-                >
-                  <BookOpen size={14} aria-hidden="true" />
-                  Rules
-                </button>
-                <button type="button" className="btn btn-dark btn-sm" onClick={onJumpToAllyTab}>
-                  {readOnlyViewer ? "View Ally Pick" : "Ally Pick"}
-                </button>
-              </div>
-            </div>
-            {weekStepper}
-            <div className="module-body">
-              <p className="muted" style={{ margin: 0 }}>
-                You do not have an active head-to-head pairing in Week {selectedWeek} (playoff bye
-                or postseason complete). League-wide scores appear below.
-              </p>
-            </div>
-          </section>
-          {aroundLeagueCard}
-        </>
-      ) : (
-        <>
-          <section className="module matchup-hero-module" aria-label="Featured matchup scoreboard">
-            <div className="module-bar">
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <span className={statusStampClass(myMatchup.status)}>{myMatchup.status}</span>
-                <h2
-                  className="module-bar-title tabular"
-                  style={{ fontSize: "0.96rem", fontWeight: 700 }}
-                >
-                  {weekDateRangeLabel}
-                </h2>
-              </div>
-              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className="btn btn-dark btn-sm"
-                  onClick={() => setShowRulesModal(true)}
-                >
-                  <BookOpen size={14} aria-hidden="true" />
-                  Scoring Rules
-                </button>
-              </div>
-            </div>
-            {weekStepper}
-
-            <div className="matchup-banner">
-              <div className="scoreboard-hero">
-                <div className="team-score-col">
-                  <TeamShield userId={mySide.userId} displayName={myDisplayName} size="lg" />
-                  <div className="team-meta-col">
-                    <div className="team-name-row">
-                      <span className="team-name-lg">{myDisplayName}</span>
-                      <span className="stamp stamp-navy">YOU</span>
-                    </div>
-                    <div className="team-record-line tabular">
-                      {formatTeamRecordLine(standingsData, mySide.userId, false)}
-                    </div>
-                    <span className={mySyncTrustMeta.stampClass} title={mySyncTrustMeta.detail}>
-                      {mySyncTrustMeta.label}
-                      <span className="sr-only"> ({mySyncTrustMeta.detail})</span>
-                    </span>
-                    <div className="score-giant tabular">{formatPoints(mySide.totalPoints)}</div>
-                    {mySide.irPassApplied ? (
-                      <span
-                        className="stamp stamp-correcting tabular"
-                        style={{ alignSelf: "flex-start" }}
-                      >
-                        IR Floor: {formatPoints(mySide.irPassFloorPoints)}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="score-center-vs">
-                  <span className="vs-pill">VS</span>
-                  <span
-                    className="tabular"
-                    style={{
-                      fontFamily: "var(--font-display)",
-                      fontSize: "0.78rem",
-                      fontWeight: 700,
-                      color:
-                        margin > 0.05
-                          ? "var(--turf-green)"
-                          : margin < -0.05
-                            ? "var(--broadcast-red)"
-                            : "var(--ink-secondary)",
-                    }}
-                  >
-                    {marginLabel}
-                  </span>
-                </div>
-
-                <div className="team-score-col right">
-                  <TeamShield
-                    userId={oppSide.userId}
-                    displayName={oppDisplayName}
-                    size="lg"
-                    isLeagueMedian={oppSide.isLeagueMedian}
-                  />
-                  <div className="team-meta-col">
-                    <div className="team-name-row">
-                      <span className="stamp stamp-upcoming">
-                        {oppSide.isLeagueMedian ? "MEDIAN" : "OPP"}
-                      </span>
-                      <span className="team-name-lg">{oppDisplayName}</span>
-                    </div>
-                    <div className="team-record-line tabular">
-                      {formatTeamRecordLine(standingsData, oppSide.userId, oppSide.isLeagueMedian)}
-                    </div>
-                    <span className={oppSyncTrustMeta.stampClass} title={oppSyncTrustMeta.detail}>
-                      {oppSyncTrustMeta.label}
-                      <span className="sr-only"> ({oppSyncTrustMeta.detail})</span>
-                    </span>
-                    <div className="score-giant tabular">{formatPoints(oppSide.totalPoints)}</div>
-                    {oppSide.irPassApplied ? (
-                      <span
-                        className="stamp stamp-correcting tabular"
-                        style={{ alignSelf: "flex-end" }}
-                      >
-                        IR Floor: {formatPoints(oppSide.irPassFloorPoints)}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-
-              <div className="prob-bar-wrap">
-                <div className="prob-labels">
-                  <span className="tabular" style={{ color: "var(--navy)" }}>
-                    YOU WIN PROB: {myWinProb}%
-                  </span>
-                  <span className="tabular" style={{ color: "var(--broadcast-red)" }}>
-                    OPP WIN PROB: {oppWinProb}%
-                  </span>
-                </div>
-                <div className="prob-track" aria-hidden="true">
-                  <div className="prob-fill-home" style={{ width: `${myWinProb}%` }} />
-                  <div className="prob-fill-away" style={{ width: `${oppWinProb}%` }} />
-                </div>
-              </div>
-
-              <div className="hero-slot-status">
-                <span className="small tabular">
-                  <strong style={{ color: "var(--flag-gold)" }}>FLEX:</strong>{" "}
-                  {mySide.allyFlex.valid && mySide.allyFlex.targetUserId
-                    ? `${getProfileName(profiles, mySide.allyFlex.targetUserId)} · ${CATEGORY_SHORT[mySide.allyFlex.metricCategory ?? "steps"]} (+${mySide.allyFlex.points.toFixed(1)})`
-                    : "Unassigned"}
+      {matchupsData.schedulePending ? null : (
+        <section
+          className="module matchup-hero-module"
+          aria-label="Matchup scoreboard"
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+        >
+          {viewCount > 0 ? (
+            <nav className="week-stepper matchup-pager" aria-label="Matchups this week">
+              <button
+                type="button"
+                className="week-stepper-btn"
+                aria-label="Previous matchup"
+                disabled={safeIndex <= 0}
+                onClick={() => stepMatchup(-1)}
+              >
+                <ChevronLeft size={18} aria-hidden="true" />
+              </button>
+              <span className="week-stepper-label tabular" aria-live="polite">
+                {viewingMine ? "Your matchup" : "League matchup"} · Wk {selectedWeek}
+                {viewed ? ` · ${STATUS_LABEL[viewed.status] ?? viewed.status}` : ""}
+                <span className="matchup-pager-count">
+                  {safeIndex + 1} of {viewCount}
                 </span>
-                <div
-                  style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}
-                >
-                  {mySide.allyFlex.isAutoRolledOver ? (
-                    <span className="stamp stamp-navy">AUTO-CARRIED</span>
-                  ) : null}
-                  {matchupsData.window
-                    ? (() => {
-                        const countdown = formatLockCountdown(matchupsData.window.allyPickLockUtc);
-                        return (
-                          <span
-                            className={
-                              countdown.locked
-                                ? "stamp stamp-dark tabular"
-                                : "stamp stamp-correcting tabular"
-                            }
-                            title={`Ally Flex lock: ${formatLocalDateTime(matchupsData.window.allyPickLockUtc, detail.league.timezone)}`}
-                          >
-                            <Lock size={11} aria-hidden="true" style={{ marginRight: "3px" }} />
-                            {countdown.locked ? "Ally Locked" : `Ally ${countdown.label}`}
-                          </span>
-                        );
-                      })()
-                    : null}
-                  {isIrClosedWindow ? (
-                    <span className="stamp stamp-dark">IR Locked (Sun Cutoff)</span>
-                  ) : (
-                    <span className="stamp stamp-upcoming tabular">
-                      IR: {formatIrPassCount(irRemaining)}
+              </span>
+              <button
+                type="button"
+                className="week-stepper-btn"
+                aria-label="Next matchup"
+                disabled={safeIndex >= viewCount - 1}
+                onClick={() => stepMatchup(1)}
+              >
+                <ChevronRight size={18} aria-hidden="true" />
+              </button>
+            </nav>
+          ) : null}
+
+          {!myMatchup ? (
+            <p className="small muted matchup-bye-note">
+              You don&apos;t have a matchup in Week {selectedWeek} (bye or season complete).
+            </p>
+          ) : null}
+
+          {leftSide && rightSide ? (
+            <>
+              <div className="matchup-banner">
+                <div className="scoreboard-hero">
+                  <ScoreColumn
+                    side={leftSide}
+                    profiles={profiles}
+                    standingsData={standingsData}
+                    isYou={viewingMine}
+                  />
+                  <div className="score-center-vs">
+                    <span className="vs-pill">VS</span>
+                  </div>
+                  <ScoreColumn
+                    side={rightSide}
+                    profiles={profiles}
+                    standingsData={standingsData}
+                    alignRight
+                  />
+                </div>
+
+                <div className="prob-bar-wrap">
+                  <div className="prob-labels">
+                    <span className="tabular" style={{ color: "var(--navy)" }}>
+                      Win {leftWinProb}%
                     </span>
-                  )}
+                    <span className="tabular" style={{ color: "var(--broadcast-red)" }}>
+                      {rightWinProb}%
+                    </span>
+                  </div>
+                  <div className="prob-track" aria-hidden="true">
+                    <div className="prob-fill-home" style={{ width: `${leftWinProb}%` }} />
+                    <div className="prob-fill-away" style={{ width: `${rightWinProb}%` }} />
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {(() => {
-              const allyTargetName = mySide.allyFlex.targetUserId
-                ? getProfileName(profiles, mySide.allyFlex.targetUserId)
-                : "";
-              const hypeMessage =
-                mySide.allyFlex.valid &&
-                mySide.allyFlex.targetUserId &&
-                mySide.allyFlex.metricCategory
-                  ? buildAllyHypeMessage({
-                      targetName: allyTargetName,
-                      metricLabel: CATEGORY_SHORT[mySide.allyFlex.metricCategory],
-                      leagueName: detail.league.name,
-                      weekNumber: selectedWeek,
-                    })
-                  : `Week ${selectedWeek} · ${detail.league.name}: ${myDisplayName} (${formatPoints(mySide.totalPoints)}) vs ${oppDisplayName} (${formatPoints(oppSide.totalPoints)}).`;
-              const cheerList = matchupsData.cheeringForMe ?? [];
-
-              return (
-                <>
-                  <div className="matchup-actions-strip">
-                    {!readOnlyViewer ? (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={onJumpToAllyTab}
-                      >
-                        Set Ally Flex
-                      </button>
-                    ) : null}
-                    {!readOnlyViewer && canApplyIr ? (
-                      <button
-                        type="button"
-                        className="btn btn-turf btn-sm tabular"
-                        disabled={busy}
-                        onClick={() => void handleOpenIrModal()}
-                      >
-                        <ShieldAlert size={14} aria-hidden="true" />
-                        Apply IR Pass ({formatIrPassCount(irRemaining)})
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={busy}
-                      onClick={() => {
-                        const sharePayload = buildMatchupSharePayload({
-                          leagueName: detail.league.name,
-                          weekNumber: selectedWeek,
-                          status: myMatchup.status,
-                          dateRangeLabel: weekDateRangeLabel,
-                          mySide,
-                          oppSide,
-                          myWinProbPct: myWinProb,
-                          getName: (uid) => getProfileName(profiles, uid),
-                        });
-                        void exportMatchupShareCard(sharePayload)
-                          .then((mode) => {
-                            setShareStatusLabel(
-                              mode === "shared" ? "Shared Card" : "Saved 9:16 Card",
-                            );
-                            setTimeout(() => setShareStatusLabel(null), 2200);
-                          })
-                          .catch(() => {
-                            void handleCopyText("hype", hypeMessage);
-                          });
-                      }}
-                    >
-                      <Share2 size={14} aria-hidden="true" />
-                      {shareStatusLabel ?? "Share Card (9:16)"}
-                    </button>
-                    {selectedWindowObj ? (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() =>
-                          downloadLeagueReminderIcs({
-                            leagueId: detail.league.leagueId,
-                            leagueName: detail.league.name,
-                            weekNumber: selectedWeek,
-                            allyPickLockUtc: selectedWindowObj.allyPickLockUtc,
-                            weekEndUtc:
-                              myPersonalWeekWindow?.windowEndUtc ?? selectedWindowObj.windowEndUtc,
-                            url: typeof window !== "undefined" ? getPublicAppOrigin() : undefined,
-                          })
-                        }
-                      >
-                        <Calendar size={14} aria-hidden="true" />
-                        Sunday Lock .ics
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => void handleCopyText("hype", hypeMessage)}
-                    >
-                      {copiedKey === "hype" ? (
-                        <Check size={14} aria-hidden="true" />
-                      ) : (
-                        <Copy size={14} aria-hidden="true" />
-                      )}
-                      {copiedKey === "hype" ? "Copied Summary" : "Copy Summary"}
-                    </button>
-                  </div>
-
-                  {cheerList.length > 0 ? (
-                    <section
-                      className="cheer-strip"
-                      aria-label="Managers cheering for your metrics"
-                    >
-                      <div className="cheer-chips">
-                        <Sparkles
-                          size={15}
-                          style={{ color: "var(--flag-gold)" }}
-                          aria-hidden="true"
-                        />
-                        <span className="stamp stamp-correcting">CHEER SQUAD</span>
-                        <span className="small" style={{ fontWeight: 600 }}>
-                          Rooting for your week:
-                        </span>
-                        {cheerList.map((entry) => {
-                          const pickerName = getProfileName(profiles, entry.pickerId);
-                          return (
-                            <span
-                              key={`${entry.pickerId}_${entry.metricCategory}`}
-                              className="cheer-chip"
-                            >
-                              <TeamShield
-                                userId={entry.pickerId}
-                                displayName={pickerName}
-                                size="sm"
-                              />
-                              <span>
-                                {pickerName} · {CATEGORY_SHORT[entry.metricCategory]}
+              <div className="lineup-board">
+                <table className="lineup-table" aria-label="Head-to-head score breakdown">
+                  <colgroup>
+                    <col className="col-team" />
+                    <col className="col-pts" />
+                    <col className="col-slot" />
+                    <col className="col-pts" />
+                    <col className="col-team" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col">
+                        {viewingMine ? "Your Team" : getProfileName(profiles, leftSide.userId)}
+                      </th>
+                      <th scope="col" className="num">
+                        Pts
+                      </th>
+                      <th scope="col" className="center">
+                        Slot
+                      </th>
+                      <th scope="col" className="left-num">
+                        Pts
+                      </th>
+                      <th scope="col" className="right-team">
+                        {viewingMine ? "Opponent" : getProfileName(profiles, rightSide.userId)}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lineupRows.map((row) => {
+                      const myWon = row.rightPts !== null && row.leftPts > row.rightPts;
+                      const oppWon = row.rightPts !== null && row.rightPts > row.leftPts;
+                      return (
+                        <tr key={row.slot} className={row.isFlex ? "is-flex" : undefined}>
+                          <td>
+                            <div className="lineup-side">
+                              <span className="lineup-side-title">{row.label}</span>
+                              <span className="lineup-side-meta tabular">{row.leftMeta}</span>
+                            </div>
+                          </td>
+                          <td className={`lineup-pts tabular${myWon ? " is-winner" : ""}`}>
+                            {formatPoints(row.leftPts)}
+                          </td>
+                          <th scope="row" className="slot-cell">
+                            <span className={`slot-tag${row.isFlex ? " is-flex" : ""}`}>
+                              {row.slot}
+                            </span>
+                          </th>
+                          <td
+                            className={`lineup-pts left-pts tabular${oppWon ? " is-winner" : ""}`}
+                          >
+                            {row.rightPts === null ? "—" : formatPoints(row.rightPts)}
+                          </td>
+                          <td>
+                            <div className="lineup-side right">
+                              <span className="lineup-side-title">
+                                {rightSide.isLeagueMedian && row.slot !== "FLEX"
+                                  ? "League Median"
+                                  : row.label}
                               </span>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  ) : null}
-                </>
-              );
-            })()}
-
-            <div className="lineup-board">
-              <table className="lineup-table" aria-label="Head-to-head box score lineup">
-                <colgroup>
-                  <col className="col-team" />
-                  <col className="col-pts" />
-                  <col className="col-slot" />
-                  <col className="col-pts" />
-                  <col className="col-team" />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th scope="col">Your Team</th>
-                    <th scope="col" className="num">
-                      Pts
-                    </th>
-                    <th scope="col" className="center">
-                      Slot
-                    </th>
-                    <th scope="col" className="left-num">
-                      Pts
-                    </th>
-                    <th scope="col" className="right-team">
-                      Opponent
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lineupRows.map((row) => {
-                    const oppVal = row.oppPts;
-                    const myWon = oppVal !== null && row.myPts > oppVal;
-                    const oppWon = oppVal !== null && oppVal > row.myPts;
-                    return (
-                      <tr key={row.slot} className={row.isFlex ? "is-flex" : undefined}>
-                        <td>
-                          <div className="lineup-side">
-                            <span className="lineup-side-title">{row.label}</span>
-                            <span className="lineup-side-meta tabular">{row.myMeta}</span>
-                          </div>
-                        </td>
-                        <td className={`lineup-pts tabular${myWon ? " is-winner" : ""}`}>
-                          {formatPoints(row.myPts)}
-                        </td>
-                        <th scope="row" className="slot-cell">
-                          <span className={`slot-tag${row.isFlex ? " is-flex" : ""}`}>
-                            {row.slot}
-                          </span>
-                        </th>
-                        <td className={`lineup-pts left-pts tabular${oppWon ? " is-winner" : ""}`}>
-                          {oppVal === null ? "—" : formatPoints(oppVal)}
-                        </td>
-                        <td>
-                          <div className="lineup-side right">
-                            <span className="lineup-side-title">
-                              {oppSide.isLeagueMedian && row.slot !== "FLEX"
-                                ? "League Median"
-                                : row.label}
-                            </span>
-                            <span className="lineup-side-meta tabular">{row.oppMeta}</span>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <td>
-                      <span className="lineup-side-title">
-                        YOUR TOTAL {mySide.irPassApplied ? "(IR FLOOR)" : ""}
-                      </span>
-                    </td>
-                    <td
-                      className="lineup-pts tabular is-winner"
-                      style={{
-                        fontFamily: "var(--font-display)",
-                        fontSize: "1.1rem",
-                        color:
-                          mySide.totalPoints >= oppSide.totalPoints
-                            ? "var(--turf-green)"
-                            : undefined,
-                      }}
-                    >
-                      {formatPoints(mySide.totalPoints)}
-                    </td>
-                    <th scope="row" className="slot-cell">
-                      <span className="slot-tag is-total">TOTAL</span>
-                    </th>
-                    <td
-                      className="lineup-pts left-pts tabular is-winner"
-                      style={{
-                        fontFamily: "var(--font-display)",
-                        fontSize: "1.1rem",
-                        color:
-                          oppSide.totalPoints > mySide.totalPoints
-                            ? "var(--broadcast-red)"
-                            : undefined,
-                      }}
-                    >
-                      {formatPoints(oppSide.totalPoints)}
-                    </td>
-                    <td className="right-team">
-                      <span className="lineup-side-title">
-                        {oppSide.isLeagueMedian ? "MEDIAN TOTAL" : "OPPONENT TOTAL"}
-                      </span>
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </section>
-
-          {aroundLeagueCard}
-
-          <section className="module matchup-ledger-module">
-            <div className="module-bar">
-              <h3 className="module-bar-title">
-                <Activity size={16} aria-hidden="true" />
-                Your 7-Day Activity Box Score
-              </h3>
-              <span className="module-bar-sub tabular">{dailyRows.length} days</span>
-            </div>
-            <div className="module-subbar">
-              <span>
-                Teammates&apos; daily stats stay private; only your own daily breakdown appears
-                below.
-              </span>
-            </div>
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Source</th>
-                    <th className="num">Steps</th>
-                    <th className="num">Sleep</th>
-                    <th className="num">Zone 2</th>
-                    <th className="num">Active</th>
-                    <th className="num">Wkts</th>
-                    <th className="num">Day Pts</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dailyRows.map((d) => (
-                    <tr key={d.localDate}>
-                      <td className="tabular">{formatCalendarDate(d.localDate)}</td>
+                              <span className="lineup-side-meta tabular">{row.rightMeta}</span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr>
                       <td>
-                        <span className={provenanceStampClass(d.provenance)}>
-                          {provenanceLabel(d.provenance)}
+                        <span className="lineup-side-title">
+                          TOTAL {leftSide.irPassApplied ? "(IR FLOOR)" : ""}
                         </span>
                       </td>
-                      <td className="num tabular">{d.steps.toLocaleString()}</td>
-                      <td className="num tabular">{formatSleepDuration(d.sleepMinutes)}</td>
-                      <td className="num tabular">{d.zone2Minutes}m</td>
-                      <td className="num tabular">{d.activeMinutes}m</td>
-                      <td className="num tabular">{d.qualifyingWorkoutCount}</td>
                       <td
-                        className="num tabular"
-                        style={{ fontWeight: 800, color: "var(--turf-green)" }}
+                        className="lineup-pts tabular is-winner"
+                        style={{
+                          fontFamily: "var(--font-display)",
+                          fontSize: "1.1rem",
+                          color:
+                            leftSide.totalPoints >= rightSide.totalPoints
+                              ? "var(--turf-green)"
+                              : undefined,
+                        }}
                       >
-                        {d.dailyTotalPoints.toFixed(1)}
+                        {formatPoints(leftSide.totalPoints)}
+                      </td>
+                      <th scope="row" className="slot-cell">
+                        <span className="slot-tag is-total">TOTAL</span>
+                      </th>
+                      <td
+                        className="lineup-pts left-pts tabular is-winner"
+                        style={{
+                          fontFamily: "var(--font-display)",
+                          fontSize: "1.1rem",
+                          color:
+                            rightSide.totalPoints > leftSide.totalPoints
+                              ? "var(--broadcast-red)"
+                              : undefined,
+                        }}
+                      >
+                        {formatPoints(rightSide.totalPoints)}
+                      </td>
+                      <td className="right-team">
+                        <span className="lineup-side-title">
+                          TOTAL {rightSide.irPassApplied ? "(IR FLOOR)" : ""}
+                        </span>
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <td colSpan={7}>Own Score Total (incl. Zone 2 / Streak / Cardio)</td>
-                    <td
-                      className="num tabular"
-                      style={{ color: "var(--ink-primary)", fontWeight: 800 }}
-                    >
-                      {formatPoints(mySide.ownBreakdown?.ownTotalPoints ?? 0)}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
+                  </tfoot>
+                </table>
+              </div>
+            </>
+          ) : viewCount === 0 ? (
+            <div className="module-body">
+              <p className="muted small" style={{ margin: 0 }}>
+                No matchups are scheduled for Week {selectedWeek}.
+              </p>
             </div>
-          </section>
-        </>
+          ) : null}
+
+          <div className="matchup-footer-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setShowRulesModal(true)}
+            >
+              <BookOpen size={13} aria-hidden="true" />
+              Scoring rules
+            </button>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={onJumpToAllyTab}>
+              <Handshake size={13} aria-hidden="true" />
+              {readOnlyViewer ? "View ally pick" : "Ally pick"}
+            </button>
+            {!readOnlyViewer && canApplyIr ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs tabular"
+                disabled={busy}
+                onClick={() => void handleOpenIrModal()}
+              >
+                <ShieldAlert size={13} aria-hidden="true" />
+                IR pass ({irRemaining})
+              </button>
+            ) : null}
+            {myMatchup && mySide && oppSide ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                disabled={busy}
+                onClick={() => void handleShare()}
+              >
+                <Share2 size={13} aria-hidden="true" />
+                {shareStatusLabel ?? "Share"}
+              </button>
+            ) : null}
+          </div>
+        </section>
       )}
 
       {showRulesModal ? (

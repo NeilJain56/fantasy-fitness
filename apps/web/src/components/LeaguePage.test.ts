@@ -59,7 +59,6 @@ function renderMatchup(overrides: Partial<MatchupViewProps> = {}): string {
       matchupsData: matchups,
       standingsData: standings,
       selectedWeek: week,
-      onSelectWeek: vi.fn(),
       currentUserId: FIXTURE_USER_ID,
       onLoadIrPreview: vi.fn(),
       onTriggerIrPass: vi.fn(async () => true),
@@ -78,8 +77,7 @@ function renderAlly(overrides: Partial<AllyPickViewProps> = {}): string {
       selectedWeek: week,
       currentUserId: FIXTURE_USER_ID,
       savedAllyPicksByWeek: {},
-      onSaveAllyPick: vi.fn(async () => undefined),
-      busy: false,
+      onSaveAllyPick: vi.fn(async () => true),
       ...overrides,
     }),
   );
@@ -134,12 +132,12 @@ describe("League page header + sub-tabs", () => {
     expect(stripTags(renderPage())).toContain("manager");
   });
 
-  it("is an accessible tablist: Matchup · Standings · Ally for managers (no Manage)", () => {
+  it("is an accessible tablist: Matchup · Standings · Ally · Metrics for managers (no Manage)", () => {
     const html = renderPage();
     expect(html).toContain('role="tablist"');
     expect(html).toContain('role="tabpanel"');
     const tabs = html.match(/<button[^>]*role="tab"[^>]*>[^<]*<\/button>/g) ?? [];
-    expect(tabs.map(stripTags)).toEqual(["Matchup", "Standings", "Ally"]);
+    expect(tabs.map(stripTags)).toEqual(["Matchup", "Standings", "Ally", "Metrics"]);
     expect(tabs[0]).toContain('aria-selected="true"');
     expect(tabs[1]).toContain('aria-selected="false"');
     expect(html).not.toContain(">Manage<");
@@ -148,8 +146,8 @@ describe("League page header + sub-tabs", () => {
   it("adds Manage only for the commissioner", () => {
     const html = renderPage({ role: "commissioner", showManage: true, activeSubTab: "manage" });
     const tabs = html.match(/<button[^>]*role="tab"[^>]*>[^<]*<\/button>/g) ?? [];
-    expect(tabs.map(stripTags)).toEqual(["Matchup", "Standings", "Ally", "Manage"]);
-    expect(tabs[3]).toContain('aria-selected="true"');
+    expect(tabs.map(stripTags)).toEqual(["Matchup", "Standings", "Ally", "Metrics", "Manage"]);
+    expect(tabs[4]).toContain('aria-selected="true"');
   });
 
   it("falls back to Matchup when a non-commissioner has Manage selected", () => {
@@ -160,29 +158,41 @@ describe("League page header + sub-tabs", () => {
 });
 
 describe("Matchup sub-tab: this week only, no schedule chrome, no chat", () => {
-  it("has a compact week stepper instead of the season schedule strip", () => {
+  it("shows your matchup first and pages through the league's matchups, not past weeks", () => {
     const html = renderMatchup();
     const text = stripTags(html);
-    expect(html).toContain('aria-label="Matchup week"');
-    expect(text).toContain(`This week (Wk ${week})`);
-    expect(html).toContain('aria-label="Previous week"');
-    expect(html).toContain('aria-label="Next week"');
+    expect(html).toContain('aria-label="Matchups this week"');
+    expect(text).toContain(`Your matchup · Wk ${week}`);
+    expect(text).toMatch(/1 of \d+/);
+    expect(html).toMatch(/aria-label="Previous matchup"[^>]*disabled=""/);
+    expect(html).not.toContain('aria-label="Previous week"');
     expect(html).not.toContain("week-strip");
-    expect(html).not.toContain("week-tile");
     expect(text).not.toContain("Season Schedule");
   });
 
-  it("labels past weeks as Wk N and disables Next past this week", () => {
-    const html = renderMatchup({
-      selectedWeek: 1,
-      matchupsData: fixtureMatchups(1),
-    });
+  it("keeps the scoreboard, win probability, ally names and breakdown table", () => {
+    const html = renderMatchup();
     const text = stripTags(html);
-    expect(text).toContain("Wk 1");
-    expect(text).not.toContain("This week (Wk 1)");
-    expect(html).toMatch(/aria-label="Previous week"[^>]*disabled=""/);
-    const atCurrent = renderMatchup();
-    expect(atCurrent).toMatch(/aria-label="Next week"[^>]*disabled=""/);
+    expect(text).toMatch(/Win \d+%/);
+    expect(text).toMatch(/Ally: |No ally pick/);
+    expect(html).toContain('aria-label="Head-to-head score breakdown"');
+    expect(text).not.toContain("Verified");
+  });
+
+  it("drops the busy extras: no Around the League, 7-day box score, cheer squad or top buttons", () => {
+    const text = stripTags(renderMatchup());
+    for (const gone of [
+      "Around The League",
+      "7-Day Activity Box Score",
+      "CHEER SQUAD",
+      "Set Ally Flex",
+      "Copy Summary",
+      "Sunday Lock",
+      "Share Card (9:16)",
+      "FLEX:",
+    ]) {
+      expect(text, gone).not.toContain(gone);
+    }
   });
 
   it("never shows 'Week X / N' or 'Rules vN' labels", () => {
@@ -200,7 +210,9 @@ describe("Matchup sub-tab: this week only, no schedule chrome, no chat", () => {
   });
 
   it("keeps the scoring rules entry point reachable", () => {
-    expect(stripTags(renderMatchup())).toContain("Scoring Rules");
+    const html = renderMatchup();
+    expect(html).toContain("matchup-footer-actions");
+    expect(stripTags(html)).toContain("Scoring rules");
   });
 
   it("pre-season Matchup is an empty state with the kickoff date, no invites or roster", () => {
@@ -240,31 +252,44 @@ describe("Ally sub-tab: only the weekly Ally pick", () => {
   it("shows the pick UI without personal stats or the sync hub", () => {
     const html = renderAlly();
     const text = stripTags(html);
-    expect(text).toContain("Weekly Ally Flex Slot");
+    expect(text).toContain("Your ally this week");
     expect(text).not.toContain("7-Day Watch Activity Ledger");
     expect(text).not.toContain("Select Your Watch");
     expect(text).not.toContain("Watch Connection");
     expect(html).not.toContain("watch-brand-card");
   });
 
-  it("is view-only on the web viewer: current pick + mobile app pointer, no save", () => {
-    const html = renderAlly({ readOnlyViewer: true });
-    const text = stripTags(html);
-    expect(text).toContain(
-      "Choose your weekly Ally Flex category in the Fantasy Fitness mobile app",
-    );
-    expect(text).not.toMatch(/Save Week \d+ Ally Flex/);
-    expect(html).not.toContain('class="ally-card"');
-    expect(stripTags(renderAlly())).toMatch(/Save Week \d+ Ally Flex/);
-  });
-
-  it("shows one drawn ally (never a teammate list to choose from) and only asks for the category", () => {
+  it("states the week instead of a week dropdown, and drops the save button and summary line", () => {
     const html = renderAlly();
     const text = stripTags(html);
-    expect(text).toMatch(/WEEK \d+ ALLY/);
-    expect(text).toContain("Drawn at random for you this week");
-    expect(text).toContain("50% of its points");
-    expect(html.match(/class="ally-card"/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(text).toMatch(/^Week \d+ · /);
+    expect(html).not.toContain("ally-week-select");
+    expect(html).not.toContain("<select");
+    expect(text).not.toMatch(/Save Week \d+ Ally Flex/);
+    expect(text).not.toMatch(/Week \d+ ally: /);
+  });
+
+  it("offers every pickable metric as a one-tap choice", () => {
+    const html = renderAlly();
+    expect(html.match(/type="radio"/g)?.length).toBe(4);
+    const text = stripTags(html);
+    for (const label of ["Steps", "Sleep", "Zone 2", "Active + workouts"]) {
+      expect(text).toContain(label);
+    }
+  });
+
+  it("is view-only on the web viewer: choices disabled, mobile app pointer", () => {
+    const html = renderAlly({ readOnlyViewer: true });
+    const text = stripTags(html);
+    expect(text).toContain("Pick your ally metric in the Fantasy Fitness mobile app.");
+    expect(html.match(/type="radio"[^>]*disabled/g)?.length ?? 0).toBeGreaterThan(0);
+  });
+
+  it("shows one drawn ally (never a teammate list to choose from)", () => {
+    const html = renderAlly();
+    const text = stripTags(html);
+    expect(text).toContain("You bank 50% of the metric you pick.");
+    expect(html.match(/class="ally-name"/g)?.length ?? 0).toBeLessThanOrEqual(1);
     expect(text).not.toContain("Eligible Teammate");
   });
 });
