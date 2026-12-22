@@ -1,16 +1,16 @@
 # Mobile Release Guide (iOS TestFlight / App Store & Android Play Store)
 
-Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capacitor 8** shell under `apps/mobile/` so **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP** sync automatically through the day (plus anytime **Sync Now** in Settings) through **Apple Health** on iOS and **Health Connect** on Android.
+Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capacitor 9** shell under `apps/mobile/` so **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP** sync automatically through the day (plus anytime **Sync Now** in Settings) through **Apple Health** on iOS and **Health Connect** on Android.
 
 ## 1. Shell Architecture & Isolation
 
 - **App ID / Package Name:** `club.fantasyfitness.app`
-- **Target Device Family:** iPhone-only (`TARGETED_DEVICE_FAMILY = "1"`) on iOS; Android `minSdkVersion = 26`, `compileSdkVersion = 36`, `targetSdkVersion = 36`, `android:allowBackup="false"`, `rgcfaIncludeGoogle = true`.
+- **Target Device Family:** iPhone-only (`TARGETED_DEVICE_FAMILY = "1"`) on iOS; iOS deployment target **16.0** with a SwiftUI entry point (`App.swift` + `CapacitorView.swift`, which returns `MainViewController` so `BackgroundHealthSyncPlugin` registers); Android `minSdkVersion = 26`, `compileSdkVersion = 37`, `targetSdkVersion = 37` (API 37, AGP 9.4.1, Gradle 9.8.2, R8 on for release), `android:allowBackup="false"`, `rgcfaIncludeGoogle = true`.
 - **Deep Links:** `fantasyfitness://` registered in `Info.plist` (`CFBundleURLTypes`) and `AndroidManifest.xml` (`<intent-filter>`). Optional Universal Links / App Links served automatically by `apps/api` when `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` are configured.
 - **Branded Assets:** Generated via `python3 scripts/generate-mobile-assets.py` (opaque `1024×1024` RGB `AppIcon-512@2x.png`, obsidian `#121316` splashes, Android adaptive vectors/mipmaps, plus `apps/mobile/store-assets/play-store-icon-512x512.png` and `play-feature-graphic-1024x500.png`).
 - **Web Bundle:** `webDir: "../web/dist"` (run `bun run build` at the repo root before syncing)
 - **Workspace Isolation:** `apps/mobile/` is excluded from root `package.json` `"workspaces"` and `.gcloudignore` so Cloud Run container builds and Linux `ci.yml` stay lean and fast.
-- **iOS Dependency Manager:** Swift Package Manager (`Package.swift` under `apps/mobile/ios/App/CapApp-SPM/` — `swiftToolsVersion: "6.1"`, `packageTraits: ["Google"]` excluding Facebook SDK — requires **Xcode 16.3+**).
+- **iOS Dependency Manager:** Swift Package Manager (`Package.swift` under `apps/mobile/ios/App/CapApp-SPM/` — `swiftToolsVersion: "6.1"`, `packageTraits: ["Google"]` excluding Facebook SDK; Capacitor itself builds from the local `node_modules/@capacitor/ios` — requires **Xcode 27+**).
 - **Auth Ownership:** `skipNativeAuth: true` — Capacitor provides native Google/Apple credentials while Firebase JS SDK (`apps/web/src/lib/firebase.ts`) owns the session via `signInWithCredential()`.
 - **Health Sync Permissions (Strictly Read-Only):**
   - **iOS (`App.entitlements` & `Info.plist`):** `com.apple.developer.healthkit = true`, `com.apple.developer.applesignin = ["Default"]`, `NSHealthShareUsageDescription` only (no write key, no clinical records).
@@ -33,7 +33,7 @@ Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capa
 
 ## 3. Local Sync Workflow
 
-Prerequisites: Node 26+, Bun 1.5+, **Java 21** (Android), and **Xcode 16.3+** on macOS (iOS).
+Prerequisites: Node 26+, Bun 1.5+, **Java 21** (Android), and **Xcode 27+** on macOS (iOS).
 
 ```bash
 # 1. Build the shared workspace and web bundle
@@ -50,7 +50,7 @@ npx cap sync
 
 1. **Apple Developer Portal:** Register App ID `club.fantasyfitness.app`, enable **HealthKit** (read-only, with **Background Delivery**; `App.entitlements` sets `com.apple.developer.healthkit.background-delivery`) and **Sign in with Apple**.
 2. **Firebase iOS App:** Register `club.fantasyfitness.app` in Firebase Console (`dynamic-arcade-d5zxv`), download `GoogleService-Info.plist` into `apps/mobile/ios/App/App/` (gitignored), add its `REVERSED_CLIENT_ID` URL scheme to `Info.plist`, and enable **Apple** Sign-In.
-3. **Build & Upload:** Open `apps/mobile/ios/App/App.xcodeproj` in **Xcode 16.3+**, select your Team under Signing & Capabilities, archive (`Product > Archive`), and upload to **TestFlight**.
+3. **Build & Upload:** Open `apps/mobile/ios/App/App.xcodeproj` in **Xcode 27+**, select your Team under Signing & Capabilities, archive (`Product > Archive`), and upload to **TestFlight**.
 
 ## 5. Google Play Closed Testing & Health Connect Setup (One-Time)
 
@@ -70,9 +70,9 @@ npx cap sync
 
 Before promoting from beta/TestFlight/Closed Testing to public GA, address these tracked items:
 
-1. **Mandatory Pre-GA — `@capgo/capacitor-health@8.14.1` Manual-Entry Metadata Gap:**
-   - On Android, `HealthManager.kt` (`lines 820-856, 1048-1054, 1200-1243`) does not emit `recordingMethod` or `wasUserEntered` on samples, aggregates, or workouts.
-   - On iOS, `Health.swift` (`lines 1248-1253, 1766-1772`) does not emit `metadata`/`HKWasUserEntered` on non-workout `readSamples` or aggregates; only `workoutToPayload` currently emits `HKWasUserEntered: "1"`.
+1. **Mandatory Pre-GA — `@capgo/capacitor-health@9.0.1` Manual-Entry Metadata Gap:**
+   - On Android, `HealthManager.kt` does not emit `recordingMethod` or `wasUserEntered` on samples, aggregates, or workouts.
+   - On iOS, `Health.swift` does not emit `metadata`/`HKWasUserEntered` on samples, aggregates, or workouts (`workoutToPayload` included), so `apps/web/src/lib/native-health.ts` never sees a manual-entry flag today.
    - **Action before GA:** Patch or wrap the plugin to emit Android `metadata.recordingMethod` and iOS `HKMetadataKeyWasUserEntered` across all read types, and switch `steps` to un-aggregated reads when filtering manual records before summing.
 2. **Native Bearer Sync Token Storage Hardening:**
    - `apps/web/src/lib/native-platform.ts` currently stores the UID-scoped ingest sync token in `@capacitor/preferences` (excluded from Android cloud backup via `android:allowBackup="false"`).

@@ -64,7 +64,7 @@ jobs:
           npm ci
           npx cap sync android
 
-      - name: Assemble Android debug APK
+      - name: Assemble Android debug APK (compile/target SDK 37)
         working-directory: apps/mobile/android
         run: |
           chmod +x gradlew
@@ -130,19 +130,20 @@ jobs:
 
   ios-simulator:
     name: iOS Simulator Build
-    runs-on: macos-15
+    # Capacitor 9 needs Xcode 27; GitHub ships it only on the xcode-27 image (macOS 27, arm64).
+    runs-on: xcode-27
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Select Xcode 16.3+ (Swift 6.1+ for SPM traits)
+      - name: Select newest Xcode 27+ (Capacitor 9)
         run: |
           BEST_XCODE=$(python3 - <<'PY'
           import glob, plistlib, sys
 
           candidates = []
           for app in sorted(glob.glob("/Applications/Xcode*.app")):
-              if "beta" in app.lower():
+              if "beta" in app.lower() or "release_candidate" in app.lower():
                   continue
               try:
                   with open(f"{app}/Contents/Info.plist", "rb") as f:
@@ -155,7 +156,7 @@ jobs:
               except Exception:
                   pass
 
-          eligible = [c for c in candidates if c[0][:2] >= (16, 3)]
+          eligible = [c for c in candidates if c[0][:1] >= (27,)]
           if not eligible:
               print(f"Found Xcodes: {candidates}", file=sys.stderr)
               sys.exit(1)
