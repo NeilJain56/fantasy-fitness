@@ -3,7 +3,8 @@
  * end with a full league of data:
  *
  * - "Sim League: Long Season" (16 weeks, 13 + 3), in its 10th week: standings, past box scores,
- *   Ally Flex history, an IR week and a live matchup.
+ *   Ally Flex history, an IR week and a live matchup. Simulated players' data runs through the end
+ *   of the current week.
  * - "Sim League: Short Season" (8 weeks, 6 + 2), in its final week: the small-league playoff
  *   bracket (semifinals done, final and third-place game live, consolation game for the rest).
  *
@@ -244,7 +245,10 @@ async function seedLeague(
     updatedAt: nowIso,
   };
 
-  // Simulated watch data: 28-day preseason (resting-HR baseline) through yesterday.
+  // Simulated watch data: 28-day preseason (resting-HR baseline) through the end of the current
+  // week, so this week's live matchups show the simulated players' full week. Re-run the script to
+  // move the leagues forward with the calendar (the current week stays the same).
+  const lastDate = addDays(mondayOf(today), 6);
   const snapshots = [];
   const workouts = [];
   for (const m of simMembers) {
@@ -263,10 +267,8 @@ async function seedLeague(
       {},
       TIME_ZONE,
     );
-    snapshots.push(...data.snapshots.filter((s) => s.localDate < today));
-    workouts.push(
-      ...data.workouts.filter((w) => w.startedAt.slice(0, 10) < today && w.startedAt < nowIso),
-    );
+    snapshots.push(...data.snapshots.filter((s) => s.localDate <= lastDate));
+    workouts.push(...data.workouts.filter((w) => w.startedAt.slice(0, 10) <= lastDate));
   }
 
   // Ally Flex: simulated managers choose a category on odd weeks and let it carry over on even

@@ -434,6 +434,9 @@ describe("small-league playoffs (4-team bracket)", () => {
         }
         expect(playing.filter((p) => p === LEAGUE_MEDIAN_OPPONENT_ID)).toHaveLength(size % 2);
       }
+      // Every bracket row is labelled distinctly (weekly consolation games carry their week).
+      const labels = advanced.matchups.map((m) => m.label);
+      expect(new Set(labels).size).toBe(labels.length);
       const final = advanced.matchups.find((m) => m.stage === "final");
       const third = advanced.matchups.find((m) => m.stage === "third_place");
       expect(final).toMatchObject({ homeUserId: "u1", awayUserId: "u3", legWeekNumbers: [15, 16] });
