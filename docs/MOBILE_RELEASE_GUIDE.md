@@ -33,7 +33,7 @@ Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capa
 
 ## 3. Local Sync Workflow
 
-Prerequisites: Node 22+, Bun, **Java 21** (Android), and **Xcode 16.3+** on macOS (iOS).
+Prerequisites: Node 26+, Bun 1.5+, **Java 21** (Android), and **Xcode 16.3+** on macOS (iOS).
 
 ```bash
 # 1. Build the shared workspace and web bundle

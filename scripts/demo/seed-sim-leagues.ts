@@ -14,7 +14,7 @@
  * from `packages/scoring-engine/src/testing/season-sim-data.ts`, exactly as the simulation test
  * generates them.
  *
- * Usage (Node 22+, after `npx tsc -b packages/scoring-engine packages/connectors apps/api`):
+ * Usage (Node 26+, after `npx tsc -b packages/scoring-engine packages/connectors apps/api`):
  *
  *   node scripts/demo/seed-sim-leagues.ts --owner-uid <uid>            # dry run: prints the plan
  *   node scripts/demo/seed-sim-leagues.ts --owner-uid <uid> --apply    # (re)creates both leagues

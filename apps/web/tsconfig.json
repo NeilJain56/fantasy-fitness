@@ -10,7 +10,7 @@
     "declaration": false,
     "declarationMap": false,
     "composite": false,
-    "baseUrl": ".",
+    "types": ["vite/client", "node"],
     "paths": {
       "@fantasy-fitness/connectors/native-health": [
         "../../packages/connectors/src/native-health.ts"
