@@ -119,12 +119,18 @@ describe("landingTab: always the Leagues list", () => {
 });
 
 describe("league page sub-tabs", () => {
-  it("is Matchup · Standings · Ally, plus Manage only for the commissioner", () => {
-    expect(leagueSubTabs(false).map((t) => t.label)).toEqual(["Matchup", "Standings", "Ally"]);
+  it("is Matchup · Standings · Ally · Metrics, plus Manage last for the commissioner", () => {
+    expect(leagueSubTabs(false).map((t) => t.label)).toEqual([
+      "Matchup",
+      "Standings",
+      "Ally",
+      "Metrics",
+    ]);
     expect(leagueSubTabs(true).map((t) => t.label)).toEqual([
       "Matchup",
       "Standings",
       "Ally",
+      "Metrics",
       "Manage",
     ]);
   });

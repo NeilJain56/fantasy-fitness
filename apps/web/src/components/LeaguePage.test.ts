@@ -59,7 +59,6 @@ function renderMatchup(overrides: Partial<MatchupViewProps> = {}): string {
       matchupsData: matchups,
       standingsData: standings,
       selectedWeek: week,
-      onSelectWeek: vi.fn(),
       currentUserId: FIXTURE_USER_ID,
       onLoadIrPreview: vi.fn(),
       onTriggerIrPass: vi.fn(async () => true),
@@ -134,12 +133,12 @@ describe("League page header + sub-tabs", () => {
     expect(stripTags(renderPage())).toContain("manager");
   });
 
-  it("is an accessible tablist: Matchup · Standings · Ally for managers (no Manage)", () => {
+  it("is an accessible tablist: Matchup · Standings · Ally · Metrics for managers (no Manage)", () => {
     const html = renderPage();
     expect(html).toContain('role="tablist"');
     expect(html).toContain('role="tabpanel"');
     const tabs = html.match(/<button[^>]*role="tab"[^>]*>[^<]*<\/button>/g) ?? [];
-    expect(tabs.map(stripTags)).toEqual(["Matchup", "Standings", "Ally"]);
+    expect(tabs.map(stripTags)).toEqual(["Matchup", "Standings", "Ally", "Metrics"]);
     expect(tabs[0]).toContain('aria-selected="true"');
     expect(tabs[1]).toContain('aria-selected="false"');
     expect(html).not.toContain(">Manage<");
@@ -148,8 +147,8 @@ describe("League page header + sub-tabs", () => {
   it("adds Manage only for the commissioner", () => {
     const html = renderPage({ role: "commissioner", showManage: true, activeSubTab: "manage" });
     const tabs = html.match(/<button[^>]*role="tab"[^>]*>[^<]*<\/button>/g) ?? [];
-    expect(tabs.map(stripTags)).toEqual(["Matchup", "Standings", "Ally", "Manage"]);
-    expect(tabs[3]).toContain('aria-selected="true"');
+    expect(tabs.map(stripTags)).toEqual(["Matchup", "Standings", "Ally", "Metrics", "Manage"]);
+    expect(tabs[4]).toContain('aria-selected="true"');
   });
 
   it("falls back to Matchup when a non-commissioner has Manage selected", () => {
@@ -160,29 +159,41 @@ describe("League page header + sub-tabs", () => {
 });
 
 describe("Matchup sub-tab: this week only, no schedule chrome, no chat", () => {
-  it("has a compact week stepper instead of the season schedule strip", () => {
+  it("shows your matchup first and pages through the league's matchups, not past weeks", () => {
     const html = renderMatchup();
     const text = stripTags(html);
-    expect(html).toContain('aria-label="Matchup week"');
-    expect(text).toContain(`This week (Wk ${week})`);
-    expect(html).toContain('aria-label="Previous week"');
-    expect(html).toContain('aria-label="Next week"');
+    expect(html).toContain('aria-label="Matchups this week"');
+    expect(text).toContain(`Your matchup · Wk ${week}`);
+    expect(text).toMatch(/1 of \d+/);
+    expect(html).toMatch(/aria-label="Previous matchup"[^>]*disabled=""/);
+    expect(html).not.toContain('aria-label="Previous week"');
     expect(html).not.toContain("week-strip");
-    expect(html).not.toContain("week-tile");
     expect(text).not.toContain("Season Schedule");
   });
 
-  it("labels past weeks as Wk N and disables Next past this week", () => {
-    const html = renderMatchup({
-      selectedWeek: 1,
-      matchupsData: fixtureMatchups(1),
-    });
+  it("keeps the scoreboard, win probability, ally names and breakdown table", () => {
+    const html = renderMatchup();
     const text = stripTags(html);
-    expect(text).toContain("Wk 1");
-    expect(text).not.toContain("This week (Wk 1)");
-    expect(html).toMatch(/aria-label="Previous week"[^>]*disabled=""/);
-    const atCurrent = renderMatchup();
-    expect(atCurrent).toMatch(/aria-label="Next week"[^>]*disabled=""/);
+    expect(text).toMatch(/Win \d+%/);
+    expect(text).toMatch(/Ally: |No ally pick/);
+    expect(html).toContain('aria-label="Head-to-head score breakdown"');
+    expect(text).not.toContain("Verified");
+  });
+
+  it("drops the busy extras: no Around the League, 7-day box score, cheer squad or top buttons", () => {
+    const text = stripTags(renderMatchup());
+    for (const gone of [
+      "Around The League",
+      "7-Day Activity Box Score",
+      "CHEER SQUAD",
+      "Set Ally Flex",
+      "Copy Summary",
+      "Sunday Lock",
+      "Share Card (9:16)",
+      "FLEX:",
+    ]) {
+      expect(text, gone).not.toContain(gone);
+    }
   });
 
   it("never shows 'Week X / N' or 'Rules vN' labels", () => {
@@ -200,7 +211,9 @@ describe("Matchup sub-tab: this week only, no schedule chrome, no chat", () => {
   });
 
   it("keeps the scoring rules entry point reachable", () => {
-    expect(stripTags(renderMatchup())).toContain("Scoring Rules");
+    const html = renderMatchup();
+    expect(html).toContain("matchup-footer-actions");
+    expect(stripTags(html)).toContain("Scoring rules");
   });
 
   it("pre-season Matchup is an empty state with the kickoff date, no invites or roster", () => {

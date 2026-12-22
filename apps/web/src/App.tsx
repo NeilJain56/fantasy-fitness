@@ -25,6 +25,7 @@ import { LeagueManagePanel } from "./components/LeagueManagePanel.js";
 import { LeaguesView } from "./components/LeaguesView.js";
 import { LoginView } from "./components/LoginView.js";
 import { MatchupView } from "./components/MatchupView.js";
+import { MetricsView } from "./components/MetricsView.js";
 import { MobileAppCallout } from "./components/MobileAppCallout.js";
 import { PrivacyModal } from "./components/PrivacyModal.js";
 import { type ProfileSaveResult, SettingsView } from "./components/SettingsView.js";
@@ -1249,23 +1250,17 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     }
   }
 
-  async function handleSelectWeek(nextWeek: number) {
-    setSelectedWeek(nextWeek);
-    clearAlerts();
-    if (isLiveAuthenticated && session) {
-      setBusy(true);
-      try {
-        const token = await session.getToken();
-        const m = await fetchWeekMatchups(token, activeLeagueId, nextWeek);
-        setLiveMatchups(m);
-        recordMatchupPick(activeLeagueId, nextWeek, session.uid, m);
-      } catch (err) {
-        setBannerError(err instanceof Error ? err.message : "Unable to load week matchups.");
-      } finally {
-        setBusy(false);
-      }
-    }
-  }
+  /** One earlier week's matchups for the Metrics tab (your own daily stats come with them). */
+  const handleLoadMetricsWeek = useCallback(
+    async (weekNumber: number): Promise<MatchupsResponse | null> => {
+      const activeSession = sessionRef.current;
+      if (!activeSession || activeLeagueId === NO_LEAGUE_ID) return null;
+      return runWithFreshToken(activeSession, (tok) =>
+        fetchWeekMatchups(tok, activeLeagueId, weekNumber),
+      ).catch(() => null);
+    },
+    [activeLeagueId],
+  );
 
   const handleLoadWeekPicks = useCallback(
     (weekNumber: number) => {
@@ -2634,7 +2629,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                   matchupsData={effectiveMatchups}
                   standingsData={effectiveStandings}
                   selectedWeek={selectedWeek}
-                  onSelectWeek={(w) => void handleSelectWeek(w)}
                   currentUserId={currentUserId}
                   onLoadIrPreview={handleLoadIrPreview}
                   onTriggerIrPass={handleTriggerIrPass}
@@ -2663,6 +2657,16 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                   />
                 ) : null}
               </>
+            ) : activeLeagueSubTab === "metrics" ? (
+              <MetricsView
+                key={`${sessionUid ?? "signed-out"}:${activeLeagueId}:metrics`}
+                detail={effectiveDetail}
+                currentWeekMatchups={effectiveMatchups}
+                currentWeekNumber={selectedWeek}
+                standingsData={effectiveStandings}
+                currentUserId={currentUserId}
+                onLoadWeek={handleLoadMetricsWeek}
+              />
             ) : activeLeagueSubTab === "ally" ? (
               <AllyPickView
                 key={`${sessionUid ?? "signed-out"}:${activeLeagueId}`}
