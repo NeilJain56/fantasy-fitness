@@ -9,6 +9,7 @@ import {
   Unlink,
   Watch,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { useMockWatchHandler } from "../lib/mock-watch.js";
 import { formatLocalDateTime } from "../lib/mvp-helpers.js";
 import {
@@ -55,6 +56,8 @@ export interface WatchConnectPanelProps {
   /** Optional override used for deterministic SSR tests. */
   platformOverride?: NativePlatformName | undefined;
   isNativeOverride?: boolean | undefined;
+  /** Sync results, shown under the Sync Now / Disconnect row. */
+  children?: ReactNode;
 }
 
 function renderBrandIcon(id: WatchBrandId) {
@@ -85,6 +88,7 @@ export function WatchConnectPanel({
   busy = false,
   platformOverride,
   isNativeOverride,
+  children,
 }: WatchConnectPanelProps) {
   const native = isNativeOverride ?? isNativeApp();
   const platform: NativePlatformName = platformOverride ?? getNativePlatform();
@@ -151,7 +155,7 @@ export function WatchConnectPanel({
                 </p>
                 {nativeWatchState?.lastSyncedAt ? (
                   <p className="watch-brand-sync tabular" style={{ marginTop: "4px" }}>
-                    Last pulled {formatLocalDateTime(nativeWatchState.lastSyncedAt, timezone)}
+                    Last synced {formatLocalDateTime(nativeWatchState.lastSyncedAt, timezone)}
                   </p>
                 ) : null}
                 {nativeWatchState?.availabilityReason ? (
@@ -269,6 +273,7 @@ export function WatchConnectPanel({
             </div>
           )}
         </div>
+        {children}
       </div>
 
       <div className="sync-module-footer">

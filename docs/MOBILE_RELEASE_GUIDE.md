@@ -1,6 +1,6 @@
 # Mobile Release Guide (iOS TestFlight / App Store & Android Play Store)
 
-Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capacitor 8** shell under `apps/mobile/` so **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP** sync automatically once a day (plus anytime **Check Data Pull**) through **Apple Health** on iOS and **Health Connect** on Android.
+Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capacitor 8** shell under `apps/mobile/` so **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP** sync automatically through the day (plus anytime **Sync Now** in Settings) through **Apple Health** on iOS and **Health Connect** on Android.
 
 ## 1. Shell Architecture & Isolation
 
@@ -29,7 +29,7 @@ Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capa
 | **Terms URL** | `https://fantasyfitness.club/terms` | `https://fantasyfitness.club/terms` |
 | **Account Deletion URL** | In-app (`Settings → Account & Privacy → Delete Account`) | `https://fantasyfitness.club/support#delete-account` (links to web self-serve deletion) |
 | **Privacy Manifest / Data Safety** | `PrivacyInfo.xcprivacy`: `NSPrivacyTracking = false`; Health & Fitness, User ID, Name, Email = App Functionality (not tracking) | Encrypted in transit; not shared with third parties; self-serve Health Data Purge + Account Deletion |
-| **Reviewer Notes** | *"Free private friend-league game (no wagering, prizes, or IAP). Requests read-only Apple HealthKit access strictly for capped weekly matchup points (automatic syncs, including HealthKit background delivery, + anytime Check Data Pull). Never writes to Apple Health. Includes Locker Room Chat Report/Mute controls and in-app Delete Health Data + Delete Account in Settings."* | Complete **Health Connect Console Declaration** for the 5 read scopes (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`) and `READ_HEALTH_DATA_IN_BACKGROUND` (justification: keeps weekly matchup scores current without opening the app) + attach a short walkthrough video showing Connect Watch → Check Data Pull → Delete Account. |
+| **Reviewer Notes** | *"Free private friend-league game (no wagering, prizes, or IAP). Requests read-only Apple HealthKit access strictly for capped weekly matchup points (automatic syncs, including HealthKit background delivery, + anytime Sync Now). Never writes to Apple Health. Includes Locker Room Chat Report/Mute controls and in-app Delete Health Data + Delete Account in Settings."* | Complete **Health Connect Console Declaration** for the 5 read scopes (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`) and `READ_HEALTH_DATA_IN_BACKGROUND` (justification: keeps weekly matchup scores current without opening the app) + attach a short walkthrough video showing Connect Watch → Check Data Pull → Delete Account. |
 
 ## 3. Local Sync Workflow
 
@@ -64,7 +64,7 @@ npx cap sync
 - **Garmin (iOS or Android):** Open Garmin Connect once → enable sharing to Apple Health or Health Connect → tap Connect Garmin.
 - **Pixel Watch (Android):** Ensure the Pixel Watch companion app syncs to Health Connect → tap Connect Pixel Watch.
 - **WHOOP (iOS or Android):** Open WHOOP → enable sharing to Apple Health or Health Connect (keep Steps enabled if you want step scoring) → tap Connect WHOOP.
-- Auto-pulls **once a day**, plus anytime **Check Data Pull** verification.
+- Syncs automatically through the day (app opens plus background sync), plus anytime **Sync Now** in Settings → Watch and data, which shows what came in.
 
 ## 7. Known Pre-GA Security & Compatibility Follow-Ups
 

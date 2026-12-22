@@ -47,8 +47,7 @@ People wanted to pick a league and then see everything about that one league.
   lobby's Lock Week 1 Schedule (it is in Manage now), and league chat (`LeagueChatCard` and the
   App chat state, handlers, and loading). The API chat endpoints are unchanged. Muted managers still
   load for Settings.
-- **Settings:** your 7-day watch activity ledger (`PersonalActivityLedger`) sits under the watch
-  connection.
+- **Settings:** your last 7 days of watch totals sit inside the "Your watch" card (`WatchSyncDetails`, under Sync Now); this replaced the separate `PersonalActivityLedger` and Data Pull Check sections.
 - **Header subtitle:** the league name only inside a league page. Otherwise it shows "My Leagues" (or
   "Settings").
 

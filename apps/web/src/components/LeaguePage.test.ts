@@ -265,26 +265,20 @@ describe("Settings: personal watch stats live under the watch connection", () =>
     provenance: "watch",
   };
 
-  it("renders the 7-day ledger after the watch section and before Account", () => {
+  it("lists the stored last 7 days inside the watch card, before Account", () => {
     const html = renderSettings({
-      activity: {
-        personalMetrics: [snapshot],
-        personalWorkouts: [],
-        metricsRange: { from: "2026-12-12", to: "2026-12-18" },
-        timeZone: "America/Los_Angeles",
-        onCheckDataPull: vi.fn(async () => undefined),
-        checking: false,
-      },
+      activity: { personalMetrics: [snapshot], personalWorkouts: [] },
     });
     const text = stripTags(html);
-    expect(text).toContain("7-Day Watch Activity Ledger");
+    expect(text).not.toContain("7-Day Watch Activity Ledger");
+    expect(text).toContain("Last 7 days");
     expect(text).toContain("12,345");
     const watch = html.indexOf("Your watch");
-    const ledger = html.indexOf("7-Day Watch Activity Ledger");
+    const days = html.indexOf("Last 7 days");
     const account = html.indexOf('aria-label="Account settings"');
     expect(watch).toBeGreaterThan(-1);
-    expect(ledger).toBeGreaterThan(watch);
-    expect(account).toBeGreaterThan(ledger);
+    expect(days).toBeGreaterThan(watch);
+    expect(account).toBeGreaterThan(days);
   });
 });
 

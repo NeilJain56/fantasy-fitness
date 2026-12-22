@@ -229,13 +229,13 @@ function detailsOpenTag(html: string, ariaLabel: string): string {
 }
 
 describe("Settings → Watch and data finishes setup for anyone who skipped", () => {
-  it("app: watch choice, Connect button, and Check Data Pull", () => {
+  it("app: watch choice and Connect button, with sync results in the same card", () => {
     const html = renderSettings();
     const text = stripTags(html);
     expect(html.match(/watch-brand-card/g)?.length).toBeGreaterThanOrEqual(4);
     expect(text).toContain("Connect Apple Health");
     expect(text).toContain("Turn on Apple Health sharing in Garmin Connect.");
-    expect(text).toContain("Check Data Pull");
+    expect(text).not.toContain("Check Data Pull");
   });
 
   it("opens Watch and data when arriving from the Connect-your-watch nudge", () => {
@@ -259,7 +259,7 @@ describe("Settings → Watch and data finishes setup for anyone who skipped", ()
     expect(html).not.toContain("watch-brand-card");
     expect(text).toContain("Connect your watch in the app");
     expect(text).toContain("Active source");
-    expect(text).toContain("Check Data Pull");
+    expect(text).toContain("Refresh");
   });
 });
 

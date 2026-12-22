@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SyncVerificationStatus } from "../lib/types.js";
-import { DataPullCheckCard, getEmptyTypeHint, isPhoneOnlySteps } from "./DataPullCheckCard.js";
+import { getEmptyTypeHint, isPhoneOnlySteps, WatchSyncDetails } from "./WatchSyncDetails.js";
 
 function text(html: string): string {
   return html
@@ -14,7 +14,7 @@ function text(html: string): string {
     .trim();
 }
 
-describe("DataPullCheckCard diagnostics", () => {
+describe("WatchSyncDetails diagnostics", () => {
   it("flags steps written only by a phone, not by a watch", () => {
     expect(isPhoneOnlySteps({ type: "steps", count: 7, sources: ["Neils Iphone"] })).toBe(true);
     expect(isPhoneOnlySteps({ type: "steps", count: 7, sources: ["iPhone", "Connect"] })).toBe(
@@ -34,11 +34,10 @@ describe("DataPullCheckCard diagnostics", () => {
 
   it("shows every synced day and the newest record per type, not just today", () => {
     const html = renderToStaticMarkup(
-      createElement(DataPullCheckCard, {
+      createElement(WatchSyncDetails, {
         timezone: "UTC",
         selectedBrand: "garmin",
         syncStatus: { activeSource: "apple_healthkit" } as SyncVerificationStatus,
-        onCheckDataPull: async () => undefined,
         readReport: [
           { type: "steps", count: 7, sources: ["Neils Iphone"] },
           {
@@ -70,7 +69,7 @@ describe("DataPullCheckCard diagnostics", () => {
       }),
     );
     const out = text(html);
-    expect(out).toContain("Synced days");
+    expect(out).toContain("Last 7 days");
     expect(out).toContain("6,032");
     expect(out).toContain("35m");
     expect(out).toContain("newest");
@@ -83,7 +82,7 @@ describe("DataPullCheckCard diagnostics", () => {
     expect(out).not.toContain("Exercise minutes");
     expect(out).not.toContain("VO2 Max");
     // The 7-day table and warnings come before the toggle
-    expect(out.indexOf("Synced days")).toBeLessThan(out.indexOf("What your watch sent"));
+    expect(out.indexOf("Last 7 days")).toBeLessThan(out.indexOf("What your watch sent"));
     expect(out.indexOf("Steps came only from your phone")).toBeLessThan(
       out.indexOf("What your watch sent"),
     );

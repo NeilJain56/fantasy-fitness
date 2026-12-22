@@ -32,8 +32,8 @@ showed blank or white areas; and the Leagues list carried sync data nobody neede
   permission + first ingest; the staging preview loads sample data) and the connected screen offers
   the same data pull check. Errors (permission denied, unavailable) show as one line.
 - **Finish later:** Settings → **Watch and data** has the same flow: watch picker, the Connect
-  button with the same tip, Sync Now / Disconnect once linked, **Check Data Pull**, and the 7-day
-  ledger. The web viewer shows the active source read-only and points to the app.
+  button with the same tip, Sync Now / Disconnect once linked, with sync results and the
+  last 7 days in the same card. The web viewer shows the active source read-only and points to the app.
 
 ## 2. No server sync gate
 
