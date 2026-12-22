@@ -9,7 +9,7 @@ This repository is organized in two parts:
    - [`packages/connectors`](./packages/connectors/package.json): Wearable ingestion adapter contracts (Apple Watch, Garmin, Pixel Watch, Strava, Fitbit, Shortcuts beta, Manual, Simulator)
    - [`apps/api`](./apps/api/package.json): Cloud Run Node 26 HTTP API
    - [`apps/web`](./apps/web/package.json): ESPN-inspired mobile-first PWA
-   - [`apps/mobile`](./apps/mobile/package.json): Capacitor 8 iOS & Android companion shell (beta)
+   - [`apps/mobile`](./apps/mobile/package.json): Capacitor 9 iOS & Android companion shell (beta)
    - [`apps/marketing`](./apps/marketing/package.json): Zero-runtime-dependency broadcast marketing front-site (live on Cloud Run as `fantasy-fitness-site` at [`https://get-fantasy-fitness.cloud.run`](https://get-fantasy-fitness.cloud.run), pointing to `https://fantasy-fitness.cloud.run`; `join-fantasy-fitness.cloud.run` was rejected because `join` is prohibited in `.cloud.run` subdomains; switchable later via `APP_BASE_URL=https://app.fantasyfitness.club` with zero rebuild)
 
 ## Living Documentation
