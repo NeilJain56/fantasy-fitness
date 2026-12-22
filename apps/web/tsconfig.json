@@ -10,11 +10,8 @@
     "declaration": false,
     "declarationMap": false,
     "composite": false,
-    "baseUrl": ".",
+    "types": ["vite/client", "node"],
     "paths": {
-      "@fantasy-fitness/connectors/import-parser": [
-        "../../packages/connectors/src/import-parser.ts"
-      ],
       "@fantasy-fitness/connectors/native-health": [
         "../../packages/connectors/src/native-health.ts"
       ],

@@ -619,32 +619,6 @@ describe("createAppServer", () => {
     expect(appConfig).not.toHaveProperty("hostMode");
     expect(appConfig.features).not.toHaveProperty("demoMode");
 
-    const demoRootRes = await rawRequest("/", {
-      "x-forwarded-host": "demo.fantasyfitness.club",
-    });
-    // The demo was removed: every request on an old demo host redirects to the app
-    expect(demoRootRes.status).toBe(302);
-    expect(demoRootRes.headers.location).toBe("https://app.fantasyfitness.club/");
-    expect(demoRootRes.body).not.toContain("APP_SPA");
-
-    const demoDeepRes = await rawRequest("/matchup?tab=standings", {
-      "x-forwarded-host": "try-fantasy-fitness.cloud.run",
-    });
-    expect(demoDeepRes.status).toBe(302);
-    expect(demoDeepRes.headers.location).toBe("https://app.fantasyfitness.club/");
-
-    const demoJoinRes = await rawRequest("/?join=ff_inv_999&utm=ignore", {
-      "x-forwarded-host": "demo.fantasyfitness.club",
-    });
-    expect(demoJoinRes.status).toBe(302);
-    expect(demoJoinRes.headers.location).toBe("https://app.fantasyfitness.club/?join=ff_inv_999");
-
-    const demoCloudRunCfg = await rawRequest("/api/config/public", {
-      "x-forwarded-host": "demo-fantasy-fitness.cloud.run",
-    });
-    expect(demoCloudRunCfg.status).toBe(302);
-    expect(demoCloudRunCfg.headers.location).toBe("https://app.fantasyfitness.club/");
-
     // Strict exact-origin CORS allows canonical HTTPS origins (without PUBLIC_BASE_URL set) and blocks lookalikes/subdomains/http
     for (const okOrigin of [
       "https://fantasyfitness.club",
@@ -748,13 +722,6 @@ describe("createAppServer", () => {
     expect(cfgJs.body).toContain('"androidAppUrl":null');
     const apiCfgJs = await req("/app-config.js", { "x-forwarded-host": "api.fantasyfitness.club" });
     expect(apiCfgJs.status).toBe(404);
-
-    // The old try-fantasy-fitness.cloud.run demo URL redirects to the app (keeping ?join=)
-    const tryJoin = await req("/?join=INV99", {
-      "x-forwarded-host": "try-fantasy-fitness.cloud.run",
-    });
-    expect(tryJoin.status).toBe(302);
-    expect(tryJoin.headers.location).toBe("https://app.fantasyfitness.club/?join=INV99");
 
     // GET/HEAD /api/health and HEAD /api/config/public succeed
     expect(

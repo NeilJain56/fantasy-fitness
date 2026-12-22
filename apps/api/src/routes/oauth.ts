@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { type AuthVerifier, resolveRequestAuth } from "../auth.js";
+import { type AuthVerifier, assertUserSession, resolveRequestAuth } from "../auth.js";
 import { HttpError, sendJson } from "../http.js";
 import type { AppStore, OAuthConnectionRecord, OAuthProvider } from "../store.js";
 
@@ -12,7 +12,6 @@ export interface OAuthRouteDeps {
   store: AppStore;
   authVerifier?: AuthVerifier | undefined;
   now: () => Date;
-  oauthFetch?: typeof fetch | undefined;
   env?: NodeJS.ProcessEnv | undefined;
 }
 
@@ -39,18 +38,6 @@ function toSafeConnectionDto(conn: OAuthConnectionRecord) {
     scopes: conn.scopes,
     externalAthleteId: conn.externalAthleteId,
   };
-}
-
-function assertUserSession(
-  auth: Awaited<ReturnType<typeof resolveRequestAuth>>,
-): asserts auth is { kind: "user"; uid: string; email?: string; displayName?: string } {
-  if (auth.kind !== "user") {
-    throw new HttpError(
-      403,
-      "FORBIDDEN_TOKEN_SCOPE",
-      "Personal sync tokens cannot manage OAuth gear connections.",
-    );
-  }
 }
 
 export async function handleOAuthRoutes(

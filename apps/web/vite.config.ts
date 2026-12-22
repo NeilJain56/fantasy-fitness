@@ -17,10 +17,6 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@fantasy-fitness/connectors/import-parser": resolve(
-        currentDir,
-        "../../packages/connectors/src/import-parser.ts",
-      ),
       "@fantasy-fitness/connectors/native-health": resolve(
         currentDir,
         "../../packages/connectors/src/native-health.ts",

@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Detect application stack
         id: stack
@@ -48,18 +48,18 @@ jobs:
           echo "has_lock=$has_lock" >> "$GITHUB_OUTPUT"
           echo "has_python=$has_python" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 26
         if: steps.stack.outputs.has_node == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "26"
           cache: ${{ steps.stack.outputs.node_pm == 'npm' && steps.stack.outputs.has_lock == 'true' && 'npm' || '' }}
 
       - name: Set up Bun
         if: steps.stack.outputs.node_pm == 'bun'
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.2.14"
+          bun-version: "1.5.0"
 
       - name: Run Node.js lint, typecheck, tests, and build
         if: steps.stack.outputs.has_node == 'true'
@@ -93,7 +93,7 @@ jobs:
 
       - name: Set up Python 3.12
         if: steps.stack.outputs.has_python == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 

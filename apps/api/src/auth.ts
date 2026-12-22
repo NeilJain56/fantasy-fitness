@@ -91,3 +91,15 @@ export async function resolveRequestAuth(params: {
     ...(user.displayName !== undefined ? { displayName: user.displayName } : {}),
   };
 }
+
+export function assertUserSession(
+  auth: RequestAuth,
+): asserts auth is Extract<RequestAuth, { kind: "user" }> {
+  if (auth.kind !== "user") {
+    throw new HttpError(
+      403,
+      "FORBIDDEN_TOKEN_SCOPE",
+      "Personal sync tokens are restricted to metric ingestion.",
+    );
+  }
+}

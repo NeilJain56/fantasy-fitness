@@ -11,7 +11,7 @@
     "declaration": false,
     "declarationMap": false,
     "composite": false,
-    "baseUrl": ".",
+    "types": ["vite/client", "node"],
     "paths": {
       "@fantasy-fitness/scoring-engine": ["../../packages/scoring-engine/src/index.ts"]
     }

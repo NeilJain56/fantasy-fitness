@@ -307,7 +307,6 @@ export interface AppServerOptions {
   staticDir?: string | null | undefined;
   marketingStaticDir?: string | null | undefined;
   now?: (() => Date) | undefined;
-  oauthFetch?: typeof fetch | undefined;
   env?: NodeJS.ProcessEnv | undefined;
 }
 
@@ -337,17 +336,6 @@ export const CANONICAL_SITE_HOST = "fantasyfitness.club";
 export const CANONICAL_WWW_HOST = "www.fantasyfitness.club";
 export const CANONICAL_APP_HOST = "app.fantasyfitness.club";
 export const CANONICAL_API_HOST = "api.fantasyfitness.club";
-/**
- * Hostnames that used to serve the public demo sandbox (removed in favor of
- * staging). They may still route to this service, so every request on them is
- * redirected to the real app.
- */
-export const LEGACY_DEMO_HOSTS: ReadonlySet<string> = new Set([
-  "demo.fantasyfitness.club",
-  "try-fantasy-fitness.cloud.run",
-  "demo-fantasy-fitness.cloud.run",
-]);
-
 const BASE_NATIVE_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
 const CANONICAL_HTTPS_ORIGINS = [
   `https://${CANONICAL_SITE_HOST}`,
@@ -572,24 +560,6 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       const pathname = parsedUrl.pathname;
       const requestHost = resolveRequestHost(req);
 
-      if (LEGACY_DEMO_HOSTS.has(requestHost)) {
-        // The public demo is gone: send every request on an old demo host to
-        // the real app (preserving ?join= invite codes on the root path).
-        const joinCode =
-          pathname === "/" && parsedUrl.searchParams.has("join")
-            ? (parsedUrl.searchParams.get("join") ?? "")
-            : null;
-        res.writeHead(302, {
-          location:
-            joinCode !== null
-              ? `https://${CANONICAL_APP_HOST}/?join=${encodeURIComponent(joinCode)}`
-              : `https://${CANONICAL_APP_HOST}/`,
-          "cache-control": "no-store",
-        });
-        res.end();
-        return;
-      }
-
       if (
         requestHost === CANONICAL_WWW_HOST &&
         (method === "GET" || method === "HEAD") &&
@@ -713,7 +683,6 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         store,
         authVerifier: options.authVerifier,
         now,
-        oauthFetch: options.oauthFetch,
         env: serverEnv,
       });
       if (oauthHandled) {

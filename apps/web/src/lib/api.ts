@@ -455,30 +455,6 @@ export function listSyncTokens(token: string): Promise<{ tokens: IngestTokenSumm
   return requestJson("/api/tokens/ingest", { token });
 }
 
-export function mintSyncToken(
-  token: string,
-  label: string,
-  options?: { replaceExistingWithLabel?: boolean | undefined },
-): Promise<{
-  tokenId: string;
-  token: string;
-  label: string;
-  createdAt: string;
-  rotatedTokenIds?: string[] | undefined;
-  shortcutGuide: { endpoint: string };
-}> {
-  return requestJson("/api/tokens/ingest", {
-    method: "POST",
-    token,
-    body: {
-      label,
-      ...(options?.replaceExistingWithLabel !== undefined
-        ? { replaceExistingWithLabel: options.replaceExistingWithLabel }
-        : {}),
-    },
-  });
-}
-
 export function revokeSyncToken(
   token: string,
   tokenId: string,
