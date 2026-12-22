@@ -87,7 +87,8 @@ jobs:
               "android.permission.health.READ_EXERCISE",
               "android.permission.health.READ_HEART_RATE",
               "android.permission.health.READ_RESTING_HEART_RATE",
-              "android.permission.health.READ_VO2_MAX",
+              # Background sync (WorkManager). VO2 Max is no longer read (PRD section 4).
+              "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND",
           }
 
           for manifest_path in matches:
@@ -117,7 +118,7 @@ jobs:
                   print(f"ERROR: Health Connect permission mismatch! extra={extra}, missing={missing}", file=sys.stderr)
                   sys.exit(1)
 
-          print("Merged AndroidManifest check PASSED (allowBackup=false, no cleartext, exact 6 read-only Health Connect permissions).")
+          print("Merged AndroidManifest check PASSED (allowBackup=false, no cleartext, exact 5 read-only Health Connect permissions plus background read).")
           PY
 
       - name: Upload Android debug APK artifact
