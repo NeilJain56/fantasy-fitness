@@ -11,7 +11,6 @@ import type {
   CreateLeagueResponse,
   IngestTokenSummary,
   InvitePreviewResponse,
-  InviteSummary,
   IrPreviewResponse,
   LeagueDetailResponse,
   LeagueMessageRecord,
@@ -23,6 +22,7 @@ import type {
   MemberProfile,
   PersonalMetricsResponse,
   PublicServerConfig,
+  ShareInvite,
   StandingsResponse,
   SyncVerificationStatus,
   UpdateLeagueSettingsPayload,
@@ -202,34 +202,20 @@ export function triggerIrPass(
   });
 }
 
-export function listInvites(
-  token: string,
-  leagueId: string,
-): Promise<{ invites: InviteSummary[] }> {
-  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/invites`, { token });
-}
-
-export function mintInvite(
-  token: string,
-  leagueId: string,
-  body: { maxUses: number; expiresInHours: number },
-): Promise<{ inviteId: string; inviteCode: string; expiresAt: string; maxUses: number }> {
-  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/invites`, {
+/** The league's one shared invite (created on first call). Commissioner only. */
+export function getShareInvite(token: string, leagueId: string): Promise<ShareInvite> {
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/share-invite`, {
     method: "POST",
     token,
-    body,
   });
 }
 
-export function revokeInvite(
-  token: string,
-  leagueId: string,
-  inviteId: string,
-): Promise<{ ok: boolean; revoked: boolean }> {
-  return requestJson(
-    `/api/leagues/${encodeURIComponent(leagueId)}/invites/${encodeURIComponent(inviteId)}`,
-    { method: "DELETE", token },
-  );
+/** Revokes the shared invite and returns a new code. Commissioner only. */
+export function resetShareInvite(token: string, leagueId: string): Promise<ShareInvite> {
+  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/share-invite/reset`, {
+    method: "POST",
+    token,
+  });
 }
 
 export function publishNextRuleset(

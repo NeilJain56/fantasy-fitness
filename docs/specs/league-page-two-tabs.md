@@ -33,9 +33,10 @@ People wanted to pick a league and then see everything about that one league.
   screen readers. (Updated by [`mobile-walkthrough-and-modern-ui.md`](./mobile-walkthrough-and-modern-ui.md).)
   Tapping the Leagues tab again while on a league page returns to the list.
   - **Matchup:** this week's matchup with a compact `‹ This week (Wk 3) ›` stepper on the matchup
-    card. You can step back to past weeks, and forward only up to this week. Before kickoff it shows
-    the lobby: roster chips, kickoff date, and the commissioner's Mint & Copy Invite Link. The Scoring
-    Rules modal, IR Pass, and share card stay here.
+    card. You can step back to past weeks, and forward only up to this week. Before kickoff it is an
+    empty state for everyone: "Season starts {date}" and how many managers have joined (the
+    commissioner also gets an Invite friends button that opens Manage). Invites live only in Manage.
+    Once the season runs, the Scoring Rules modal, IR Pass, and share card stay here.
   - **Standings:** the standings tables and brackets. Non-commissioners (and the web viewer) also
     get a collapsed **League Info** module at the bottom with the read-only roster, scoring rules,
     and Leave League (signed-in managers of real leagues).

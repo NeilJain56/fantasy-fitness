@@ -61,12 +61,9 @@ function renderMatchup(overrides: Partial<MatchupViewProps> = {}): string {
       selectedWeek: week,
       onSelectWeek: vi.fn(),
       currentUserId: FIXTURE_USER_ID,
-      freshInviteCode: null,
-      inviteCount: 0,
       onLoadIrPreview: vi.fn(),
       onTriggerIrPass: vi.fn(async () => true),
       onJumpToAllyTab: vi.fn(),
-      onMintAndCopyInvite: vi.fn(async () => null),
       busy: false,
       ...overrides,
     }),
@@ -206,7 +203,7 @@ describe("Matchup sub-tab: this week only, no schedule chrome, no chat", () => {
     expect(stripTags(renderMatchup())).toContain("Scoring Rules");
   });
 
-  it("pre-season lobby shows roster, invite link, and kickoff but not Lock Week 1 Schedule", () => {
+  it("pre-season Matchup is an empty state with the kickoff date, no invites or roster", () => {
     const lobbyDetail = {
       ...detail,
       currentWeekNumber: 0,
@@ -221,12 +218,21 @@ describe("Matchup sub-tab: this week only, no schedule chrome, no chat", () => {
       onJumpToManage: vi.fn(),
     });
     const text = stripTags(html);
-    expect(text).toContain("Pre-Season League Lobby");
-    expect(text).toContain("Week 1 Kickoff");
-    expect(text).toContain("Mint & Copy Invite Link");
-    expect(text).toContain("Manage Invites");
-    expect(html).toContain("roster-grid");
-    expect(text).not.toContain("Lock Week 1 Schedule");
+    expect(text).toContain("Season starts");
+    expect(text).toContain("managers joined");
+    expect(text).toContain("Invite friends");
+    expect(text).not.toContain("Invite Link");
+    expect(text).not.toContain("Scoring Rules");
+    expect(html).not.toContain("roster-grid");
+
+    const memberText = stripTags(
+      renderMatchup({
+        detail: { ...lobbyDetail, league: { ...lobbyDetail.league, commissionerUid: "u_other" } },
+        onJumpToManage: vi.fn(),
+      }),
+    );
+    expect(memberText).toContain("Season starts");
+    expect(memberText).not.toContain("Invite friends");
   });
 });
 

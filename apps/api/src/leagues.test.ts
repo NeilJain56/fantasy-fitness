@@ -3458,4 +3458,71 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     expect(repeatBob.status).toBe(200);
     await expect(repeatBob.json()).resolves.toMatchObject({ ok: true, alreadyMember: true });
   });
+  it("serves one stable shared invite per league: short code, link or any casing joins, reset revokes", async () => {
+    const { baseUrl } = await startLeagueServer("2026-04-21T12:00:00.000Z");
+    const post = (path: string, tok: string | null, body?: unknown) =>
+      fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: {
+          ...(tok ? { authorization: `Bearer ${tok}` } : {}),
+          "content-type": "application/json",
+        },
+        body: body === undefined ? null : JSON.stringify(body),
+      });
+
+    const createRes = await post("/api/leagues", "tok-alice", {
+      name: "Share Club",
+      timezone: "UTC",
+      seasonStartDate: "2026-04-27",
+      totalWeeks: 6,
+      regularSeasonWeeks: 4,
+    });
+    expect(createRes.status).toBe(201);
+    const { league } = (await createRes.json()) as { league: { leagueId: string } };
+    const sharePath = `/api/leagues/${league.leagueId}/share-invite`;
+
+    const first = await post(sharePath, "tok-alice");
+    expect(first.status).toBe(200);
+    const shared = (await first.json()) as {
+      inviteCode: string;
+      memberCount: number;
+      maxMembers: number;
+      scheduleLocked: boolean;
+    };
+    expect(shared.inviteCode).toMatch(/^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+    expect(shared).toMatchObject({ memberCount: 1, maxMembers: 12, scheduleLocked: false });
+
+    // Same code every time the commissioner opens it; members can't read it
+    const again = await post(sharePath, "tok-alice");
+    await expect(again.json()).resolves.toMatchObject({ inviteCode: shared.inviteCode });
+
+    // Preview and join accept the code typed loosely, or the whole link
+    const loose = shared.inviteCode.toLowerCase().replace("-", " ");
+    const preview = await post("/api/leagues/invites/preview", null, { inviteCode: loose });
+    await expect(preview.json()).resolves.toMatchObject({ valid: true, leagueName: "Share Club" });
+    expect((await post("/api/leagues/join", "tok-bob", { inviteCode: loose })).status).toBe(200);
+    const link = `https://app.fantasyfitness.club/?join=${encodeURIComponent(shared.inviteCode)}`;
+    expect((await post("/api/leagues/join", "tok-carol", { inviteCode: link })).status).toBe(200);
+
+    const bobRead = await post(sharePath, "tok-bob");
+    expect(bobRead.status).toBe(403);
+    expect((await post(`${sharePath}/reset`, "tok-bob")).status).toBe(403);
+
+    // Reset: old code is dead, new code works
+    const resetRes = await post(`${sharePath}/reset`, "tok-alice");
+    expect(resetRes.status).toBe(201);
+    const reset = (await resetRes.json()) as { inviteCode: string; memberCount: number };
+    expect(reset.inviteCode).not.toBe(shared.inviteCode);
+    expect(reset.memberCount).toBe(3);
+    const oldPreview = await post("/api/leagues/invites/preview", null, {
+      inviteCode: shared.inviteCode,
+    });
+    await expect(oldPreview.json()).resolves.toMatchObject({ valid: false });
+    expect(
+      (await post("/api/leagues/join", "tok-dave", { inviteCode: shared.inviteCode })).status,
+    ).toBe(410);
+    expect(
+      (await post("/api/leagues/join", "tok-dave", { inviteCode: reset.inviteCode })).status,
+    ).toBe(200);
+  });
 });

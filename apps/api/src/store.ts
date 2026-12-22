@@ -154,6 +154,9 @@ export interface LeagueInviteRecord {
   maxUses: number;
   usedCount: number;
   revokedAt?: string | undefined;
+  /** Set on the league's one shared invite: the short code, normalized (no hyphen), so the
+   * commissioner can copy it again. Per-use minted invites only keep the hash. */
+  shareCode?: string | undefined;
 }
 
 export interface LeagueRulesetRecord {

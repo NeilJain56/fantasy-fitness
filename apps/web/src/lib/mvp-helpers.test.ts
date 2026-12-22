@@ -17,6 +17,7 @@ import {
   getTimeZoneOptions,
   getTodayLocalDate,
   hoursMinutesToSleepMinutes,
+  isCompleteInviteInput,
   isInAppWebView,
   resolvePersonalLedgerRows,
   runWithFreshToken,
@@ -73,6 +74,15 @@ describe("MVP web helpers", () => {
     expect(hoursMinutesToSleepMinutes(24, 30)).toBe(1440);
     expect(hoursMinutesToSleepMinutes(-2, -10)).toBe(0);
     expect(sleepMinutesToHoursMinutes(1600)).toEqual({ hours: 24, minutes: 0 });
+  });
+
+  it("recognizes a complete invite code or link in join input", () => {
+    expect(isCompleteInviteInput("K7QX-2MXP")).toBe(true);
+    expect(isCompleteInviteInput(" k7qx 2mxp ")).toBe(true);
+    expect(isCompleteInviteInput("K7QX-2M")).toBe(false);
+    expect(isCompleteInviteInput("https://app.fantasyfitness.club/?join=K7QX-2MXP")).toBe(true);
+    expect(isCompleteInviteInput("ff_inv_abcdefghijklmnop")).toBe(true);
+    expect(isCompleteInviteInput("ff_inv_abc")).toBe(false);
   });
 
   it("parses and builds shareable ?join= URLs, hype messages, calendar dates, and timezone lists", () => {

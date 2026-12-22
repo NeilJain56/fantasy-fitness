@@ -17,6 +17,7 @@
     "@capacitor/ios": "^9.2.0",
     "@capacitor/keyboard": "^9.0.0",
     "@capacitor/preferences": "^9.0.3",
+    "@capacitor/share": "^9.0.3",
     "@capgo/capacitor-health": "^9.0.1"
   },
   "devDependencies": {

@@ -283,14 +283,14 @@ export interface StandingsResponse {
   playoffBracket: PlayoffBracketPlan | null;
 }
 
-export interface InviteSummary {
+/** A league's one shared invite: the same code and link for everyone. */
+export interface ShareInvite {
   inviteId: string;
-  leagueId: string;
-  maxUses: number;
-  usedCount: number;
-  expiresAt: string;
-  revokedAt?: string | undefined;
-  createdAt: string;
+  /** Formatted for display, e.g. "K7QX-2MXP". */
+  inviteCode: string;
+  memberCount: number;
+  maxMembers: number;
+  scheduleLocked: boolean;
 }
 
 export interface IngestTokenSummary {
