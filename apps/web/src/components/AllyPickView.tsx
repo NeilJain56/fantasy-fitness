@@ -7,8 +7,13 @@ import {
   type PlayoffSeedMatchup,
   playoffMatchupWeeks,
 } from "@fantasy-fitness/scoring-engine";
+import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
-import { formatLocalDateTime, formatLockCountdown } from "../lib/mvp-helpers.js";
+import {
+  formatCalendarRange,
+  formatLocalDateTime,
+  formatLockCountdown,
+} from "../lib/mvp-helpers.js";
 import type { LeagueDetailResponse, MatchupsResponse } from "../lib/types.js";
 import { TeamShield } from "./TeamShield.js";
 
@@ -20,17 +25,17 @@ export interface AllyPickViewProps {
   savedAllyPicksByWeek: Record<number, { targetUserId: string; metricCategory: MetricCategory }>;
   playoffMatchups?: readonly PlayoffSeedMatchup[] | undefined;
   onLoadWeekPicks?: (week: number) => void;
-  onSaveAllyPick: (weekNumber: number, metricCategory: MetricCategory) => Promise<void>;
-  busy: boolean;
+  /** Saves the week's ally metric; resolves false when the save failed. */
+  onSaveAllyPick: (weekNumber: number, metricCategory: MetricCategory) => Promise<boolean>;
   /** Web viewer: show the current pick and point to the mobile app to change it. */
   readOnlyViewer?: boolean | undefined;
 }
 
 const CATEGORY_LABELS: Record<MetricCategory, string> = {
   steps: "Steps",
-  sleep: "Sleep Recovery",
-  zone2Minutes: "Zone 2 Aerobic",
-  activeMinutes: "Active + Workouts",
+  sleep: "Sleep",
+  zone2Minutes: "Zone 2",
+  activeMinutes: "Active + workouts",
 };
 
 /**
@@ -46,17 +51,12 @@ export function AllyPickView({
   playoffMatchups,
   onLoadWeekPicks,
   onSaveAllyPick,
-  busy,
   readOnlyViewer = false,
 }: AllyPickViewProps) {
-  const openWeek =
+  // The pick is always for the next week that hasn't locked yet (no week picker).
+  const pickWeek =
     detail.weeks.find((w) => Date.now() < Date.parse(w.allyPickLockUtc))?.weekNumber ??
     selectedWeek;
-  const [pickWeek, setPickWeek] = useState<number>(openWeek);
-
-  useEffect(() => {
-    setPickWeek(openWeek);
-  }, [openWeek]);
 
   useEffect(() => {
     onLoadWeekPicks?.(pickWeek);
@@ -131,7 +131,10 @@ export function AllyPickView({
     : null;
 
   const savedCategory = savedPickForTargetWeek?.metricCategory;
-  const [selectedMetric, setSelectedMetric] = useState<MetricCategory>(savedCategory ?? "steps");
+  const [selectedMetric, setSelectedMetric] = useState<MetricCategory | null>(
+    savedCategory ?? null,
+  );
+  const [savingMetric, setSavingMetric] = useState<MetricCategory | null>(null);
 
   useEffect(() => {
     if (savedCategory) {
@@ -139,196 +142,110 @@ export function AllyPickView({
     }
   }, [savedCategory]);
 
+  // Only this tab's own save blocks a tap; unrelated background refreshes don't.
+  const canPick = !readOnlyViewer && !isPickWeekLocked && detail.league.memberUids.length > 2;
+
+  async function handlePick(metric: MetricCategory) {
+    if (!canPick || savingMetric || metric === selectedMetric) return;
+    const previous = selectedMetric;
+    setSelectedMetric(metric);
+    setSavingMetric(metric);
+    const ok = await onSaveAllyPick(pickWeek, metric).catch(() => false);
+    if (!ok) setSelectedMetric(previous);
+    setSavingMetric(null);
+  }
+
+  const countdown = activeWindow ? formatLockCountdown(activeWindow.allyPickLockUtc) : null;
+  const weekRange = activeWindow
+    ? formatCalendarRange(activeWindow.startLocalDate, activeWindow.endLocalDate)
+    : null;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <section className="module" aria-label="Weekly Ally pick">
-        <div className="module-bar">
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            <h2 className="module-bar-title">
-              <span className="slot-tag is-flex" style={{ minWidth: "40px" }}>
-                FLEX
+        <div className="module-body ally-pick">
+          <p className="ally-week-line tabular">
+            Week {pickWeek}
+            {weekRange ? ` · ${weekRange}` : ""}
+            {countdown ? (
+              <span
+                className={countdown.locked ? "ally-lock is-locked" : "ally-lock"}
+                title={
+                  activeWindow
+                    ? `Locks ${formatLocalDateTime(activeWindow.allyPickLockUtc, detail.league.timezone)}`
+                    : undefined
+                }
+              >
+                {countdown.label}
               </span>
-              Weekly Ally Flex Slot
-            </h2>
-            {matchupAllyFlex?.isAutoRolledOver ? (
-              <span className="stamp stamp-navy">CARRIED OVER</span>
             ) : null}
-            {activeWindow
-              ? (() => {
-                  const countdown = formatLockCountdown(activeWindow.allyPickLockUtc);
-                  return (
-                    <span
-                      className={
-                        countdown.locked
-                          ? "stamp stamp-dark tabular"
-                          : "stamp stamp-correcting tabular"
-                      }
-                      title={`Lock deadline: ${formatLocalDateTime(activeWindow.allyPickLockUtc, detail.league.timezone)}`}
-                    >
-                      {countdown.locked ? "Locked" : countdown.label}
-                    </span>
-                  );
-                })()
-              : null}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            <label
-              htmlFor="ally-week-select"
-              className="module-bar-sub"
-              style={{ color: "var(--ink-on-chrome-soft)" }}
-            >
-              Target Week
-            </label>
-            <select
-              id="ally-week-select"
-              className="input"
-              style={{ width: "auto", minWidth: "155px" }}
-              value={pickWeek}
-              onChange={(e) => {
-                setPickWeek(Number(e.target.value));
-              }}
-            >
-              {detail.weeks.map((w) => {
-                const locked = Date.now() >= Date.parse(w.allyPickLockUtc);
-                return (
-                  <option key={w.weekNumber} value={w.weekNumber}>
-                    Week {w.weekNumber} {locked ? "(Locked)" : "(Open)"}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-        </div>
+          </p>
 
-        <div className="module-subbar">
-          <span>
-            Each week the league draws you a random ally (never your opponent). Pick one of their
-            categories and you bank {ALLY_FLEX_MULTIPLIER * 100}% of its points. Miss the lock and
-            last week&apos;s category carries over.
-          </span>
-        </div>
-
-        <div className="module-body">
-          {readOnlyViewer ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-              {savedPickForTargetWeek ? (
-                <div className="alert-banner alert-neutral">
-                  <span>
-                    Week {pickWeek} ally:{" "}
-                    <strong style={{ color: "var(--ink-primary)" }}>
-                      {detail.league.memberProfiles[savedPickForTargetWeek.targetUserId]
-                        ?.displayName ?? savedPickForTargetWeek.targetUserId}
-                    </strong>{" "}
-                    ({CATEGORY_LABELS[savedPickForTargetWeek.metricCategory]})
-                    {matchupAllyFlex?.isAutoRolledOver ? " · Carried from last week" : ""}
-                    {matchupAllyFlex?.valid ? (
-                      <>
-                        {" · "}
-                        <strong style={{ color: "var(--turf-green)" }} className="tabular">
-                          +{matchupAllyFlex.points.toFixed(1)} pts
-                        </strong>
-                      </>
-                    ) : null}
-                  </span>
-                </div>
-              ) : (
-                <p className="muted small" style={{ margin: 0 }}>
-                  {drawnAllyName
-                    ? `Week ${pickWeek} ally: ${drawnAllyName}. No category chosen yet.`
-                    : `Your Week ${pickWeek} ally is drawn once your opponent is set.`}
-                </p>
-              )}
-              <p className="small muted" style={{ margin: 0 }}>
-                Choose your weekly Ally Flex category in the Fantasy Fitness mobile app.
-              </p>
-            </div>
-          ) : detail.league.memberUids.length <= 2 ? (
-            <div className="alert-banner alert-error">
-              Ally Flex unlocks once your league has 3 or more members so non-opponents are
-              available.
-            </div>
+          {detail.league.memberUids.length <= 2 ? (
+            <p className="small muted" style={{ margin: 0 }}>
+              Ally Flex starts once your league has 3 or more managers.
+            </p>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-              {isPickWeekLocked && activeWindow ? (
-                <div className="alert-banner alert-error">
-                  Week {pickWeek} locked{" "}
-                  {formatLocalDateTime(activeWindow.allyPickLockUtc, detail.league.timezone)}.
-                  Select an upcoming open week to set your next Ally Flex pick.
-                </div>
-              ) : null}
-
-              {drawnAllyUid && drawnAllyName ? (
-                <div className="ally-card">
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-                    <TeamShield userId={drawnAllyUid} displayName={drawnAllyName} size="sm" />
-                    <span style={{ fontWeight: 800, fontSize: "0.9rem" }}>{drawnAllyName}</span>
-                    <span className="stamp stamp-navy">WEEK {pickWeek} ALLY</span>
-                  </span>
-                  <span className="small muted">
-                    Drawn at random for you this week. Pick which of their categories to bank.
-                  </span>
-                </div>
-              ) : (
-                <div className="alert-banner alert-neutral">
-                  Your Week {pickWeek} ally is drawn once your playoff opponent is set. You can
-                  still choose the category now.
-                </div>
-              )}
-
-              <div className="grid-2" style={{ alignItems: "end" }}>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="ally-metric-category">
-                    Ally Category
-                  </label>
-                  <select
-                    id="ally-metric-category"
-                    className="input"
-                    value={selectedMetric}
-                    disabled={isPickWeekLocked}
-                    onChange={(e) => setSelectedMetric(e.target.value as MetricCategory)}
-                  >
-                    {METRIC_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {CATEGORY_LABELS[cat]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ width: "100%" }}
-                    disabled={busy || isPickWeekLocked}
-                    onClick={() => void onSaveAllyPick(pickWeek, selectedMetric)}
-                  >
-                    Save Week {pickWeek} Ally Flex
-                  </button>
-                </div>
+            <>
+              <div className="ally-who">
+                {drawnAllyUid && drawnAllyName ? (
+                  <>
+                    <TeamShield userId={drawnAllyUid} displayName={drawnAllyName} size="md" />
+                    <div>
+                      <div className="ally-name">{drawnAllyName}</div>
+                      <div className="small muted">
+                        Your ally this week. You bank {ALLY_FLEX_MULTIPLIER * 100}% of the metric
+                        you pick.
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="small muted">
+                    Your Week {pickWeek} ally is drawn once your playoff opponent is set. You can
+                    pick the metric now.
+                  </div>
+                )}
               </div>
 
-              {savedPickForTargetWeek ? (
-                <div className="alert-banner alert-neutral">
-                  <span>
-                    Week {pickWeek} ally:{" "}
-                    <strong style={{ color: "var(--ink-primary)" }}>
-                      {detail.league.memberProfiles[savedPickForTargetWeek.targetUserId]
-                        ?.displayName ?? savedPickForTargetWeek.targetUserId}
-                    </strong>{" "}
-                    ({CATEGORY_LABELS[savedPickForTargetWeek.metricCategory]})
-                    {matchupAllyFlex?.isAutoRolledOver ? " · Carried from last week" : ""}
-                    {matchupAllyFlex?.valid ? (
-                      <>
-                        {" · "}
-                        <strong style={{ color: "var(--turf-green)" }} className="tabular">
-                          +{matchupAllyFlex.points.toFixed(1)} pts
-                        </strong>
-                      </>
-                    ) : null}
-                  </span>
-                </div>
-              ) : null}
-            </div>
+              <fieldset className="ally-metrics">
+                <legend className="sr-only">Ally metric</legend>
+                {METRIC_CATEGORIES.map((cat) => {
+                  const on = selectedMetric === cat;
+                  return (
+                    <label
+                      key={cat}
+                      className={`ally-metric${on ? " is-on" : ""}${!canPick && !on ? " is-disabled" : ""}`}
+                    >
+                      <input
+                        type="radio"
+                        name="ally-metric"
+                        className="sr-only"
+                        value={cat}
+                        checked={on}
+                        disabled={!canPick && !on}
+                        onChange={() => void handlePick(cat)}
+                      />
+                      <span>{CATEGORY_LABELS[cat]}</span>
+                      {on ? <Check size={16} aria-hidden="true" /> : null}
+                    </label>
+                  );
+                })}
+              </fieldset>
+
+              <p className="small muted ally-status" role="status">
+                {readOnlyViewer
+                  ? "Pick your ally metric in the Fantasy Fitness mobile app."
+                  : isPickWeekLocked
+                    ? "This week's pick is locked."
+                    : savingMetric
+                      ? "Saving…"
+                      : selectedMetric
+                        ? matchupAllyFlex?.isAutoRolledOver
+                          ? "Carried over from last week. Tap another to switch until it locks."
+                          : "Saved. Tap another to switch until it locks."
+                        : "No metric picked yet. If you skip it, last week's carries over."}
+              </p>
+            </>
           )}
         </div>
       </section>

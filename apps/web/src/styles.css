@@ -4029,3 +4029,88 @@ details[open] > .metrics-summary svg {
 .metrics-past-body {
   padding: 0 16px 16px;
 }
+
+/* Ally tab: week, ally, tap a metric */
+.ally-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ally-week-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.ally-lock {
+  font-weight: 600;
+  color: var(--flag-gold);
+}
+
+.ally-lock.is-locked {
+  color: var(--ink-muted);
+}
+
+.ally-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ally-name {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.ally-metrics {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.ally-metric {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ally-metric.is-on {
+  border: 2px solid var(--navy);
+  background: var(--navy-tint);
+  color: var(--navy);
+}
+
+.ally-metric:has(input:focus-visible) {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+
+.ally-metric.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ally-status {
+  margin: 0;
+  text-align: center;
+}

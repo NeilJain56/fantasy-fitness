@@ -77,8 +77,7 @@ function renderAlly(overrides: Partial<AllyPickViewProps> = {}): string {
       selectedWeek: week,
       currentUserId: FIXTURE_USER_ID,
       savedAllyPicksByWeek: {},
-      onSaveAllyPick: vi.fn(async () => undefined),
-      busy: false,
+      onSaveAllyPick: vi.fn(async () => true),
       ...overrides,
     }),
   );
@@ -253,31 +252,44 @@ describe("Ally sub-tab: only the weekly Ally pick", () => {
   it("shows the pick UI without personal stats or the sync hub", () => {
     const html = renderAlly();
     const text = stripTags(html);
-    expect(text).toContain("Weekly Ally Flex Slot");
+    expect(text).toContain("Your ally this week");
     expect(text).not.toContain("7-Day Watch Activity Ledger");
     expect(text).not.toContain("Select Your Watch");
     expect(text).not.toContain("Watch Connection");
     expect(html).not.toContain("watch-brand-card");
   });
 
-  it("is view-only on the web viewer: current pick + mobile app pointer, no save", () => {
-    const html = renderAlly({ readOnlyViewer: true });
-    const text = stripTags(html);
-    expect(text).toContain(
-      "Choose your weekly Ally Flex category in the Fantasy Fitness mobile app",
-    );
-    expect(text).not.toMatch(/Save Week \d+ Ally Flex/);
-    expect(html).not.toContain('class="ally-card"');
-    expect(stripTags(renderAlly())).toMatch(/Save Week \d+ Ally Flex/);
-  });
-
-  it("shows one drawn ally (never a teammate list to choose from) and only asks for the category", () => {
+  it("states the week instead of a week dropdown, and drops the save button and summary line", () => {
     const html = renderAlly();
     const text = stripTags(html);
-    expect(text).toMatch(/WEEK \d+ ALLY/);
-    expect(text).toContain("Drawn at random for you this week");
-    expect(text).toContain("50% of its points");
-    expect(html.match(/class="ally-card"/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(text).toMatch(/^Week \d+ · /);
+    expect(html).not.toContain("ally-week-select");
+    expect(html).not.toContain("<select");
+    expect(text).not.toMatch(/Save Week \d+ Ally Flex/);
+    expect(text).not.toMatch(/Week \d+ ally: /);
+  });
+
+  it("offers every pickable metric as a one-tap choice", () => {
+    const html = renderAlly();
+    expect(html.match(/type="radio"/g)?.length).toBe(4);
+    const text = stripTags(html);
+    for (const label of ["Steps", "Sleep", "Zone 2", "Active + workouts"]) {
+      expect(text).toContain(label);
+    }
+  });
+
+  it("is view-only on the web viewer: choices disabled, mobile app pointer", () => {
+    const html = renderAlly({ readOnlyViewer: true });
+    const text = stripTags(html);
+    expect(text).toContain("Pick your ally metric in the Fantasy Fitness mobile app.");
+    expect(html.match(/type="radio"[^>]*disabled/g)?.length ?? 0).toBeGreaterThan(0);
+  });
+
+  it("shows one drawn ally (never a teammate list to choose from)", () => {
+    const html = renderAlly();
+    const text = stripTags(html);
+    expect(text).toContain("You bank 50% of the metric you pick.");
+    expect(html.match(/class="ally-name"/g)?.length ?? 0).toBeLessThanOrEqual(1);
     expect(text).not.toContain("Eligible Teammate");
   });
 });

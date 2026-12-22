@@ -43,11 +43,15 @@ People wanted to pick a league and then see everything about that one league.
     collapsed daily box score), then a season chart of your points against your opponent's each
     week, then every earlier week as a collapsed row ("W 112.4–98.1 vs Alex") that opens to the same
     stats and chart. Days with no synced data are left out of averages.
-  - **Standings:** the standings tables and brackets. Non-commissioners (and the web viewer) also
+  - **Standings:** the standings tables and brackets, counting final results only (no live-scores
+    toggle). Non-commissioners (and the web viewer) also
     get a collapsed **League Info** module at the bottom with the read-only roster, scoring rules,
     and Leave League (signed-in managers of real leagues).
-  - **Ally:** only the weekly Ally Flex pick. The web viewer shows the current pick and points to the
-    mobile app to change it.
+  - **Ally:** only the weekly Ally Flex pick, for the next week that hasn't locked. It states that
+    week, its dates and the lock countdown, shows the drawn ally, and lists the four pickable
+    metrics (Steps, Sleep, Zone 2, Active + workouts). Tapping one saves it; tap another to switch
+    until the lock. No week dropdown, Save button or summary line. The web viewer shows the
+    choices disabled and points to the mobile app.
   - **Manage** (`LeagueManagePanel variant="manage"`): Invites, League settings (including Lock
     Season Schedule), Scoring rules, League Roster (Drop), and Delete league, each collapsed.
 - **Removed:** `ScoreboardTicker`, the Season Schedule strip, "Week X / N · Rules vN" labels, the
