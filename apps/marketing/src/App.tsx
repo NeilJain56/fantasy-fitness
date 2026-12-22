@@ -201,9 +201,9 @@ export function App({ appBaseUrl, iosAppUrl, androidAppUrl }: AppProps) {
 
       <header className="topbar">
         <div className="topbar-inner">
-          <a className="brand-link" href="#top" aria-label="Fantasy Fitness home">
+          <a className="brand-link" href="#top" aria-label="Scrimmage home">
             <LeagueEmblem />
-            <span className="brand-wordmark">Fantasy Fitness</span>
+            <span className="brand-wordmark">Scrimmage</span>
           </a>
 
           <nav className="desktop-nav" aria-label="Primary navigation">
@@ -534,14 +534,14 @@ export function App({ appBaseUrl, iosAppUrl, androidAppUrl }: AppProps) {
         <div className="container footer-inner">
           <div className="footer-brand">
             <LeagueEmblem />
-            <span className="footer-wordmark">Fantasy Fitness</span>
+            <span className="footer-wordmark">Scrimmage</span>
           </div>
           <nav className="footer-links" aria-label="Footer navigation">
             <a href={privacyUrl}>Privacy</a>
             <a href={termsUrl}>Terms</a>
             <a href="#faq">FAQ</a>
           </nav>
-          <p className="footer-copy">© 2026 Fantasy Fitness</p>
+          <p className="footer-copy">© 2026 Scrimmage</p>
         </div>
       </footer>
     </div>

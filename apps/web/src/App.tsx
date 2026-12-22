@@ -2111,7 +2111,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     return (
       <div className="auth-gate-shell">
         <div className="auth-gate-card" style={{ alignItems: "center", textAlign: "center" }}>
-          <h1 className="auth-title">Fantasy Fitness</h1>
+          <h1 className="auth-title">Scrimmage</h1>
           <p className="muted small" style={{ margin: 0 }}>
             Checking sign-in status...
           </p>
@@ -2150,7 +2150,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     return (
       <div className="auth-gate-shell">
         <div className="auth-gate-card" style={{ alignItems: "center", textAlign: "center" }}>
-          <h1 className="auth-title">Fantasy Fitness</h1>
+          <h1 className="auth-title">Scrimmage</h1>
           <p className="muted small" style={{ margin: 0 }}>
             Loading your leagues...
           </p>
@@ -2237,7 +2237,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                 <ChevronLeft size={24} aria-hidden="true" />
               </button>
             ) : (
-              <div className="brand-crest" title="Fantasy Fitness">
+              <div className="brand-crest" title="Scrimmage">
                 <svg width="30" height="30" viewBox="0 0 64 64" fill="none" aria-hidden="true">
                   <path
                     d="M32 6L54 14V30C54 44.2 44.6 54.4 32 59C19.4 54.4 10 44.2 10 30V14L32 6Z"
@@ -2256,7 +2256,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
               </div>
             )}
             <h1 className="page-title">
-              <span className="sr-only">Fantasy Fitness · </span>
+              <span className="sr-only">Scrimmage · </span>
               {pageTitle}
             </h1>
           </div>
@@ -2403,7 +2403,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                       <div className="ticket-identity-main">
                         <div>
                           <h3 className="ticket-league-title">
-                            {invitePreview.leagueName ?? "Private Fantasy Fitness League"}
+                            {invitePreview.leagueName ?? "Private Scrimmage League"}
                           </h3>
                           {invitePreview.commissionerName ? (
                             <p className="muted small" style={{ margin: "2px 0 0" }}>
@@ -2456,7 +2456,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
                           <MobileAppCallout
                             compact
                             heading="Join This League in the Mobile App"
-                            body="Copy your invite code and paste it in the Fantasy Fitness iOS or Android app after linking your watch."
+                            body="Copy your invite code and paste it in the Scrimmage iOS or Android app after linking your watch."
                             mobileApps={serverConfig?.features.mobileApps}
                             pendingJoinCode={pendingJoinCode}
                           />

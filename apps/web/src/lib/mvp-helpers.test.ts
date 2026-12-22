@@ -80,7 +80,7 @@ describe("MVP web helpers", () => {
     expect(isCompleteInviteInput("K7QX-2MXP")).toBe(true);
     expect(isCompleteInviteInput(" k7qx 2mxp ")).toBe(true);
     expect(isCompleteInviteInput("K7QX-2M")).toBe(false);
-    expect(isCompleteInviteInput("https://app.fantasyfitness.club/?join=K7QX-2MXP")).toBe(true);
+    expect(isCompleteInviteInput("https://app.playscrimmage.com/?join=K7QX-2MXP")).toBe(true);
     expect(isCompleteInviteInput("ff_inv_abcdefghijklmnop")).toBe(true);
     expect(isCompleteInviteInput("ff_inv_abc")).toBe(false);
   });

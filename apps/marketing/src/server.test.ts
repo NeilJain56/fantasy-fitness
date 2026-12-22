@@ -59,7 +59,7 @@ describe("resolveServerListenConfig", () => {
 
 describe("sanitizeServerAppBaseUrl & escapeJsonForScript", () => {
   it("allows https always, http only without K_SERVICE, and rejects unsafe values", () => {
-    expect(sanitizeServerAppBaseUrl(undefined, {})).toBe("https://app.fantasyfitness.club");
+    expect(sanitizeServerAppBaseUrl(undefined, {})).toBe("https://app.playscrimmage.com");
     expect(sanitizeServerAppBaseUrl("https://app.example.com/foo?bar=1", {})).toBe(
       "https://app.example.com",
     );
@@ -75,10 +75,10 @@ describe("sanitizeServerAppBaseUrl & escapeJsonForScript", () => {
     );
     expect(
       sanitizeServerAppBaseUrl("http://127.0.0.1:8080", { K_SERVICE: "fantasy-fitness-site" }),
-    ).toBe("https://app.fantasyfitness.club");
+    ).toBe("https://app.playscrimmage.com");
     expect(
       sanitizeServerAppBaseUrl("http://localhost:5173", { K_SERVICE: "fantasy-fitness-site" }),
-    ).toBe("https://app.fantasyfitness.club");
+    ).toBe("https://app.playscrimmage.com");
 
     for (const bad of [
       "javascript:alert(1)",
@@ -91,7 +91,7 @@ describe("sanitizeServerAppBaseUrl & escapeJsonForScript", () => {
       "not-a-url",
       "ftp://app.example.com",
     ]) {
-      expect(sanitizeServerAppBaseUrl(bad, {})).toBe("https://app.fantasyfitness.club");
+      expect(sanitizeServerAppBaseUrl(bad, {})).toBe("https://app.playscrimmage.com");
     }
   });
 
@@ -359,7 +359,7 @@ describe("createMarketingServer", () => {
     const sandbox: { window: Record<string, unknown> } = { window: {} };
     vm.runInNewContext(await cfgRes.text(), sandbox);
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
-      appBaseUrl: "https://app.fantasyfitness.club",
+      appBaseUrl: "https://app.playscrimmage.com",
       iosAppUrl: "https://apps.apple.com/app/id1234567890",
       androidAppUrl: null,
     });
@@ -464,7 +464,7 @@ describe("createMarketingServer", () => {
     const sandbox: { window: Record<string, unknown> } = { window: {} };
     vm.runInNewContext(await cfgFallback.text(), sandbox);
     expect(sandbox.window.__FF_MARKETING_CONFIG__).toEqual({
-      appBaseUrl: "https://app.fantasyfitness.club",
+      appBaseUrl: "https://app.playscrimmage.com",
       iosAppUrl: null,
       androidAppUrl: null,
     });

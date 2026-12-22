@@ -62,7 +62,7 @@ describe("marketing app URL sanitization & builders", () => {
   });
 
   it("validates strict app base URLs and strips path/query/hash", () => {
-    expect(DEFAULT_APP_BASE_URL).toBe("https://app.fantasyfitness.club");
+    expect(DEFAULT_APP_BASE_URL).toBe("https://app.playscrimmage.com");
     expect(sanitizeAppBaseUrl("https://app.example.com/some/path?x=1#frag")).toBe(
       "https://app.example.com",
     );
@@ -181,7 +181,7 @@ describe("marketing app URL sanitization & builders", () => {
       "https://app.example.com/privacy",
     );
     expect(buildStartLeagueUrl("javascript:alert(1)")).toBe(
-      "https://app.fantasyfitness.club/?tab=leagues",
+      "https://app.playscrimmage.com/?tab=leagues",
     );
   });
 
@@ -189,9 +189,9 @@ describe("marketing app URL sanitization & builders", () => {
     expect(buildLoginUrl("https://app.example.com/extra?tab=settings")).toBe(
       "https://app.example.com/",
     );
-    expect(buildLoginUrl("javascript:alert(1)")).toBe("https://app.fantasyfitness.club/");
+    expect(buildLoginUrl("javascript:alert(1)")).toBe("https://app.playscrimmage.com/");
     expect(buildTermsUrl("https://app.example.com/extra")).toBe("https://app.example.com/terms");
-    expect(buildTermsUrl("javascript:alert(1)")).toBe("https://app.fantasyfitness.club/terms");
+    expect(buildTermsUrl("javascript:alert(1)")).toBe("https://app.playscrimmage.com/terms");
   });
 });
 
@@ -263,7 +263,7 @@ describe("parseInviteCodeInput & buildInviteRedeemUrl", () => {
       ),
     ).toBe("https://fantasy-fitness.cloud.run/?join=ff_inv_AbC-12_xYz_");
     expect(buildInviteRedeemUrl("javascript:alert(1)", "ff_inv_AbC-12_xYz987654")).toBe(
-      "https://app.fantasyfitness.club/?join=ff_inv_AbC-12_xYz987654",
+      "https://app.playscrimmage.com/?join=ff_inv_AbC-12_xYz987654",
     );
   });
 

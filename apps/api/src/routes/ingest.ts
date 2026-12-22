@@ -409,7 +409,7 @@ export async function handleIngestRoutes(
     throw new HttpError(
       410,
       "WEBHOOK_RETIRED",
-      "Direct webhook and shortcut ingestion is retired. Sync via the Fantasy Fitness iOS or Android mobile app.",
+      "Direct webhook and shortcut ingestion is retired. Sync via the Scrimmage iOS or Android mobile app.",
     );
   }
 
@@ -588,7 +588,7 @@ export async function handleIngestRoutes(
     throw new HttpError(
       410,
       "WEBHOOK_RETIRED",
-      "Direct webhook and shortcut ingestion is retired. Sync via the Fantasy Fitness iOS or Android mobile app.",
+      "Direct webhook and shortcut ingestion is retired. Sync via the Scrimmage iOS or Android mobile app.",
     );
   }
 

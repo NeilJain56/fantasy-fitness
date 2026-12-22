@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Fantasy Fitness branded iOS, Android, and Play Store graphic assets.
+"""Generate Scrimmage branded iOS, Android, and Play Store graphic assets.
 
 Uses 4x supersampled Pillow rendering of the official broadcast crest:
 - Canvas: #121316 (obsidian)
@@ -10,6 +10,9 @@ Uses 4x supersampled Pillow rendering of the official broadcast crest:
 Guarantees:
 - iOS AppIcon-512@2x.png is strictly 1024x1024 24-bit opaque RGB (no alpha channel).
 - Android splash & launcher PNGs match the exact existing dimensions.
+
+Pass --feature-graphic-only to regenerate just the Play feature graphic
+(the only asset with the SCRIMMAGE wordmark) without touching icons.
 """
 
 from __future__ import annotations
@@ -185,6 +188,7 @@ def generate_feature_graphic() -> None:
     font_candidates = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",  # macOS
     ]
     font_path = next((p for p in font_candidates if Path(p).exists()), None)
     if font_path:
@@ -197,8 +201,9 @@ def generate_feature_graphic() -> None:
         tag_font = ImageFont.load_default()
 
     tx = 390 * ss
-    draw.text((tx, 148 * ss), "FANTASY", fill=WHITE, font=title_font)
-    draw.text((tx, 224 * ss), "FITNESS", fill=WHITE, font=title_font)
+    # Single-line wordmark, vertically centered in the block the old
+    # two-line "FANTASY / FITNESS" title used to occupy (y 148-294).
+    draw.text((tx, 186 * ss), "SCRIMMAGE", fill=WHITE, font=title_font)
     draw.rectangle((tx, 314 * ss, tx + 88 * ss, 322 * ss), fill=RED_BORDER)
     draw.text(
         (tx, 338 * ss),
@@ -263,8 +268,16 @@ def main() -> None:
     save_rgb_png(play_icon, STORE_ASSETS / "play-store-icon-512x512.png")
     generate_feature_graphic()
 
-    print("Generated all Fantasy Fitness branded mobile assets successfully.")
+    print("Generated all Scrimmage branded mobile assets successfully.")
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    if "--feature-graphic-only" in sys.argv:
+        # Regenerate only the Play feature graphic (the one asset with text),
+        # leaving icons and splash screens untouched.
+        generate_feature_graphic()
+        print("Generated Play feature graphic only.")
+    else:
+        main()

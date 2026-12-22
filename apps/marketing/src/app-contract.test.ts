@@ -361,7 +361,7 @@ describe("apps/marketing source, CSS, WCAG contrast, CSP, and asset hygiene audi
         const urls = codeOnly.match(/https?:\/\/[^\s"'`)>]+/gi) ?? [];
         expect(urls.length).toBeGreaterThanOrEqual(1);
         for (const url of urls) {
-          expect(url).toBe("https://app.fantasyfitness.club");
+          expect(url).toBe("https://app.playscrimmage.com");
         }
       }
     }

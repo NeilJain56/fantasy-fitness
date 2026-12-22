@@ -1,7 +1,7 @@
 {
   "entities": {
     "League": {
-      "title": "Private Fantasy Fitness League",
+      "title": "Private Scrimmage League",
       "description": "Invite-only fantasy fitness league configuration, non-PII member display roster, and IR pass usage.",
       "type": "object",
       "properties": {

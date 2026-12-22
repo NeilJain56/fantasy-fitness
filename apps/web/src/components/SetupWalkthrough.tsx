@@ -180,7 +180,7 @@ export function SetupWalkthrough({
               </svg>
             </div>
             <h1 id="walkthrough-title" className="walkthrough-title" tabIndex={-1}>
-              Welcome to Fantasy Fitness
+              Welcome to Scrimmage
             </h1>
             <p className="walkthrough-text">Your daily activity scores points against friends.</p>
           </>

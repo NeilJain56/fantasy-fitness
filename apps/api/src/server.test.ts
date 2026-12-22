@@ -308,7 +308,7 @@ describe("createAppServer", () => {
     expect(termsHtml).toContain("Apple Watch, Garmin, Pixel Watch, and WHOOP");
     expect(termsHtml).toContain("Apple Health (iOS) and Google Health Connect (Android)");
     expect(termsHtml).not.toMatch(/Fitbit|Strava|Shortcuts/i);
-    expect(termsHtml).toContain('href="https://fantasyfitness.club/privacy"');
+    expect(termsHtml).toContain('href="https://playscrimmage.com/privacy"');
 
     const termsHead = await fetch(`${prodBase}/terms`, { method: "HEAD" });
     expect(termsHead.status).toBe(200);
@@ -396,27 +396,27 @@ describe("createAppServer", () => {
     expect(
       resolveRequestHost({
         headers: {
-          "x-forwarded-host": "APP.FANTASYFITNESS.CLUB:443, proxy.internal",
+          "x-forwarded-host": "APP.PLAYSCRIMMAGE.COM:443, proxy.internal",
           host: "internal.run.app",
         },
       } as unknown as Parameters<typeof resolveRequestHost>[0]),
-    ).toBe("app.fantasyfitness.club");
+    ).toBe("app.playscrimmage.com");
     expect(
       resolveRequestHost({
         headers: {
-          "x-forwarded-host": ["WWW.FANTASYFITNESS.CLUB:443, proxy.internal"],
+          "x-forwarded-host": ["WWW.PLAYSCRIMMAGE.COM:443, proxy.internal"],
           host: "internal.run.app",
         },
       } as unknown as Parameters<typeof resolveRequestHost>[0]),
-    ).toBe("www.fantasyfitness.club");
+    ).toBe("www.playscrimmage.com");
     expect(
       resolveRequestHost({
         headers: {
           "x-forwarded-host": "evil.com/path",
-          host: "fantasyfitness.club:8080",
+          host: "playscrimmage.com:8080",
         },
       } as unknown as Parameters<typeof resolveRequestHost>[0]),
-    ).toBe("fantasyfitness.club");
+    ).toBe("playscrimmage.com");
     expect(
       resolveRequestHost({
         headers: {
@@ -427,7 +427,7 @@ describe("createAppServer", () => {
     ).toBe("");
 
     // Routing works from the host header alone when x-forwarded-host is absent
-    const hostOnlyApi = await rawRequest("/", { host: "api.fantasyfitness.club" });
+    const hostOnlyApi = await rawRequest("/", { host: "api.playscrimmage.com" });
     expect(hostOnlyApi.status).toBe(200);
     expect(JSON.parse(hostOnlyApi.body)).toMatchObject({
       ok: true,
@@ -436,106 +436,102 @@ describe("createAppServer", () => {
 
     // www redirects 301 to apex preserving path & query (no-store with query, cacheable without), skips /healthz & non-GET/HEAD
     const wwwRoot = await rawRequest("/", {
-      "x-forwarded-host": "www.fantasyfitness.club",
+      "x-forwarded-host": "www.playscrimmage.com",
     });
     expect(wwwRoot.status).toBe(301);
-    expect(wwwRoot.headers.location).toBe("https://fantasyfitness.club/");
+    expect(wwwRoot.headers.location).toBe("https://playscrimmage.com/");
     expect(wwwRoot.headers["cache-control"]).toBe("public, max-age=3600");
 
     const wwwRes = await rawRequest("/privacy?utm=1", {
-      "x-forwarded-host": "www.fantasyfitness.club",
+      "x-forwarded-host": "www.playscrimmage.com",
     });
     expect(wwwRes.status).toBe(301);
-    expect(wwwRes.headers.location).toBe("https://fantasyfitness.club/privacy?utm=1");
+    expect(wwwRes.headers.location).toBe("https://playscrimmage.com/privacy?utm=1");
     expect(wwwRes.headers["cache-control"]).toBe("no-store");
 
     const wwwHead = await rawRequest(
       "/privacy",
-      { "x-forwarded-host": "www.fantasyfitness.club" },
+      { "x-forwarded-host": "www.playscrimmage.com" },
       "HEAD",
     );
     expect(wwwHead.status).toBe(301);
-    expect(wwwHead.headers.location).toBe("https://fantasyfitness.club/privacy");
+    expect(wwwHead.headers.location).toBe("https://playscrimmage.com/privacy");
 
     const wwwDoubleSlash = await rawRequest("//evil.com/path", {
-      "x-forwarded-host": "www.fantasyfitness.club",
+      "x-forwarded-host": "www.playscrimmage.com",
     });
     expect(wwwDoubleSlash.status).toBe(301);
-    expect(wwwDoubleSlash.headers.location).toBe("https://fantasyfitness.club/evil.com/path");
+    expect(wwwDoubleSlash.headers.location).toBe("https://playscrimmage.com/evil.com/path");
 
     const wwwPost = await rawRequest(
       "/unknown-endpoint",
-      { "x-forwarded-host": "www.fantasyfitness.club" },
+      { "x-forwarded-host": "www.playscrimmage.com" },
       "POST",
     );
     expect(wwwPost.status).toBe(404);
 
     const wwwHealth = await rawRequest("/healthz", {
-      "x-forwarded-host": "www.fantasyfitness.club",
+      "x-forwarded-host": "www.playscrimmage.com",
     });
     expect(wwwHealth.status).toBe(200);
 
     // Apex serves the marketing index on /, redirects /?join=... to app subdomain, serves assets & /privacy, blocks /index.html & /frontsite & unknown routes
-    const apexHome = await rawRequest("/", { "x-forwarded-host": "fantasyfitness.club" });
+    const apexHome = await rawRequest("/", { "x-forwarded-host": "playscrimmage.com" });
     expect(apexHome.status).toBe(200);
     expect(apexHome.headers["cache-control"]).toBe("no-cache");
     expect(apexHome.body).toContain("PUBLIC_FRONTSITE");
 
     const apexJoin = await rawRequest("/?join=ff_inv_123", {
-      "x-forwarded-host": "fantasyfitness.club",
+      "x-forwarded-host": "playscrimmage.com",
     });
     expect(apexJoin.status).toBe(302);
-    expect(apexJoin.headers.location).toBe("https://app.fantasyfitness.club/?join=ff_inv_123");
+    expect(apexJoin.headers.location).toBe("https://app.playscrimmage.com/?join=ff_inv_123");
 
     const apexAsset = await rawRequest("/assets/site.js", {
-      "x-forwarded-host": "fantasyfitness.club",
+      "x-forwarded-host": "playscrimmage.com",
     });
     expect(apexAsset.status).toBe(200);
     expect(apexAsset.body).toContain("console.log('site');");
 
     const apexPrivacy = await rawRequest("/privacy", {
-      "x-forwarded-host": "fantasyfitness.club",
+      "x-forwarded-host": "playscrimmage.com",
     });
     expect(apexPrivacy.status).toBe(200);
-    expect(apexPrivacy.body).toContain("https://app.fantasyfitness.club");
+    expect(apexPrivacy.body).toContain("https://app.playscrimmage.com");
 
     for (const blockedApexPath of ["/standings", "/index.html", "/frontsite", "/frontsite.html"]) {
       const apexBlocked = await rawRequest(blockedApexPath, {
-        "x-forwarded-host": "fantasyfitness.club",
+        "x-forwarded-host": "playscrimmage.com",
       });
       expect(apexBlocked.status).toBe(404);
       expect(apexBlocked.body).not.toContain("APP_SPA");
     }
 
     // api subdomain serves JSON metadata on /, /.well-known/* only, blocks encoded ..%2F escape, and never falls back to SPA
-    const apiRoot = await rawRequest("/", { "x-forwarded-host": "api.fantasyfitness.club" });
+    const apiRoot = await rawRequest("/", { "x-forwarded-host": "api.playscrimmage.com" });
     expect(apiRoot.status).toBe(200);
     expect(JSON.parse(apiRoot.body)).toEqual({
       ok: true,
       service: "fantasy-fitness-api",
-      appUrl: "https://app.fantasyfitness.club",
-      siteUrl: "https://fantasyfitness.club",
+      appUrl: "https://app.playscrimmage.com",
+      siteUrl: "https://playscrimmage.com",
       health: "/api/health",
       healthz: "/healthz",
     });
 
-    const apiHead = await rawRequest(
-      "/",
-      { "x-forwarded-host": "api.fantasyfitness.club" },
-      "HEAD",
-    );
+    const apiHead = await rawRequest("/", { "x-forwarded-host": "api.playscrimmage.com" }, "HEAD");
     expect(apiHead.status).toBe(200);
     expect(apiHead.headers["cache-control"]).toBe("no-store");
     expect(apiHead.body).toBe("");
 
     const apiAasa = await rawRequest("/.well-known/apple-app-site-association", {
-      "x-forwarded-host": "api.fantasyfitness.club",
+      "x-forwarded-host": "api.playscrimmage.com",
     });
     expect(apiAasa.status).toBe(200);
     expect(apiAasa.headers["content-type"]).toBe("application/json; charset=utf-8");
 
     const apiMissingAasa = await rawRequest("/.well-known/assetlinks.json", {
-      "x-forwarded-host": "api.fantasyfitness.club",
+      "x-forwarded-host": "api.playscrimmage.com",
     });
     expect(apiMissingAasa.status).toBe(404);
     expect(apiMissingAasa.headers["content-type"]).toBe("application/json; charset=utf-8");
@@ -547,7 +543,7 @@ describe("createAppServer", () => {
       "/.well-known/..%2Fassets%2Fsite.js",
     ]) {
       const apiBlocked = await rawRequest(apiBlockedPath, {
-        "x-forwarded-host": "api.fantasyfitness.club",
+        "x-forwarded-host": "api.playscrimmage.com",
       });
       expect(apiBlocked.status).toBe(404);
       expect(apiBlocked.body).not.toContain("APP_SPA");
@@ -555,7 +551,7 @@ describe("createAppServer", () => {
     }
 
     // app subdomain & transition fantasy-fitness.cloud.run serve SPA (no /?join= redirect) + /frontsite marketing preview
-    for (const appHost of ["app.fantasyfitness.club", "fantasy-fitness.cloud.run"]) {
+    for (const appHost of ["app.playscrimmage.com", "fantasy-fitness.cloud.run"]) {
       const spaRes = await rawRequest("/?join=ff_inv_123", { "x-forwarded-host": appHost });
       expect(spaRes.status).toBe(200);
       expect(spaRes.body).toContain("APP_SPA");
@@ -585,7 +581,7 @@ describe("createAppServer", () => {
             port: fallbackAddr.port,
             path: "/",
             method: "GET",
-            headers: { "x-forwarded-host": "fantasyfitness.club" },
+            headers: { "x-forwarded-host": "playscrimmage.com" },
           },
           (res) => {
             const chunks: Buffer[] = [];
@@ -604,30 +600,30 @@ describe("createAppServer", () => {
     );
     expect(fallbackRes.status).toBe(200);
     expect(fallbackRes.body).toContain("Real Workouts. Official Fantasy Matchups.");
-    expect(fallbackRes.body).toContain("https://app.fantasyfitness.club");
+    expect(fallbackRes.body).toContain("https://app.playscrimmage.com");
 
     // Public config no longer carries any demo fields
     const appConfigRes = await rawRequest("/api/config/public", {
-      "x-forwarded-host": "app.fantasyfitness.club",
+      "x-forwarded-host": "app.playscrimmage.com",
     });
     expect(appConfigRes.status).toBe(200);
     const appConfig = JSON.parse(appConfigRes.body);
     expect(appConfig.urls).toEqual({
-      appUrl: "https://app.fantasyfitness.club",
-      siteUrl: "https://fantasyfitness.club",
+      appUrl: "https://app.playscrimmage.com",
+      siteUrl: "https://playscrimmage.com",
     });
     expect(appConfig).not.toHaveProperty("hostMode");
     expect(appConfig.features).not.toHaveProperty("demoMode");
 
     // Strict exact-origin CORS allows canonical HTTPS origins (without PUBLIC_BASE_URL set) and blocks lookalikes/subdomains/http
     for (const okOrigin of [
-      "https://fantasyfitness.club",
-      "https://app.fantasyfitness.club",
+      "https://playscrimmage.com",
+      "https://app.playscrimmage.com",
       "https://fantasy-fitness.cloud.run",
     ]) {
       const pre = await rawRequest(
         "/api/config/public",
-        { origin: okOrigin, "x-forwarded-host": "api.fantasyfitness.club" },
+        { origin: okOrigin, "x-forwarded-host": "api.playscrimmage.com" },
         "OPTIONS",
       );
       expect(pre.status).toBe(204);
@@ -635,16 +631,16 @@ describe("createAppServer", () => {
     }
 
     for (const badOrigin of [
-      "https://evil.fantasyfitness.club",
-      "https://fantasyfitness.club.evil.com",
-      "http://fantasyfitness.club",
-      "http://app.fantasyfitness.club",
-      "https://demo.fantasyfitness.club",
+      "https://evil.playscrimmage.com",
+      "https://playscrimmage.com.evil.com",
+      "http://playscrimmage.com",
+      "http://app.playscrimmage.com",
+      "https://demo.playscrimmage.com",
       "https://try-fantasy-fitness.cloud.run",
     ]) {
       const blocked = await rawRequest(
         "/api/config/public",
-        { origin: badOrigin, "x-forwarded-host": "api.fantasyfitness.club" },
+        { origin: badOrigin, "x-forwarded-host": "api.playscrimmage.com" },
         "OPTIONS",
       );
       expect(blocked.status).toBe(403);
@@ -668,7 +664,7 @@ describe("createAppServer", () => {
       marketingStaticDir: mktDir,
       env: {
         K_SERVICE: "fantasy-fitness",
-        PUBLIC_APP_URL: "https://app.fantasyfitness.club",
+        PUBLIC_APP_URL: "https://app.playscrimmage.com",
         PUBLIC_IOS_APP_URL: "https://apps.apple.com/app/id1234567890",
         PUBLIC_ANDROID_APP_URL: "http://insecure.example/app",
       },
@@ -704,39 +700,39 @@ describe("createAppServer", () => {
       });
 
     // Apex serves marketing dist + assets + blocks /index.html
-    const apex = await req("/", { "x-forwarded-host": "fantasyfitness.club" });
+    const apex = await req("/", { "x-forwarded-host": "playscrimmage.com" });
     expect(apex.status).toBe(200);
     expect(apex.body).toContain("MARKETING_SITE");
-    const mktAsset = await req("/assets/mkt.js", { "x-forwarded-host": "fantasyfitness.club" });
+    const mktAsset = await req("/assets/mkt.js", { "x-forwarded-host": "playscrimmage.com" });
     expect(mktAsset.status).toBe(200);
     expect(mktAsset.body).toContain("console.log('mkt');");
-    const blockedIdx = await req("/index.html", { "x-forwarded-host": "fantasyfitness.club" });
+    const blockedIdx = await req("/index.html", { "x-forwarded-host": "playscrimmage.com" });
     expect(blockedIdx.status).toBe(404);
 
     // /app-config.js works on apex and is 404 on api host
-    const cfgJs = await req("/app-config.js", { "x-forwarded-host": "fantasyfitness.club" });
+    const cfgJs = await req("/app-config.js", { "x-forwarded-host": "playscrimmage.com" });
     expect(cfgJs.status).toBe(200);
     expect(cfgJs.body).not.toContain("demoBaseUrl");
-    expect(cfgJs.body).toContain("https:\\/\\/app.fantasyfitness.club");
+    expect(cfgJs.body).toContain("https:\\/\\/app.playscrimmage.com");
     expect(cfgJs.body).toContain("https:\\/\\/apps.apple.com\\/app\\/id1234567890");
     expect(cfgJs.body).toContain('"androidAppUrl":null');
-    const apiCfgJs = await req("/app-config.js", { "x-forwarded-host": "api.fantasyfitness.club" });
+    const apiCfgJs = await req("/app-config.js", { "x-forwarded-host": "api.playscrimmage.com" });
     expect(apiCfgJs.status).toBe(404);
 
     // GET/HEAD /api/health and HEAD /api/config/public succeed
     expect(
-      (await req("/api/health", { "x-forwarded-host": "api.fantasyfitness.club" }, "GET")).status,
+      (await req("/api/health", { "x-forwarded-host": "api.playscrimmage.com" }, "GET")).status,
     ).toBe(200);
     expect(
-      (await req("/api/health", { "x-forwarded-host": "api.fantasyfitness.club" }, "HEAD")).status,
+      (await req("/api/health", { "x-forwarded-host": "api.playscrimmage.com" }, "HEAD")).status,
     ).toBe(200);
     expect(
-      (await req("/api/config/public", { "x-forwarded-host": "app.fantasyfitness.club" }, "HEAD"))
+      (await req("/api/config/public", { "x-forwarded-host": "app.playscrimmage.com" }, "HEAD"))
         .status,
     ).toBe(200);
 
     // /favicon.ico returns SVG instead of 404
-    const fav = await req("/favicon.ico", { "x-forwarded-host": "fantasyfitness.club" });
+    const fav = await req("/favicon.ico", { "x-forwarded-host": "playscrimmage.com" });
     expect(fav.status).toBe(200);
     expect(fav.headers["content-type"]).toBe("image/svg+xml");
   });

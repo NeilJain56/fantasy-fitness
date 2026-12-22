@@ -3,7 +3,7 @@ import { getTeamIdentity } from "../components/TeamShield.js";
 import { describeSyncTrust } from "./mvp-helpers.js";
 import type { SideScore } from "./types.js";
 
-export const SHARE_CARD_FOOTER_TEXT = "fantasyfitness.club · Weekly Wearable Fantasy League";
+export const SHARE_CARD_FOOTER_TEXT = "playscrimmage.com · Weekly Wearable Fitness League";
 
 export interface MatchupShareTeamPayload {
   userId: string;
@@ -86,7 +86,7 @@ export function buildShareSummaryText(payload: MatchupSharePayload): string {
       : diff > 0
         ? `Leading by ${diff.toFixed(1)} pts`
         : `Chasing by ${Math.abs(diff).toFixed(1)} pts`;
-  return `Fantasy Fitness · ${payload.leagueName} (Week ${payload.weekNumber}): ${payload.myTeam.displayName} ${payload.myTeam.totalPoints.toFixed(1)} vs ${payload.oppTeam.displayName} ${payload.oppTeam.totalPoints.toFixed(1)} (${margin}).`;
+  return `Scrimmage · ${payload.leagueName} (Week ${payload.weekNumber}): ${payload.myTeam.displayName} ${payload.myTeam.totalPoints.toFixed(1)} vs ${payload.oppTeam.displayName} ${payload.oppTeam.totalPoints.toFixed(1)} (${margin}).`;
 }
 
 function drawRoundedRect(
@@ -173,7 +173,7 @@ export function renderMatchupShareCardCanvas(payload: MatchupSharePayload): HTML
   ctx.fillStyle = "#FFFFFF";
   ctx.font = '800 74px "Barlow Condensed", "Arial Narrow", sans-serif';
   ctx.textAlign = "left";
-  ctx.fillText("FANTASY FITNESS", 72, 128);
+  ctx.fillText("SCRIMMAGE", 72, 128);
 
   ctx.fillStyle = "#C4C9D4";
   ctx.font = '600 36px "Inter", sans-serif';
@@ -343,7 +343,7 @@ export async function exportMatchupShareCard(
       const file = new File([blob], fileName, { type: "image/png" });
       if (!navigator.canShare || navigator.canShare({ files: [file] })) {
         await navigator.share({
-          title: `Fantasy Fitness · Week ${payload.weekNumber}`,
+          title: `Scrimmage · Week ${payload.weekNumber}`,
           text: summaryText,
           files: [file],
         });

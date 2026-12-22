@@ -1,10 +1,11 @@
 # Mobile Release Guide (iOS TestFlight / App Store & Android Play Store)
 
-Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capacitor 9** shell under `apps/mobile/` so **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP** sync automatically through the day (plus anytime **Sync Now** in Settings) through **Apple Health** on iOS and **Health Connect** on Android.
+Scrimmage packages its web app (`apps/web/dist`) inside an isolated **Capacitor 9** shell under `apps/mobile/` so **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP** sync automatically through the day (plus anytime **Sync Now** in Settings) through **Apple Health** on iOS and **Health Connect** on Android.
 
 ## 1. Shell Architecture & Isolation
 
-- **App ID / Package Name:** `club.fantasyfitness.app`
+- **App ID / Package Name:** `club.fantasyfitness.app` (internal identifier kept from the pre-rename "Fantasy Fitness" name; the user-visible app name is **Scrimmage**)
+- **Builds:** prod builds leave `VITE_API_BASE_URL` unset (defaults to `https://app.playscrimmage.com`); staging builds set `VITE_API_BASE_URL=https://app.fantasyfitness.club` (invite links follow it unless `VITE_PUBLIC_APP_ORIGIN` is set).
 - **Target Device Family:** iPhone-only (`TARGETED_DEVICE_FAMILY = "1"`) on iOS; iOS deployment target **16.0** with a SwiftUI entry point (`App.swift` + `CapacitorView.swift`, which returns `MainViewController` so `BackgroundHealthSyncPlugin` registers); Android `minSdkVersion = 26`, `compileSdkVersion = 37`, `targetSdkVersion = 37` (API 37, AGP 9.4.1, Gradle 9.8.2, R8 on for release), `android:allowBackup="false"`, `rgcfaIncludeGoogle = true`.
 - **Deep Links:** `fantasyfitness://` registered in `Info.plist` (`CFBundleURLTypes`) and `AndroidManifest.xml` (`<intent-filter>`). Optional Universal Links / App Links served automatically by `apps/api` when `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` are configured.
 - **Branded Assets:** Generated via `python3 scripts/generate-mobile-assets.py` (opaque `1024×1024` RGB `AppIcon-512@2x.png`, obsidian `#121316` splashes, Android adaptive vectors/mipmaps, plus `apps/mobile/store-assets/play-store-icon-512x512.png` and `play-feature-graphic-1024x500.png`).
@@ -15,19 +16,20 @@ Fantasy Fitness packages its web app (`apps/web/dist`) inside an isolated **Capa
 - **Health Sync Permissions (Strictly Read-Only):**
   - **iOS (`App.entitlements` & `Info.plist`):** `com.apple.developer.healthkit = true`, `com.apple.developer.applesignin = ["Default"]`, `NSHealthShareUsageDescription` only (no write key, no clinical records).
   - **Android (`AndroidManifest.xml`):** Only 5 Health Connect read permissions remain after merging (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`), plus `READ_HEALTH_DATA_IN_BACKGROUND` for background sync (WorkManager job `BackgroundHealthSyncWorker`, asked for once after the first foreground sync). All other read/write permissions (including `READ_VO2_MAX`, which scoring no longer uses) are stripped via `tools:node="remove"`.
-  - **Privacy Policy Rationale:** `health_connect_privacy_policy_url = https://fantasyfitness.club/privacy`.
+  - **Privacy Policy Rationale:** `health_connect_privacy_policy_url = https://playscrimmage.com/privacy`.
 
 ## 2. Store Submission Metadata & Required URLs (Ready to Paste)
 
 | Field | Apple App Store / TestFlight | Google Play Store |
 | :--- | :--- | :--- |
-| **App Name** | `Fantasy Fitness` | `Fantasy Fitness` |
+| **App Name** | `Scrimmage` (store title suggestion: `Scrimmage: Fitness Leagues`) | `Scrimmage` (store title suggestion: `Scrimmage: Fitness Leagues`) |
 | **Subtitle / Short Desc** | `Weekly Watch Fitness Leagues` | `Compete with friends in weekly head-to-head leagues powered by your watch.` |
 | **Category / Age Rating** | Health & Fitness (Secondary: Sports) · `12+` (private chat UGC; no real-money wagering) | Health & Fitness · IARC Teen / 13+ (Users Interact; no wagering) |
-| **Privacy Policy URL** | `https://fantasyfitness.club/privacy` | `https://fantasyfitness.club/privacy` |
-| **Support URL** | `https://fantasyfitness.club/support` | `https://fantasyfitness.club/support` |
-| **Terms URL** | `https://fantasyfitness.club/terms` | `https://fantasyfitness.club/terms` |
-| **Account Deletion URL** | In-app (`Settings → Account & Privacy → Delete Account`) | `https://fantasyfitness.club/support#delete-account` (links to web self-serve deletion) |
+| **Privacy Policy URL** | `https://playscrimmage.com/privacy` | `https://playscrimmage.com/privacy` |
+| **Support URL** | `https://playscrimmage.com/support` | `https://playscrimmage.com/support` |
+| **Terms URL** | `https://playscrimmage.com/terms` | `https://playscrimmage.com/terms` |
+| **Support Email** | `support@playscrimmage.com` | `support@playscrimmage.com` |
+| **Account Deletion URL** | In-app (`Settings → Account & Privacy → Delete Account`) | `https://playscrimmage.com/support#delete-account` (links to web self-serve deletion) |
 | **Privacy Manifest / Data Safety** | `PrivacyInfo.xcprivacy`: `NSPrivacyTracking = false`; Health & Fitness, User ID, Name, Email = App Functionality (not tracking) | Encrypted in transit; not shared with third parties; self-serve Health Data Purge + Account Deletion |
 | **Reviewer Notes** | *"Free private friend-league game (no wagering, prizes, or IAP). Requests read-only Apple HealthKit access strictly for capped weekly matchup points (automatic syncs, including HealthKit background delivery, + anytime Sync Now). Never writes to Apple Health. Includes Locker Room Chat Report/Mute controls and in-app Delete Health Data + Delete Account in Settings."* | Complete **Health Connect Console Declaration** for the 5 read scopes (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`) and `READ_HEALTH_DATA_IN_BACKGROUND` (justification: keeps weekly matchup scores current without opening the app) + attach a short walkthrough video showing Connect Watch → Check Data Pull → Delete Account. |
 

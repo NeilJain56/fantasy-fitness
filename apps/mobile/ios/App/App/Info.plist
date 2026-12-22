@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Fantasy Fitness</string>
+    <string>Scrimmage</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
@@ -63,7 +63,7 @@
       </dict>
     </array>
     <key>NSHealthShareUsageDescription</key>
-    <string>Fantasy Fitness reads your steps, sleep, workouts, heart rate, and resting heart rate to score your private league matchups automatically. We never write to Apple Health.</string>
+    <string>Scrimmage reads your steps, sleep, workouts, heart rate, and resting heart rate to score your private league matchups automatically. We never write to Apple Health.</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
     <key>UIViewControllerBasedStatusBarAppearance</key>

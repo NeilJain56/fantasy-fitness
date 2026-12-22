@@ -116,7 +116,7 @@ export function LoginView({
             <h1 className="auth-title">Sign in</h1>
             <p className="auth-subtitle">
               {native
-                ? "to continue to Fantasy Fitness"
+                ? "to continue to Scrimmage"
                 : "Already set up in the mobile app? Sign in to view your leagues and live matchups."}
             </p>
           </div>
@@ -194,7 +194,7 @@ export function LoginView({
                     <div className="auth-invite-top">
                       <div>
                         <h2 className="auth-invite-name">
-                          {invitePreview.leagueName ?? "Private Fantasy Fitness League"}
+                          {invitePreview.leagueName ?? "Private Scrimmage League"}
                         </h2>
                         {invitePreview.commissionerName ? (
                           <p className="muted small" style={{ margin: "2px 0 0" }}>
@@ -276,7 +276,7 @@ export function LoginView({
           {!native ? (
             <MobileAppCallout
               compact
-              heading="New to Fantasy Fitness? Get the mobile app"
+              heading="New to Scrimmage? Get the mobile app"
               body="Create your account, connect Apple Watch, Garmin, Pixel Watch, or WHOOP, and join or start leagues in our iOS and Android app."
               mobileApps={mobileApps}
             />
@@ -284,7 +284,7 @@ export function LoginView({
 
           <p className="auth-fineprint">
             {native
-              ? "New to Fantasy Fitness? Continuing creates your account. By continuing, you agree to our "
+              ? "New to Scrimmage? Continuing creates your account. By continuing, you agree to our "
               : "By continuing, you agree to our "}
             <a href="/terms" target="_blank" rel="noopener noreferrer">
               Terms

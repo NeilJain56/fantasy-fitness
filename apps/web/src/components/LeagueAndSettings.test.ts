@@ -348,11 +348,11 @@ describe("Settings: profile, sign out, and the single privacy & legal area", () 
       });
       const text = stripTags(html);
       expect(countOf(text, "Privacy & Data Control"), `native=${native}`).toBe(1);
-      expect(countOf(html, "https://fantasyfitness.club/privacy")).toBe(1);
-      expect(countOf(html, "https://fantasyfitness.club/terms")).toBe(1);
+      expect(countOf(html, "https://playscrimmage.com/privacy")).toBe(1);
+      expect(countOf(html, "https://playscrimmage.com/terms")).toBe(1);
       // Support appears once in Privacy & legal (Help and support has its own Help center rows).
       const accountHtml = html.slice(html.indexOf('aria-label="Account settings"'));
-      expect(countOf(accountHtml, "https://fantasyfitness.club/support")).toBe(1);
+      expect(countOf(accountHtml, "https://playscrimmage.com/support")).toBe(1);
       const legal = html.indexOf('aria-label="Privacy and legal"');
       const del = html.indexOf("Delete Account");
       expect(legal).toBeGreaterThan(-1);

@@ -56,8 +56,8 @@ export const DAY_RESET_HOUR_OPTIONS: readonly { value: number; label: string }[]
   { value: 12, label: "12:00 PM Noon" },
 ];
 
-export const SUPPORT_URL = "https://fantasyfitness.club/support";
-export const SUPPORT_EMAIL = "support@fantasyfitness.club";
+export const SUPPORT_URL = "https://playscrimmage.com/support";
+export const SUPPORT_EMAIL = "support@playscrimmage.com";
 
 /** Settings sections, top to bottom. Every one is collapsible; the first shown starts open. */
 export const SETTINGS_SECTION_TITLES = [
@@ -369,11 +369,11 @@ export function SettingsView({
             {notificationsVariant === "web-viewer" ? (
               <div className="settings-stack-tight">
                 <p className="small" style={{ margin: 0 }}>
-                  Manage notifications in the Fantasy Fitness phone app.
+                  Manage notifications in the Scrimmage phone app.
                 </p>
                 <MobileAppCallout
                   compact
-                  heading="Get the Fantasy Fitness Phone App"
+                  heading="Get the Scrimmage Phone App"
                   body="Ally pick reminders, weekly results, and sync alerts are delivered to the phone app."
                   mobileApps={mobileApps}
                 />
@@ -538,7 +538,7 @@ export function SettingsView({
               </button>
               <a
                 className="btn btn-secondary btn-sm"
-                href="https://fantasyfitness.club/privacy"
+                href="https://playscrimmage.com/privacy"
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -546,7 +546,7 @@ export function SettingsView({
               </a>
               <a
                 className="btn btn-secondary btn-sm"
-                href="https://fantasyfitness.club/terms"
+                href="https://playscrimmage.com/terms"
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -742,7 +742,7 @@ function NotificationSwitches({
         })}
       </ul>
       <p className="small muted" style={{ margin: 0 }}>
-        Notifications are delivered to the Fantasy Fitness phone app.
+        Notifications are delivered to the Scrimmage phone app.
       </p>
     </div>
   );

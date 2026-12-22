@@ -55,10 +55,10 @@ export function getEmptyTypeHint(
   brand: WatchBrandId,
 ): string {
   if (source === "health_connect") {
-    return "Nothing came back for the types marked 0. Check Health Connect → App permissions → Fantasy Fitness, and that your watch app shares those types with Health Connect.";
+    return "Nothing came back for the types marked 0. Check Health Connect → App permissions → Scrimmage, and that your watch app shares those types with Health Connect.";
   }
   const permissions =
-    "Check Settings → Health → Data Access & Devices → Fantasy Fitness has those types on.";
+    "Check Settings → Health → Data Access & Devices → Scrimmage has those types on.";
   switch (brand) {
     case "garmin":
       return `Nothing came back for the types marked 0. If other types did come through, permissions are fine and Garmin Connect is not writing these to Apple Health: in the Health app, Browse → Heart → Heart Rate → Data Sources & Access should list Connect. If it doesn't, in Garmin Connect open More → Settings → Connected Apps → Apple Health, turn it off and back on, allow every type, then sync your watch. ${permissions}`;
@@ -78,7 +78,7 @@ function getZeroDataTroubleshooting(brand: WatchBrandId): { step1: string; step2
   switch (brand) {
     case "apple_watch":
       return {
-        step1: "Open iOS Settings → Health → Data Access & Devices → Fantasy Fitness.",
+        step1: "Open iOS Settings → Health → Data Access & Devices → Scrimmage.",
         step2:
           "Confirm read switches are enabled, wear your watch for a few minutes, then check again.",
       };
@@ -92,7 +92,7 @@ function getZeroDataTroubleshooting(brand: WatchBrandId): { step1: string; step2
       return {
         step1: "Open the Pixel Watch companion app → Health Connect.",
         step2:
-          "Make sure syncing and read permissions for Fantasy Fitness are enabled, then check again.",
+          "Make sure syncing and read permissions for Scrimmage are enabled, then check again.",
       };
     case "whoop":
       return {
@@ -192,7 +192,7 @@ export function WatchSyncDetails({
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", flex: 1 }}>
             <span className="small">
               {permissionDenied
-                ? "Health permissions are required before Fantasy Fitness can pull your daily watch totals."
+                ? "Health permissions are required before Scrimmage can pull your daily watch totals."
                 : lastPullError}
             </span>
             {permissionDenied && onOpenHealthSettings ? (

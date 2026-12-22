@@ -61,7 +61,7 @@ describe("store submission compliance APIs", () => {
     expect(supportRes.status).toBe(200);
     const supportHtml = await supportRes.text();
     expect(supportHtml).toContain('id="delete-account"');
-    expect(supportHtml).toContain("support@fantasyfitness.club");
+    expect(supportHtml).toContain("support@playscrimmage.com");
     expect(supportHtml).toContain("WHOOP");
     expect(supportHtml).toContain("DELETE /api/me/account");
 

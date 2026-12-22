@@ -98,7 +98,7 @@ describe("Setup walkthrough: steps", () => {
 
   it("welcome: one short line and Get started", () => {
     const text = stripTags(renderStep("welcome"));
-    expect(text).toContain("Welcome to Fantasy Fitness");
+    expect(text).toContain("Welcome to Scrimmage");
     expect(text).toContain("Get started");
     expect(text).not.toContain("STEP 2 OF 3");
   });
