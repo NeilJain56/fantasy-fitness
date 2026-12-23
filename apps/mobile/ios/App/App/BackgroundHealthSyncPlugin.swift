@@ -95,7 +95,7 @@ public class BackgroundHealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     // Keychain-backed values for the web layer (its personal sync token), instead of UserDefaults.
-    private static let secureService = "club.fantasyfitness.app.secure"
+    private static let secureService = "com.playscrimmage.app.secure"
 
     private func secureKey(_ call: CAPPluginCall) -> String? {
         guard let key = call.getString("key"), !key.isEmpty, key.count <= 128 else {

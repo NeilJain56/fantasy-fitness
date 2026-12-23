@@ -1,4 +1,4 @@
-package club.fantasyfitness.app
+package com.playscrimmage.app
 
 import java.net.URI
 

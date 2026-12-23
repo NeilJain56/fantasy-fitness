@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: "club.fantasyfitness.app",
+  appId: "com.playscrimmage.app",
   appName: "Scrimmage",
   webDir: "../web/dist",
   // Matches the Classic theme canvas (--bg-canvas) so launch and any native edge never flash white.

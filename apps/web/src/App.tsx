@@ -879,7 +879,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     const ingestIncomingUrl = (rawUrl: string) => {
       try {
         const parsed = new URL(rawUrl);
-        if (parsed.protocol !== "https:" && parsed.protocol !== "fantasyfitness:") {
+        if (parsed.protocol !== "https:" && parsed.protocol !== "scrimmage:") {
           return;
         }
         const joinCode = extractJoinCodeFromSearch(parsed.search);

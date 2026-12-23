@@ -159,11 +159,11 @@ describe("marketing app URL sanitization & builders", () => {
 
     (globalThis as Record<string, unknown>).__FF_MARKETING_CONFIG__ = {
       iosAppUrl: "https://testflight.apple.com/join/ABC123",
-      androidAppUrl: "https://play.google.com/store/apps/details?id=club.fantasyfitness.app",
+      androidAppUrl: "https://play.google.com/store/apps/details?id=com.playscrimmage.app",
     };
     expect(resolveMobileAppUrls()).toEqual({
       iosAppUrl: "https://testflight.apple.com/join/ABC123",
-      androidAppUrl: "https://play.google.com/store/apps/details?id=club.fantasyfitness.app",
+      androidAppUrl: "https://play.google.com/store/apps/details?id=com.playscrimmage.app",
     });
   });
 

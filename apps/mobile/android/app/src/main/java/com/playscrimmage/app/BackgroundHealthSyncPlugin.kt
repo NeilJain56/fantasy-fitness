@@ -1,4 +1,4 @@
-package club.fantasyfitness.app
+package com.playscrimmage.app
 
 import androidx.activity.result.ActivityResult
 import androidx.health.connect.client.HealthConnectClient

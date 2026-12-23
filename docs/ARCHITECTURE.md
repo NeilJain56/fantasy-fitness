@@ -1,7 +1,7 @@
 # Scrimmage — Architecture
 
 - **Status:** `Accepted` — see [`ADR-0001`](./adr/0001-tech-stack.md) (stack) and [`ADR-0005`](./adr/0005-universal-native-health-hub-watch-only.md) (watch-only ingestion).
-- Scrimmage was formerly called Fantasy Fitness; internal identifiers (bundle id `club.fantasyfitness.app`, `@fantasy-fitness/*` packages, Cloud Run service and Firestore database names) keep the old name.
+- Scrimmage was formerly called Fantasy Fitness; the app id is `com.playscrimmage.app`; other internal identifiers (`@fantasy-fitness/*` packages, Cloud Run service and Firestore database names) keep the old name.
 
 ## 1. Tech Stack
 

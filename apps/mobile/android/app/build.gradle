@@ -8,10 +8,10 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "club.fantasyfitness.app"
+    namespace = "com.playscrimmage.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "club.fantasyfitness.app"
+        applicationId "com.playscrimmage.app"
         minSdkVersion rootProject.ext.minSdkVersion
         // CI release builds pass -PversionCode=<build number> -PversionName=<x.y.z> (or the
         // ANDROID_VERSION_CODE / ANDROID_VERSION_NAME env vars); local builds default to 1 / "1.0".

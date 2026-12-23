@@ -2,16 +2,16 @@
 
 # App-local Capacitor plugins: the bridge finds plugin classes, @PluginMethod methods and
 # @ActivityCallback methods by reflection, so their names must survive minification.
--keep @com.getcapacitor.annotation.CapacitorPlugin public class club.fantasyfitness.app.** {
+-keep @com.getcapacitor.annotation.CapacitorPlugin public class com.playscrimmage.app.** {
     @com.getcapacitor.annotation.PermissionCallback <methods>;
     @com.getcapacitor.annotation.ActivityCallback <methods>;
     @com.getcapacitor.PluginMethod public <methods>;
     public <init>(...);
 }
--keep class club.fantasyfitness.app.BackgroundHealthSyncPlugin { *; }
+-keep class com.playscrimmage.app.BackgroundHealthSyncPlugin { *; }
 
 # WorkManager instantiates workers by class name (stored in its database across app updates).
--keep class club.fantasyfitness.app.BackgroundHealthSyncWorker {
+-keep class com.playscrimmage.app.BackgroundHealthSyncWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 

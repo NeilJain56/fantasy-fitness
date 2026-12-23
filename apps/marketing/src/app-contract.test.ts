@@ -154,12 +154,12 @@ describe("apps/marketing SSR contract", () => {
       createElement(App, {
         appBaseUrl: APP_BASE,
         iosAppUrl: "https://apps.apple.com/app/id1234567890",
-        androidAppUrl: "https://play.google.com/store/apps/details?id=club.fantasyfitness.app",
+        androidAppUrl: "https://play.google.com/store/apps/details?id=com.playscrimmage.app",
       }),
     );
     expect(configuredHtml).toContain('href="https://apps.apple.com/app/id1234567890"');
     expect(configuredHtml).toContain(
-      'href="https://play.google.com/store/apps/details?id=club.fantasyfitness.app"',
+      'href="https://play.google.com/store/apps/details?id=com.playscrimmage.app"',
     );
     expect(configuredHtml).toContain('rel="noopener noreferrer"');
     expect(stripTagsToVisibleText(configuredHtml)).toContain("Download on the App Store");
