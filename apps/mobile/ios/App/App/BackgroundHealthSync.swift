@@ -15,6 +15,29 @@ final class BackgroundHealthSync {
         let dayResetHour: Int
     }
 
+    /// The only API hosts the sync token is ever sent to (prod and staging). Anything else the web
+    /// layer passes is rejected, so a compromised page cannot redirect the token elsewhere.
+    static let allowedApiHosts: Set<String> = [
+        "app.playscrimmage.com",
+        "api.playscrimmage.com",
+        "app.fantasyfitness.club",
+        "api.fantasyfitness.club",
+    ]
+
+    /// `https://<allowed host>` for an allowed origin (optionally with a trailing slash), else nil.
+    static func allowedApiOrigin(_ raw: String) -> String? {
+        guard let components = URLComponents(string: raw.trimmingCharacters(in: .whitespaces)),
+              components.scheme?.lowercased() == "https",
+              let host = components.host?.lowercased(), allowedApiHosts.contains(host),
+              components.user == nil, components.password == nil,
+              components.port == nil || components.port == 443,
+              components.path.isEmpty || components.path == "/",
+              components.query == nil, components.fragment == nil else {
+            return nil
+        }
+        return "https://\(host)"
+    }
+
     private let store = HKHealthStore()
     private let defaults = UserDefaults.standard
     private let configKey = "ff_bg_sync_config_v1"
@@ -213,8 +236,8 @@ final class BackgroundHealthSync {
     }
 
     private func upload(body: [String: Any], config: Config, token: String, done: @escaping (String) -> Void) {
-        guard let url = URL(string: "\(config.apiBaseUrl)/api/ingest/native-raw"),
-              url.scheme == "https" || url.host == "localhost",
+        guard let origin = Self.allowedApiOrigin(config.apiBaseUrl),
+              let url = URL(string: "\(origin)/api/ingest/native-raw"),
               let data = try? JSONSerialization.data(withJSONObject: body) else {
             done("invalid_request")
             return

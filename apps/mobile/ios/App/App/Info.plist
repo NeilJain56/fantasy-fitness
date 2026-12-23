@@ -36,8 +36,6 @@
     <key>UISupportedInterfaceOrientations</key>
     <array>
       <string>UIInterfaceOrientationPortrait</string>
-      <string>UIInterfaceOrientationLandscapeLeft</string>
-      <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
     <key>CFBundleURLTypes</key>
     <array>
@@ -64,6 +62,8 @@
     </array>
     <key>NSHealthShareUsageDescription</key>
     <string>Scrimmage reads your steps, sleep, workouts, heart rate, and resting heart rate to score your private league matchups automatically. We never write to Apple Health.</string>
+    <key>NSHealthUpdateUsageDescription</key>
+    <string>Scrimmage only reads your health data to score your league matchups. It never writes, edits, or deletes anything in Apple Health.</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
     <key>UIViewControllerBasedStatusBarAppearance</key>

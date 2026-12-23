@@ -15,14 +15,19 @@
   "scripts": {
     "lint": "biome check .",
     "format": "biome format --write .",
-    "typecheck": "tsc --noEmit && tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/marketing/tsconfig.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/marketing/tsconfig.json --noEmit && tsc -p scripts/tsconfig.json --noEmit",
     "test": "vitest run",
     "build": "tsc -b packages/scoring-engine packages/connectors apps/api && bun run --cwd apps/web build && bun run --cwd apps/marketing build",
-    "start": "node apps/api/dist/server.js"
+    "start": "node apps/api/dist/server.js",
+    "test:rules": "npx --yes firebase-tools@16.0.1 emulators:exec --only firestore --project demo-scrimmage-rules \"vitest run --config vitest.rules.config.ts\""
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@google-cloud/firestore": "^9.4.1",
     "@types/node": "^26.6.12",
+    "firebase": "^13.5.1",
+    "google-auth-library": "^11.4.1",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }

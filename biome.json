@@ -9,6 +9,9 @@
     "includes": [
       "packages/**",
       "apps/**",
+      "scripts/**",
+      "infra/**",
+      "tests/**",
       "*.json",
       "*.ts",
       "!**/node_modules",

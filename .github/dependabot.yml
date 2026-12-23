@@ -1,22 +1,55 @@
 version: 2
 updates:
+  # Bun workspaces (root, packages/*, apps/api, apps/web, apps/marketing). Dev and production
+  # dependencies are grouped separately; CI only auto-merges patch-level dev bumps.
   - package-ecosystem: "bun"
     directories:
       - "/"
       - "/packages/*"
-      - "/apps/*"
+      - "/apps/api"
+      - "/apps/web"
+      - "/apps/marketing"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 10
     groups:
       dev-dependencies:
         dependency-type: "development"
         update-types:
           - "minor"
           - "patch"
-    allow:
-      - dependency-type: "development"
+      production-dependencies:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
 
+  # Capacitor shell (npm with package-lock.json, outside the Bun workspace).
+  - package-ecosystem: "npm"
+    directory: "/apps/mobile"
+    schedule:
+      interval: "weekly"
+    groups:
+      capacitor:
+        patterns:
+          - "@capacitor/*"
+          - "@capacitor-firebase/*"
+          - "@capgo/*"
+        update-types:
+          - "minor"
+          - "patch"
+      mobile-dev-dependencies:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Keeps the SHA-pinned GitHub Actions current (Dependabot updates the SHA and the # vX.Y.Z comment).
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

@@ -8,6 +8,12 @@
       "@fantasy-fitness/connectors/native-health": ["./packages/connectors/src/native-health.ts"]
     }
   },
-  "include": ["vitest.config.ts", "packages/*/src/**/*.ts", "apps/api/src/**/*.ts"],
+  "include": [
+    "vitest.config.ts",
+    "vitest.rules.config.ts",
+    "packages/*/src/**/*.ts",
+    "apps/api/src/**/*.ts",
+    "tests/**/*.ts"
+  ],
   "exclude": ["node_modules", "**/dist"]
 }

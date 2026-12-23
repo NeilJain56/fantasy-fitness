@@ -43,7 +43,12 @@ class BackgroundHealthSyncPlugin : Plugin() {
             call.reject("apiBaseUrl, token and a valid timeZone are required")
             return
         }
-        store.save(BackgroundSyncStore.Config(apiBaseUrl, timeZone, call.getInt("dayResetHour") ?: 0), token)
+        val apiOrigin = ApiOriginAllowlist.normalize(apiBaseUrl)
+        if (apiOrigin == null) {
+            call.reject("apiBaseUrl is not an allowed Scrimmage API origin")
+            return
+        }
+        store.save(BackgroundSyncStore.Config(apiOrigin, timeZone, call.getInt("dayResetHour") ?: 0), token)
         schedule()
 
         scope.launch {

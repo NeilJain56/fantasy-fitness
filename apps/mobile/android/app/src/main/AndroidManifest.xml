@@ -58,6 +58,12 @@
     <!-- Background health sync (WorkManager) reads while the app is closed; asked for once -->
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
 
+    <!-- Merged by firebase-auth (androidx.credentials -> androidx.biometric, and reCAPTCHA). Sign-in
+         uses Google/Apple ID tokens only: no passkey biometric prompt, no phone/reCAPTCHA auth. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
+    <uses-permission android:name="com.google.android.providers.gsf.permission.READ_GSERVICES" tools:node="remove" />
+
     <!-- Strip all unused read/write permissions merged from @capgo/capacitor-health for least-privilege Play Store review -->
     <uses-permission android:name="android.permission.health.READ_VO2_MAX" tools:node="remove" />
     <uses-permission android:name="android.permission.health.WRITE_STEPS" tools:node="remove" />

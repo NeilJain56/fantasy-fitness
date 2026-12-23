@@ -35,20 +35,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js 26
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.5.0"
 
       - name: Set up Java 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
@@ -70,14 +72,18 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: Assemble Android release APK (R8-minified, unsigned smoke build)
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease -PallowUnsignedRelease=true --no-daemon
+
       - name: Verify merged AndroidManifest least-privilege Health Connect permissions
         run: |
           python3 - <<'PY'
           import glob, sys, xml.etree.ElementTree as ET
 
-          matches = sorted(glob.glob("apps/mobile/android/app/build/intermediates/merged_manifests/debug/**/AndroidManifest.xml", recursive=True))
+          matches = sorted(glob.glob("apps/mobile/android/app/build/intermediates/merged_manifests/*/**/AndroidManifest.xml", recursive=True))
           if not matches:
-              print("ERROR: Could not locate merged debug AndroidManifest.xml", file=sys.stderr)
+              print("ERROR: Could not locate merged AndroidManifest.xml files", file=sys.stderr)
               sys.exit(1)
 
           ns_android = "{http://schemas.android.com/apk/res/android}"
@@ -111,6 +117,15 @@ jobs:
               health_perms = [p for p in perms if p.startswith("android.permission.health.")]
               print("Merged Health Connect permissions:", health_perms)
 
+              forbidden = {
+                  "android.permission.USE_BIOMETRIC",
+                  "android.permission.USE_FINGERPRINT",
+                  "com.google.android.providers.gsf.permission.READ_GSERVICES",
+              } & set(perms)
+              if forbidden:
+                  print(f"ERROR: Unused permissions merged back in: {sorted(forbidden)}", file=sys.stderr)
+                  sys.exit(1)
+
               actual_health = set(health_perms)
               if actual_health != expected_read:
                   extra = sorted(actual_health - expected_read)
@@ -122,7 +137,7 @@ jobs:
           PY
 
       - name: Upload Android debug APK artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fantasy-fitness-android-debug-apk
           path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
@@ -134,7 +149,9 @@ jobs:
     runs-on: xcode-27
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Select newest Xcode 27+ (Capacitor 9)
         run: |
@@ -170,12 +187,12 @@ jobs:
           swift --version
 
       - name: Set up Node.js 26
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.5.0"
 
