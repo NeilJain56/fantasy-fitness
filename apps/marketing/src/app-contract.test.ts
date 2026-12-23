@@ -434,7 +434,7 @@ describe("apps/marketing source, CSS, WCAG contrast, CSP, and asset hygiene audi
 });
 
 describe("apps/marketing packaging & isolation audit", () => {
-  it("keeps zero runtime/optional/peer/bundle dependencies, strict Vite CSP build flags, and two-way .gcloudignore isolation", () => {
+  it("keeps zero runtime/optional/peer/bundle dependencies, strict Vite CSP build flags, and root .gcloudignore isolation", () => {
     const pkg = JSON.parse(readFileSync(join(MARKETING_ROOT, "package.json"), "utf8")) as Record<
       string,
       unknown
@@ -451,22 +451,6 @@ describe("apps/marketing packaging & isolation audit", () => {
     const viteConfig = readFileSync(join(MARKETING_ROOT, "vite.config.ts"), "utf8");
     expect(viteConfig).toMatch(/assetsInlineLimit\s*:\s*0\b/);
     expect(viteConfig).toMatch(/sourcemap\s*:\s*false\b/);
-
-    const marketingIgnore = readFileSync(join(MARKETING_ROOT, ".gcloudignore"), "utf8")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    expect(marketingIgnore[0]).toBe("*");
-    expect(marketingIgnore).toContain("!package.json");
-    expect(marketingIgnore).toContain("!server.mjs");
-    expect(marketingIgnore).toContain("!dist/");
-    expect(marketingIgnore).toContain("!dist/**");
-    expect(marketingIgnore).toContain("dist/**/*.map");
-    expect(marketingIgnore).toContain("**/*.test.*");
-    expect(marketingIgnore).toContain("dist/.*");
-    expect(marketingIgnore).toContain("dist/**/.*");
-    expect(marketingIgnore).toContain("dist/.*/**");
-    expect(marketingIgnore).toContain("dist/**/.*/**");
 
     const rootIgnore = readFileSync(join(REPO_ROOT, ".gcloudignore"), "utf8")
       .split(/\r?\n/)

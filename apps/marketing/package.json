@@ -9,8 +9,7 @@
   "scripts": {
     "dev": "vite --port 5174",
     "build": "vite build",
-    "preview": "vite preview --port 4174",
-    "start": "node server.mjs"
+    "preview": "vite preview --port 4174"
   },
   "devDependencies": {
     "@fantasy-fitness/scoring-engine": "workspace:*",

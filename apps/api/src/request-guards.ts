@@ -16,7 +16,7 @@ export const NON_DOCUMENT_CSP =
 export const LEGAL_PAGE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/** Marketing site on the apex (same policy apps/marketing/server.mjs sends). */
+/** Marketing site on the apex. */
 export const MARKETING_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'";
 
