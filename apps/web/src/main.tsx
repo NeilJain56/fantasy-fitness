@@ -12,14 +12,20 @@ import "@fontsource/nunito/800.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
+import { ErrorBoundary } from "./components/ErrorBoundary.js";
+import { installGlobalErrorHandlers } from "./lib/client-errors.js";
 import "./styles.css";
 import "./modern.css";
+
+installGlobalErrorHandlers();
 
 const rootElement = document.getElementById("root");
 if (rootElement) {
   createRoot(rootElement).render(
     <StrictMode>
-      <App />
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
     </StrictMode>,
   );
 }

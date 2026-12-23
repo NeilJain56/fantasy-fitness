@@ -48,7 +48,6 @@ import {
   getShareInvite,
   joinPrivateLeague,
   leaveLeague,
-  listBlockedUsers,
   listMyLeagues,
   listSyncTokens,
   lockLeagueSchedule,
@@ -60,7 +59,6 @@ import {
   revokeSyncToken,
   saveAllyPick,
   triggerIrPass,
-  unblockUser,
   updateLeagueSettings,
   updateMyProfile,
 } from "./lib/api.js";
@@ -69,6 +67,7 @@ import {
   consumeGoogleRedirectResult,
   formatAuthErrorWithFallback,
   getFirebaseAuth,
+  revokeAppleSignInBeforeDeletion,
   signInWithApple,
   signInWithGoogle,
   signOutGoogle,
@@ -119,13 +118,11 @@ import {
 import { useThemePreference } from "./lib/theme.js";
 import type {
   AppTab,
-  BlockedUserRecord,
   InvitePreviewResponse,
   IrPreviewResponse,
   LeagueDetailResponse,
   LeagueRecord,
   MatchupsResponse,
-  NotificationPrefs,
   PersonalSnapshotEntry,
   PersonalWorkoutEntry,
   PublicServerConfig,
@@ -277,7 +274,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
   const [liveMatchups, setLiveMatchups] = useState<MatchupsResponse | null>(null);
   const [liveStandings, setLiveStandings] = useState<StandingsResponse | null>(null);
   const [shareInvite, setShareInvite] = useState<(ShareInvite & { leagueId: string }) | null>(null);
-  const [blockedUsers, setBlockedUsers] = useState<BlockedUserRecord[]>([]);
   const [myProfile, setMyProfile] = useState<UserProfileRecord | null>(null);
   // Settings → Appearance: per-device theme, applied to <html data-theme>.
   const [themePreference, setThemePreference] = useThemePreference();
@@ -380,7 +376,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             features: {
               appleWatchShortcuts: false,
               appleShortcutUrl: null,
-              oauth: { strava: false, fitbit: false },
             },
           });
           setAuthSettled(true);
@@ -490,16 +485,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     [],
   );
 
-  // Muted managers (Settings) still load with the workspace; league chat was removed from the UI.
-  const loadBlockedUsers = useCallback(async (token: string) => {
-    try {
-      const res = await listBlockedUsers(token);
-      setBlockedUsers(res.blockedUsers);
-    } catch {
-      // Muted list is optional; keep the last known list.
-    }
-  }, []);
-
   const refreshLiveWorkspace = useCallback(
     async (
       currentSession: AuthSession,
@@ -570,7 +555,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
               ? fetchWeekMatchups(tok, chosenId, openWk)
               : Promise.resolve(null),
             loadPersonalMetricsWindow(tok, mySyncTimeZone),
-            loadBlockedUsers(tok),
           ]),
       );
       if (sessionRef.current?.uid !== currentSession.uid) {
@@ -599,7 +583,7 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       }
       return leaguesRes.leagues;
     },
-    [recordMatchupPick, loadPersonalMetricsWindow, loadBlockedUsers],
+    [recordMatchupPick, loadPersonalMetricsWindow],
   );
 
   const sessionUid = session?.uid ?? null;
@@ -639,9 +623,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       permissionDenied: false,
       syncing: false,
     }));
-    setPendingJoinTeamName((prev) =>
-      prev.trim() ? prev : (sessionRef.current?.displayName ?? ""),
-    );
     setPullCheckResult({ lastPullNoData: false, lastPullError: null });
     coldLaunchSyncAttemptedRef.current = null;
     setWorkspaceError(null);
@@ -669,6 +650,12 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       .then((res) => {
         if (active && sessionRef.current?.uid === sessionUid) {
           setMyProfile(res.profile);
+          // Prefill the invite's team name with the saved team name (never the sign-in name:
+          // league members only see team names).
+          const savedTeamName = res.profile.teamName;
+          if (savedTeamName) {
+            setPendingJoinTeamName((prev) => (prev.trim() ? prev : savedTeamName));
+          }
         }
       })
       .catch(() => undefined);
@@ -1229,7 +1216,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       }));
       setSession(null);
       setSyncStatus(null);
-      setBlockedUsers([]);
       setWorkspaceError(null);
       setActiveLeagueId(NO_LEAGUE_ID);
       setSelectedWeek(3);
@@ -1441,8 +1427,9 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     clearAlerts();
     setBusy(true);
     try {
-      const fallbackName = session.displayName !== "Manager" ? session.displayName : undefined;
-      const resolvedDisplayName = customDisplayName?.trim() || fallbackName;
+      // Without a typed name the server uses the saved team name, else a generic one; the
+      // sign-in (Google/Apple) name is never sent as a team name.
+      const resolvedDisplayName = customDisplayName?.trim() || undefined;
       const joined = await runWithFreshToken(session, (tok) =>
         joinPrivateLeague(tok, inviteCode, resolvedDisplayName),
       );
@@ -1504,24 +1491,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
       return { ok: false, lockedLeagueNames: [] };
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function handleSaveNotifications(patch: Partial<NotificationPrefs>): Promise<boolean> {
-    if (!session) {
-      return false;
-    }
-    try {
-      const res = await runWithFreshToken(session, (tok) =>
-        updateMyProfile(tok, { notifications: patch }),
-      );
-      setMyProfile(res.profile);
-      return true;
-    } catch (err) {
-      setBannerError(
-        err instanceof Error ? err.message : "Couldn't save your notification settings.",
-      );
-      return false;
     }
   }
 
@@ -1690,23 +1659,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     throw new Error("Open one of your leagues to preview an IR Pass.");
   }
 
-  async function handleUnmuteUser(blockedUid: string): Promise<void> {
-    clearAlerts();
-    setBusy(true);
-    try {
-      if (isLiveAuthenticated && session) {
-        const token = await session.getToken();
-        await unblockUser(token, blockedUid);
-      }
-      setBlockedUsers((prev) => prev.filter((u) => u.blockedUid !== blockedUid));
-      setBannerSuccess("Manager unmuted.");
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "Could not unmute manager.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleDeleteAccount(): Promise<boolean> {
     if (!session) {
       setBannerError("Sign in on your account to delete it.");
@@ -1715,6 +1667,15 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
     clearAlerts();
     setBusy(true);
     try {
+      if (serverConfig?.firebase) {
+        // Apple accounts: revoke Sign in with Apple first (needs the still-existing Firebase user).
+        // A failed revocation never blocks deletion; closing the Apple sheet does.
+        const apple = await revokeAppleSignInBeforeDeletion(serverConfig.firebase);
+        if (apple === "cancelled") {
+          setBannerError("Deletion cancelled. Confirm with Apple to delete your account.");
+          return false;
+        }
+      }
       const token = await session.getToken();
       await deleteMyAccount(token);
       clearLastLeague(session.uid);
@@ -1726,7 +1687,6 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
         permissionDenied: false,
         syncing: false,
       }));
-      setBlockedUsers([]);
       setLiveLeagues([]);
       setLiveDetail(null);
       setLiveMatchups(null);
@@ -2709,15 +2669,11 @@ export function App({ isNativeOverride, platformOverride }: AppProps = {}) {
             onSignOut={session ? () => void handleSignOut() : undefined}
             onSignIn={session ? undefined : () => void handleSignIn()}
             activity={{ personalMetrics, personalWorkouts }}
-            blockedUsers={blockedUsers}
-            onUnmuteUser={handleUnmuteUser}
             onDeleteAccount={session ? handleDeleteAccount : undefined}
             busy={busy}
             themePreference={themePreference}
             onChangeTheme={setThemePreference}
             openSection={settingsFocus ?? undefined}
-            notificationsVariant={isWebViewer ? "web-viewer" : "app"}
-            onSaveNotifications={session ? handleSaveNotifications : undefined}
             isNativeOverride={isNative}
             platformOverride={activePlatform}
           />

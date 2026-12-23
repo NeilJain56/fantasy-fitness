@@ -1,5 +1,4 @@
 import {
-  Bell,
   ChevronRight,
   ExternalLink,
   FileText,
@@ -27,8 +26,6 @@ import {
 } from "../lib/native-platform.js";
 import { THEME_OPTIONS, type ThemePreference } from "../lib/theme.js";
 import type {
-  BlockedUserRecord,
-  NotificationPrefs,
   PersonalSnapshotEntry,
   PersonalWorkoutEntry,
   SyncVerificationStatus,
@@ -63,39 +60,10 @@ export const SUPPORT_EMAIL = "support@playscrimmage.com";
 export const SETTINGS_SECTION_TITLES = [
   "Profile",
   "Watch and data",
-  "Notifications",
   "Appearance",
   "Help and support",
   "Account",
 ] as const;
-
-export const NOTIFICATION_OPTIONS: readonly {
-  key: keyof NotificationPrefs;
-  label: string;
-  description: string;
-}[] = [
-  {
-    key: "allyReminder",
-    label: "Ally pick reminder",
-    description: "Sunday evening if your Ally pick isn't set before Monday's lock",
-  },
-  {
-    key: "weeklyResult",
-    label: "Weekly result",
-    description: "Monday: your matchup result and score",
-  },
-  {
-    key: "syncProblem",
-    label: "Sync problem",
-    description: "Your watch hasn't synced in 2+ days",
-  },
-];
-
-export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  allyReminder: true,
-  weeklyResult: true,
-  syncProblem: true,
-};
 
 /** `mailto:` for "Report a problem": app version and platform only, no personal data. */
 export function buildProblemReportHref(appVersion: string, platform: string): string {
@@ -160,22 +128,13 @@ export interface SettingsViewProps {
         personalWorkouts: PersonalWorkoutEntry[];
       }
     | undefined;
-  blockedUsers?: BlockedUserRecord[] | undefined;
-  onUnmuteUser?: ((blockedUid: string) => Promise<void>) | undefined;
   onDeleteAccount?: (() => Promise<boolean>) | undefined;
   busy: boolean;
   /** Settings → Appearance (stored per device). */
   themePreference?: ThemePreference | undefined;
   onChangeTheme?: ((pref: ThemePreference) => void) | undefined;
-  /**
-   * Settings → Notifications: switches in the phone app (and staging preview), a pointer to the
-   * phone app on the web viewer, or hidden entirely.
-   */
-  notificationsVariant?: "app" | "web-viewer" | "hidden" | undefined;
   /** Opens this section on arrival (e.g. from the "Connect your watch" nudge). */
   openSection?: "watch" | undefined;
-  /** Saves switches to the account profile; resolves false on failure (the switch reverts). */
-  onSaveNotifications?: ((patch: Partial<NotificationPrefs>) => Promise<boolean>) | undefined;
   /** Optional overrides used for deterministic SSR tests. */
   platformOverride?: NativePlatformName | undefined;
   isNativeOverride?: boolean | undefined;
@@ -242,14 +201,10 @@ export function SettingsView({
   onSignOut,
   onSignIn,
   activity,
-  blockedUsers = [],
-  onUnmuteUser,
   onDeleteAccount,
   busy,
   themePreference = "classic",
   onChangeTheme,
-  notificationsVariant = "app",
-  onSaveNotifications,
   openSection,
   platformOverride,
   isNativeOverride,
@@ -359,32 +314,6 @@ export function SettingsView({
         </div>
       </ModuleDisclosure>
 
-      {notificationsVariant !== "hidden" ? (
-        <ModuleDisclosure
-          ariaLabel="Notifications"
-          title="Notifications"
-          icon={<Bell size={16} aria-hidden="true" />}
-        >
-          <div className="module-body">
-            {notificationsVariant === "web-viewer" ? (
-              <div className="settings-stack-tight">
-                <p className="small" style={{ margin: 0 }}>
-                  Manage notifications in the Scrimmage phone app.
-                </p>
-                <MobileAppCallout
-                  compact
-                  heading="Get the Scrimmage Phone App"
-                  body="Ally pick reminders, weekly results, and sync alerts are delivered to the phone app."
-                  mobileApps={mobileApps}
-                />
-              </div>
-            ) : (
-              <NotificationSwitches saved={profile?.notifications} onSave={onSaveNotifications} />
-            )}
-          </div>
-        </ModuleDisclosure>
-      ) : null}
-
       <ModuleDisclosure
         ariaLabel="Appearance"
         title="Appearance"
@@ -484,44 +413,6 @@ export function SettingsView({
             ) : null}
           </div>
 
-          {blockedUsers.length > 0 ? (
-            <div
-              style={{
-                paddingTop: "12px",
-                borderTop: "1px solid var(--border-subtle)",
-                display: "flex",
-                flexDirection: "column",
-                gap: "8px",
-              }}
-            >
-              <strong style={{ fontSize: "0.85rem" }}>Muted Managers</strong>
-              {blockedUsers.map((u) => (
-                <div
-                  key={u.blockedUid}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "8px",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <span className="small">{u.displayName}</span>
-                  {onUnmuteUser ? (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={busy}
-                      onClick={() => void onUnmuteUser(u.blockedUid)}
-                    >
-                      Unmute
-                    </button>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          ) : null}
-
           <section className="settings-legal" aria-label="Privacy and legal">
             <strong className="settings-legal-title">
               <FileText size={14} aria-hidden="true" />
@@ -579,8 +470,8 @@ export function SettingsView({
                     Delete Account
                   </strong>
                   <div className="small muted">
-                    Permanently deletes your account, sign-in record, leagues you own solo, chat
-                    messages, watch tokens, and synced health data.
+                    Permanently deletes your account, sign-in record, leagues you own solo, watch
+                    tokens, and synced health data.
                   </div>
                 </div>
                 {!deleteStepOpen ? (
@@ -678,73 +569,6 @@ function ExternalRow({ href, label, native }: { href: string; label: string; nat
       <span className="settings-row-label">{label}</span>
       <ExternalLink size={15} aria-hidden="true" className="settings-row-icon" />
     </a>
-  );
-}
-
-/** Three switches saved to the account profile right away (optimistic; reverts on failure). */
-function NotificationSwitches({
-  saved,
-  onSave,
-}: {
-  saved: NotificationPrefs | undefined;
-  onSave: ((patch: Partial<NotificationPrefs>) => Promise<boolean>) | undefined;
-}) {
-  const savedAllyReminder = saved?.allyReminder ?? DEFAULT_NOTIFICATION_PREFS.allyReminder;
-  const savedWeeklyResult = saved?.weeklyResult ?? DEFAULT_NOTIFICATION_PREFS.weeklyResult;
-  const savedSyncProblem = saved?.syncProblem ?? DEFAULT_NOTIFICATION_PREFS.syncProblem;
-  const [prefs, setPrefs] = useState<NotificationPrefs>({
-    allyReminder: savedAllyReminder,
-    weeklyResult: savedWeeklyResult,
-    syncProblem: savedSyncProblem,
-  });
-
-  useEffect(() => {
-    setPrefs({
-      allyReminder: savedAllyReminder,
-      weeklyResult: savedWeeklyResult,
-      syncProblem: savedSyncProblem,
-    });
-  }, [savedAllyReminder, savedWeeklyResult, savedSyncProblem]);
-
-  function toggle(key: keyof NotificationPrefs, value: boolean) {
-    if (!onSave) return;
-    setPrefs((prev) => ({ ...prev, [key]: value }));
-    void onSave({ [key]: value }).then((ok) => {
-      if (!ok) setPrefs((prev) => ({ ...prev, [key]: !value }));
-    });
-  }
-
-  return (
-    <div className="settings-stack-tight">
-      <ul className="settings-switch-list">
-        {NOTIFICATION_OPTIONS.map((opt) => {
-          const id = `notify-${opt.key}`;
-          return (
-            <li key={opt.key}>
-              <label className="settings-switch-row" htmlFor={id}>
-                <span className="settings-switch-text">
-                  <span className="settings-switch-label">{opt.label}</span>
-                  <span className="settings-switch-desc">{opt.description}</span>
-                </span>
-                <input
-                  id={id}
-                  type="checkbox"
-                  role="switch"
-                  className="switch-input"
-                  checked={prefs[opt.key]}
-                  aria-checked={prefs[opt.key]}
-                  disabled={!onSave}
-                  onChange={(e) => toggle(opt.key, e.target.checked)}
-                />
-              </label>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="small muted" style={{ margin: 0 }}>
-        Notifications are delivered to the Scrimmage phone app.
-      </p>
-    </div>
   );
 }
 

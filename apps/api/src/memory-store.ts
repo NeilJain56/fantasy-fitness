@@ -16,11 +16,16 @@ import {
   type WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
 import {
-  type AllowedMessageReaction,
+  pseudonymizeAllyPick,
+  pseudonymizeInvite,
+  pseudonymizeLeagueFields,
+  pseudonymizeMatchup,
+  pseudonymizeRuleset,
+} from "./account-tombstone.js";
+import {
   type AllyPickRecord,
   type ApplyIrOutcome,
   type AppStore,
-  type BlockedUserRecord,
   type CreateNextRulesetParams,
   type CreateRulesetOutcome,
   type DeleteUserDataResult,
@@ -31,16 +36,11 @@ import {
   type JoinInviteOutcome,
   type LeagueInviteRecord,
   type LeagueMemberPreferences,
-  type LeagueMessageRecord,
   type LeagueRecord,
   type LeagueRulesetRecord,
   type LeagueSettingsPatch,
   type MemberPreferencesPatch,
-  type MessageReportRecord,
-  normalizeNotificationPrefs,
-  type OAuthConnectionRecord,
-  type OAuthProvider,
-  type OAuthStateNonceRecord,
+  type PurgeUserAccountRecordsResult,
   resolveRulesetForWeek,
   type SnapshotQueryRange,
   type StoredMatchupRecord,
@@ -87,17 +87,12 @@ function cloneLeague(league: LeagueRecord): LeagueRecord {
   };
 }
 
-function cloneMessage(message: LeagueMessageRecord): LeagueMessageRecord {
-  const reactionsCopy: Record<string, string[]> = {};
-  for (const [emoji, uids] of Object.entries(message.reactions)) {
-    reactionsCopy[emoji] = [...uids];
-  }
-  return {
-    ...message,
-    memberUids: [...message.memberUids],
-    reactions: reactionsCopy,
-  };
-}
+/**
+ * Collections left over from retired features (league chat, mute/block, Strava/Fitbit OAuth).
+ * Nothing writes them any more; existing documents are only purged on account/league deletion.
+ */
+export type LegacyCollection =
+  "leagueMessages" | "messageReports" | "userBlocks" | "oauthConnections" | "oauthStateNonces";
 
 export class InMemoryAppStore implements AppStore {
   private readonly snapshots = new Map<string, DailyMetricSnapshot>();
@@ -110,15 +105,41 @@ export class InMemoryAppStore implements AppStore {
   private readonly rulesetsById = new Map<string, LeagueRulesetRecord>();
   private readonly allyPicksById = new Map<string, AllyPickRecord>();
   private readonly matchupsById = new Map<string, StoredMatchupRecord>();
-  private readonly messagesById = new Map<string, LeagueMessageRecord>();
-  private readonly messageReportsById = new Map<string, MessageReportRecord>();
-  private readonly userBlocks = new Map<
-    string,
-    { blockerUid: string; blockedUid: string; displayName: string; blockedAt: string }
+  private readonly legacyRecords = new Map<
+    LegacyCollection,
+    Map<string, Record<string, unknown>>
   >();
   private readonly userProfiles = new Map<string, UserProfileRecord>();
-  private readonly oauthConnectionsById = new Map<string, OAuthConnectionRecord>();
-  private readonly oauthNoncesById = new Map<string, OAuthStateNonceRecord>();
+
+  /** Test hook: plants a document from a retired feature, as older deployments may have left. */
+  seedLegacyRecord(collection: LegacyCollection, id: string, data: Record<string, unknown>): void {
+    let col = this.legacyRecords.get(collection);
+    if (!col) {
+      col = new Map();
+      this.legacyRecords.set(collection, col);
+    }
+    col.set(id, { ...data });
+  }
+
+  listLegacyRecords(collection: LegacyCollection): Record<string, unknown>[] {
+    return [...(this.legacyRecords.get(collection)?.values() ?? [])].map((r) => ({ ...r }));
+  }
+
+  private deleteLegacyWhere(
+    collection: LegacyCollection,
+    predicate: (rec: Record<string, unknown>) => boolean,
+  ): number {
+    const col = this.legacyRecords.get(collection);
+    if (!col) return 0;
+    let deleted = 0;
+    for (const [id, rec] of col.entries()) {
+      if (predicate(rec)) {
+        col.delete(id);
+        deleted += 1;
+      }
+    }
+    return deleted;
+  }
 
   setUserWeekWindows(userId: string, windows: readonly WeekWindow[]): void {
     this.userWeekWindows.set(userId, [...windows]);
@@ -338,67 +359,6 @@ export class InMemoryAppStore implements AppStore {
     return true;
   }
 
-  async createOAuthStateNonce(record: OAuthStateNonceRecord): Promise<void> {
-    this.oauthNoncesById.set(record.nonce, { ...record });
-  }
-
-  async consumeOAuthStateNonce(
-    nonce: string,
-    userId: string,
-    provider: OAuthProvider,
-    nowUtcIso: string,
-  ): Promise<"ok" | "not_found" | "used" | "expired" | "mismatch"> {
-    const existing = this.oauthNoncesById.get(nonce);
-    if (!existing) {
-      return "not_found";
-    }
-    if (existing.userId !== userId || existing.provider !== provider) {
-      return "mismatch";
-    }
-    if (existing.usedAt !== undefined) {
-      return "used";
-    }
-    if (Date.parse(nowUtcIso) >= Date.parse(existing.expiresAt)) {
-      return "expired";
-    }
-    existing.usedAt = nowUtcIso;
-    return "ok";
-  }
-
-  async upsertOAuthConnection(record: OAuthConnectionRecord): Promise<void> {
-    this.oauthConnectionsById.set(record.connectionId, {
-      ...record,
-      scopes: [...record.scopes],
-    });
-  }
-
-  async getOAuthConnection(
-    userId: string,
-    provider: OAuthProvider,
-  ): Promise<OAuthConnectionRecord | null> {
-    const rec = this.oauthConnectionsById.get(`${userId}_${provider}`);
-    return rec ? { ...rec, scopes: [...rec.scopes] } : null;
-  }
-
-  async listOAuthConnections(userId: string): Promise<OAuthConnectionRecord[]> {
-    const out: OAuthConnectionRecord[] = [];
-    for (const rec of this.oauthConnectionsById.values()) {
-      if (rec.userId === userId) {
-        out.push({ ...rec, scopes: [...rec.scopes] });
-      }
-    }
-    return out.sort((a, b) => a.provider.localeCompare(b.provider));
-  }
-
-  async deleteOAuthConnection(userId: string, provider: OAuthProvider): Promise<boolean> {
-    const key = `${userId}_${provider}`;
-    const existing = this.oauthConnectionsById.get(key);
-    if (!existing || existing.userId !== userId) {
-      return false;
-    }
-    return this.oauthConnectionsById.delete(key);
-  }
-
   async deleteAllUserData(userId: string): Promise<DeleteUserDataResult> {
     let snapshotsDeleted = 0;
     for (const [k, snap] of this.snapshots.entries()) {
@@ -422,26 +382,14 @@ export class InMemoryAppStore implements AppStore {
         tokensDeleted += 1;
       }
     }
-    let oauthConnectionsDeleted = 0;
-    for (const [k, conn] of this.oauthConnectionsById.entries()) {
-      if (conn.userId === userId) {
-        this.oauthConnectionsById.delete(k);
-        oauthConnectionsDeleted += 1;
-      }
-    }
-    let oauthNoncesDeleted = 0;
-    for (const [k, nonce] of this.oauthNoncesById.entries()) {
-      if (nonce.userId === userId) {
-        this.oauthNoncesById.delete(k);
-        oauthNoncesDeleted += 1;
-      }
-    }
+    const legacyOAuthRecordsDeleted =
+      this.deleteLegacyWhere("oauthConnections", (r) => r.userId === userId) +
+      this.deleteLegacyWhere("oauthStateNonces", (r) => r.userId === userId);
     return {
       snapshotsDeleted,
       workoutsDeleted,
       tokensDeleted,
-      oauthConnectionsDeleted,
-      oauthNoncesDeleted,
+      legacyOAuthRecordsDeleted,
     };
   }
 
@@ -619,11 +567,6 @@ export class InMemoryAppStore implements AppStore {
         matchup.memberUids = matchup.memberUids.filter((id) => id !== userId);
       }
     }
-    for (const msg of this.messagesById.values()) {
-      if (msg.leagueId === league.leagueId) {
-        msg.memberUids = msg.memberUids.filter((id) => id !== userId);
-      }
-    }
     return cloneLeague(league);
   }
 
@@ -703,11 +646,6 @@ export class InMemoryAppStore implements AppStore {
         matchup.memberUids = matchup.memberUids.filter((id) => id !== params.userId);
       }
     }
-    for (const msg of this.messagesById.values()) {
-      if (msg.leagueId === league.leagueId) {
-        msg.memberUids = msg.memberUids.filter((id) => id !== params.userId);
-      }
-    }
     return cloneLeague(league);
   }
 
@@ -736,11 +674,8 @@ export class InMemoryAppStore implements AppStore {
         this.matchupsById.delete(id);
       }
     }
-    for (const [id, msg] of this.messagesById.entries()) {
-      if (msg.leagueId === leagueId) {
-        this.messagesById.delete(id);
-      }
-    }
+    this.deleteLegacyWhere("leagueMessages", (r) => r.leagueId === leagueId);
+    this.deleteLegacyWhere("messageReports", (r) => r.leagueId === leagueId);
     return true;
   }
 
@@ -861,12 +796,6 @@ export class InMemoryAppStore implements AppStore {
         matchup.memberUids = [...league.memberUids];
       }
     }
-    for (const msg of this.messagesById.values()) {
-      if (msg.leagueId === league.leagueId) {
-        msg.memberUids = [...league.memberUids];
-      }
-    }
-
     return { ok: true, alreadyMember: false, league: cloneLeague(league) };
   }
 
@@ -1017,97 +946,6 @@ export class InMemoryAppStore implements AppStore {
     );
   }
 
-  async createLeagueMessage(message: LeagueMessageRecord): Promise<LeagueMessageRecord | null> {
-    const league = this.leagues.get(message.leagueId);
-    if (!league?.memberUids.includes(message.authorUid)) {
-      return null;
-    }
-    const stored = cloneMessage({
-      ...message,
-      memberUids: [...league.memberUids],
-    });
-    this.messagesById.set(stored.messageId, stored);
-    return cloneMessage(stored);
-  }
-
-  async listLeagueMessages(
-    leagueId: string,
-    options?: { weekNumber?: number | undefined; limit?: number | undefined },
-  ): Promise<LeagueMessageRecord[]> {
-    const limit = Math.max(1, Math.min(100, options?.limit ?? 50));
-    const filtered: LeagueMessageRecord[] = [];
-    for (const msg of this.messagesById.values()) {
-      if (msg.leagueId !== leagueId) {
-        continue;
-      }
-      if (options?.weekNumber !== undefined && msg.weekNumber !== options.weekNumber) {
-        continue;
-      }
-      filtered.push(cloneMessage(msg));
-    }
-    filtered.sort(
-      (a, b) => b.createdAt.localeCompare(a.createdAt) || b.messageId.localeCompare(a.messageId),
-    );
-    return filtered.slice(0, limit).reverse();
-  }
-
-  async toggleLeagueMessageReaction(params: {
-    leagueId: string;
-    messageId: string;
-    userId: string;
-    emoji: AllowedMessageReaction;
-  }): Promise<LeagueMessageRecord | null> {
-    const league = this.leagues.get(params.leagueId);
-    const msg = this.messagesById.get(params.messageId);
-    if (!league || !msg || msg.leagueId !== params.leagueId) {
-      return null;
-    }
-    if (!league.memberUids.includes(params.userId)) {
-      return null;
-    }
-    const current = msg.reactions[params.emoji] ?? [];
-    const nextReactors = current.includes(params.userId)
-      ? current.filter((uid) => uid !== params.userId)
-      : [...current, params.userId];
-    if (nextReactors.length === 0) {
-      delete msg.reactions[params.emoji];
-    } else {
-      msg.reactions[params.emoji] = nextReactors;
-    }
-    return cloneMessage(msg);
-  }
-
-  async deleteLeagueMessage(params: {
-    leagueId: string;
-    messageId: string;
-    actorUid: string;
-  }): Promise<"deleted" | "not_found" | "forbidden"> {
-    const league = this.leagues.get(params.leagueId);
-    const msg = this.messagesById.get(params.messageId);
-    if (!league || !msg || msg.leagueId !== params.leagueId) {
-      return "not_found";
-    }
-    if (!league.memberUids.includes(params.actorUid)) {
-      return "forbidden";
-    }
-    if (msg.authorUid !== params.actorUid && league.commissionerUid !== params.actorUid) {
-      return "forbidden";
-    }
-    this.messagesById.delete(params.messageId);
-    return "deleted";
-  }
-
-  async getLeagueMessageById(
-    leagueId: string,
-    messageId: string,
-  ): Promise<LeagueMessageRecord | null> {
-    const msg = this.messagesById.get(messageId);
-    if (!msg || msg.leagueId !== leagueId) {
-      return null;
-    }
-    return cloneMessage(msg);
-  }
-
   async transferLeagueCommissioner(
     leagueId: string,
     nextCommissionerUid: string,
@@ -1122,75 +960,69 @@ export class InMemoryAppStore implements AppStore {
     return cloneLeague(league);
   }
 
-  async deleteUserSocialData(
-    userId: string,
-  ): Promise<{ messagesDeleted: number; blocksDeleted: number }> {
-    let messagesDeleted = 0;
-    for (const [messageId, msg] of this.messagesById.entries()) {
-      if (msg.authorUid === userId) {
-        this.messagesById.delete(messageId);
-        messagesDeleted += 1;
+  async purgeUserAccountRecords(params: {
+    userId: string;
+    tombstoneUid: string;
+    knownLeagueIds: readonly string[];
+  }): Promise<PurgeUserAccountRecordsResult> {
+    const { userId, tombstoneUid } = params;
+    const socialRecordsDeleted =
+      this.deleteLegacyWhere("leagueMessages", (r) => r.authorUid === userId) +
+      this.deleteLegacyWhere(
+        "messageReports",
+        (r) => r.reporterUid === userId || r.authorUid === userId,
+      ) +
+      this.deleteLegacyWhere(
+        "userBlocks",
+        (r) => r.blockerUid === userId || r.blockedUid === userId,
+      );
+
+    let recordsPseudonymized = 0;
+    for (const league of this.leagues.values()) {
+      const fields = pseudonymizeLeagueFields(league, userId, tombstoneUid);
+      if (fields) {
+        Object.assign(league, fields);
+        recordsPseudonymized += 1;
       }
     }
-    let blocksDeleted = 0;
-    for (const [key, rec] of this.userBlocks.entries()) {
-      if (rec.blockerUid === userId || rec.blockedUid === userId) {
-        this.userBlocks.delete(key);
-        blocksDeleted += 1;
+    for (const [id, pick] of this.allyPicksById.entries()) {
+      const next = pseudonymizeAllyPick(pick, userId, tombstoneUid);
+      if (next) {
+        this.allyPicksById.set(id, next);
+        recordsPseudonymized += 1;
       }
     }
-    return { messagesDeleted, blocksDeleted };
-  }
-
-  async createMessageReport(report: MessageReportRecord): Promise<void> {
-    this.messageReportsById.set(report.reportId, { ...report });
-  }
-
-  async blockUser(params: {
-    blockerUid: string;
-    blockedUid: string;
-    displayName: string;
-    blockedAt: string;
-  }): Promise<BlockedUserRecord> {
-    const key = `${params.blockerUid}\0${params.blockedUid}`;
-    this.userBlocks.set(key, { ...params });
-    return {
-      blockedUid: params.blockedUid,
-      displayName: params.displayName,
-      blockedAt: params.blockedAt,
-    };
-  }
-
-  async unblockUser(blockerUid: string, blockedUid: string): Promise<boolean> {
-    const key = `${blockerUid}\0${blockedUid}`;
-    return this.userBlocks.delete(key);
-  }
-
-  async listBlockedUsers(blockerUid: string): Promise<BlockedUserRecord[]> {
-    const rows: BlockedUserRecord[] = [];
-    for (const rec of this.userBlocks.values()) {
-      if (rec.blockerUid === blockerUid) {
-        rows.push({
-          blockedUid: rec.blockedUid,
-          displayName: rec.displayName,
-          blockedAt: rec.blockedAt,
-        });
+    for (const [id, matchup] of this.matchupsById.entries()) {
+      const next = pseudonymizeMatchup(matchup, userId, tombstoneUid);
+      if (next) {
+        this.matchupsById.set(id, next);
+        recordsPseudonymized += 1;
       }
     }
-    rows.sort((a, b) => b.blockedAt.localeCompare(a.blockedAt));
-    return rows;
+    for (const [hash, invite] of this.invitesByHash.entries()) {
+      const next = pseudonymizeInvite(invite, userId, tombstoneUid);
+      if (next) {
+        this.invitesByHash.set(hash, next);
+        recordsPseudonymized += 1;
+      }
+    }
+    for (const [id, ruleset] of this.rulesetsById.entries()) {
+      const next = pseudonymizeRuleset(ruleset, userId, tombstoneUid);
+      if (next) {
+        this.rulesetsById.set(id, next);
+        recordsPseudonymized += 1;
+      }
+    }
+    return { socialRecordsDeleted, recordsPseudonymized };
   }
 
   async getUserProfile(uid: string): Promise<UserProfileRecord | null> {
     const rec = this.userProfiles.get(uid);
-    return rec ? { ...rec, notifications: normalizeNotificationPrefs(rec.notifications) } : null;
+    return rec ? { ...rec } : null;
   }
 
   async upsertUserProfile(profile: UserProfileRecord): Promise<void> {
-    this.userProfiles.set(profile.uid, {
-      ...profile,
-      notifications: { ...profile.notifications },
-    });
+    this.userProfiles.set(profile.uid, { ...profile });
   }
 
   async deleteUserProfile(uid: string): Promise<boolean> {

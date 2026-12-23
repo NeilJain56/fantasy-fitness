@@ -282,7 +282,7 @@ describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", 
     expect(infoText).not.toContain("Delete League");
   });
 
-  it("renders store compliance controls (Delete Account, Muted Managers, Support links)", () => {
+  it("renders store compliance controls (Delete Account, Support links) and no mute list", () => {
     const settingsHtml = renderToStaticMarkup(
       createElement(SettingsView, {
         displayName: "Neil",
@@ -293,14 +293,6 @@ describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", 
         onOpenPrivacyModal: vi.fn(),
         onCheckDataPull: vi.fn(async () => undefined),
         onSignOut: vi.fn(),
-        blockedUsers: [
-          {
-            blockedUid: "uid_spam",
-            displayName: "Noisy Manager",
-            blockedAt: "2026-10-12T00:00:00.000Z",
-          },
-        ],
-        onUnmuteUser: vi.fn(async () => undefined),
         onDeleteAccount: vi.fn(async () => true),
         busy: false,
         isNativeOverride: true,
@@ -308,9 +300,8 @@ describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", 
       }),
     );
     const settingsText = stripTags(settingsHtml);
-    expect(settingsText).toContain("Muted Managers");
-    expect(settingsText).toContain("Noisy Manager");
-    expect(settingsText).toContain("Unmute");
+    expect(settingsText).not.toContain("Muted Managers");
+    expect(settingsText).not.toContain("Unmute");
     expect(settingsText).toContain("Delete Account");
     expect(settingsHtml).toContain("https://playscrimmage.com/support");
     expect(settingsHtml).toContain("https://playscrimmage.com/privacy");
@@ -326,7 +317,6 @@ describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", 
         onOpenPrivacyModal: vi.fn(),
         onCheckDataPull: vi.fn(async () => undefined),
         onSignOut: vi.fn(),
-        blockedUsers: [],
         busy: false,
         isNativeOverride: true,
         platformOverride: "ios",

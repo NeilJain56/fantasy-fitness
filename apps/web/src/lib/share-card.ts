@@ -335,7 +335,7 @@ export async function exportMatchupShareCard(
     }, "image/png");
   });
 
-  const fileName = `fantasy-fitness-week-${payload.weekNumber}.png`;
+  const fileName = `scrimmage-week-${payload.weekNumber}.png`;
   const summaryText = buildShareSummaryText(payload);
 
   if (typeof navigator !== "undefined" && typeof navigator.share === "function") {

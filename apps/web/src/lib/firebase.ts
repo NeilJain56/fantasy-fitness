@@ -8,6 +8,7 @@ import {
   indexedDBLocalPersistence,
   initializeAuth,
   OAuthProvider,
+  revokeAccessToken,
   signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
@@ -157,6 +158,49 @@ export async function signInWithApple(config: PublicFirebaseConfig): Promise<Aut
   });
   const cred = await signInWithCredential(auth, credential);
   return toAuthSession(cred.user);
+}
+
+export type AppleRevocationOutcome = "not-apple" | "revoked" | "cancelled" | "failed";
+
+/** True for the plugin's "user closed the Apple sheet" error (iOS SIGN_IN_CANCELED). */
+export function isAppleSignInCancelled(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const { code, message } = err as { code?: unknown; message?: unknown };
+  return (
+    code === "SIGN_IN_CANCELED" ||
+    (typeof message === "string" && /canceled the sign-in|cancelled the sign-in/i.test(message))
+  );
+}
+
+/**
+ * Before deleting an account that signed in with Apple, revoke the app's Apple tokens, as Apple
+ * requires: ask Apple again for a fresh authorization code (the sheet is shown once more), then
+ * have Firebase revoke it. Only possible in the iOS app; elsewhere it is "not-apple" (nothing to
+ * do here) for non-Apple accounts and "failed" for Apple accounts we cannot re-authorize.
+ * "cancelled" means the person closed the Apple sheet, so deletion should stop.
+ */
+export async function revokeAppleSignInBeforeDeletion(
+  config: PublicFirebaseConfig,
+): Promise<AppleRevocationOutcome> {
+  const auth = getFirebaseAuth(config);
+  const usesApple =
+    auth.currentUser?.providerData.some((p) => p.providerId === "apple.com") ?? false;
+  if (!usesApple) return "not-apple";
+  if (!isNativeApp() || getNativePlatform() !== "ios") return "failed";
+  let authorizationCode: string | undefined;
+  try {
+    const result = await FirebaseAuthentication.signInWithApple({ skipNativeAuth: true });
+    authorizationCode = result.credential?.authorizationCode;
+  } catch (err) {
+    return isAppleSignInCancelled(err) ? "cancelled" : "failed";
+  }
+  if (!authorizationCode) return "failed";
+  try {
+    await revokeAccessToken(auth, authorizationCode);
+    return "revoked";
+  } catch {
+    return "failed";
+  }
 }
 
 export async function signOutGoogle(config: PublicFirebaseConfig): Promise<void> {

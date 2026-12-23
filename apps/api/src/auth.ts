@@ -3,6 +3,12 @@ import { HttpError } from "./http.js";
 import type { AppStore } from "./store.js";
 
 export const INGEST_TOKEN_PREFIX = "ff_sync_";
+/** `ff_sync_` + 32 random bytes in base64url (43 chars), exactly as the token route mints them. */
+const INGEST_TOKEN_FORMAT = /^ff_sync_[A-Za-z0-9_-]{43}$/;
+
+export function isWellFormedIngestToken(token: string): boolean {
+  return INGEST_TOKEN_FORMAT.test(token);
+}
 
 export interface AuthenticatedUser {
   uid: string;
@@ -47,6 +53,10 @@ export async function resolveRequestAuth(params: {
   }
 
   if (token.startsWith(INGEST_TOKEN_PREFIX)) {
+    // Reject junk by shape before touching the database.
+    if (!isWellFormedIngestToken(token)) {
+      throw new HttpError(401, "INVALID_SYNC_TOKEN", "Invalid or revoked personal sync token.");
+    }
     const tokenHash = hashSecretToken(token);
     const record = await params.store.findActiveIngestTokenByHash(tokenHash);
     if (!record) {

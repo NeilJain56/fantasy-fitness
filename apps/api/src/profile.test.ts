@@ -2,6 +2,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AuthVerifier } from "./auth.js";
 import { InMemoryAppStore } from "./memory-store.js";
+import { defaultTeamNameForUid } from "./routes/leagues.js";
 import { createAppServer } from "./server.js";
 
 const TEST_USERS: Record<string, { uid: string; email: string; displayName: string }> = {
@@ -22,7 +23,6 @@ interface ProfileBody {
     teamName: string | null;
     timeZone: string | null;
     dayResetHour: number | null;
-    notifications: { allyReminder: boolean; weeklyResult: boolean; syncProblem: boolean };
     updatedAt: string;
   };
   leaguesUpdated?: number;
@@ -154,7 +154,6 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
         teamName: null,
         timeZone: null,
         dayResetHour: null,
-        notifications: { allyReminder: true, weeklyResult: true, syncProblem: true },
         updatedAt: "",
       },
     });
@@ -199,7 +198,6 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
       teamName: "Alice's Aces",
       timeZone: "America/Chicago",
       dayResetHour: 4,
-      notifications: { allyReminder: true, weeklyResult: true, syncProblem: true },
       updatedAt: "2026-04-04T12:00:00.000Z",
     });
     expect(okBody.leaguesUpdated).toBe(0);
@@ -255,8 +253,10 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
     const unrelatedAfter = await store.getLeagueById(unrelated.leagueId);
     expect(ownedAfter?.memberProfiles["u-alice"]?.displayName).toBe("Ace Squad");
     expect(joinedAfter?.memberProfiles["u-alice"]?.displayName).toBe("Ace Squad");
-    expect(joinedAfter?.memberProfiles["u-bob"]?.displayName).toBe("Bob");
-    expect(joinedAfter?.memberProfiles["u-carol"]?.displayName).toBe("Carol");
+    expect(joinedAfter?.memberProfiles["u-bob"]?.displayName).toBe(defaultTeamNameForUid("u-bob"));
+    expect(joinedAfter?.memberProfiles["u-carol"]?.displayName).toBe(
+      defaultTeamNameForUid("u-carol"),
+    );
     expect(unrelatedAfter?.memberProfiles["u-alice"]).toBeUndefined();
 
     // A teamName-only PATCH never touches timezone prefs, even in a started season
@@ -352,9 +352,11 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
   it("creating or joining a league defaults team name and timezone/day reset from the profile", async () => {
     const { call, createLeague, joinLeague } = await startServer();
 
-    // Without a profile: falls back to auth display name, no prefs
+    // Without a profile: a generated team name (never the Google/Apple name), no prefs
     const plain = await createLeague("tok-carol", { name: "No Profile" });
-    expect(plain.memberProfiles["u-carol"]?.displayName).toBe("Carol");
+    expect(plain.memberProfiles["u-carol"]?.displayName).toBe(defaultTeamNameForUid("u-carol"));
+    expect(defaultTeamNameForUid("u-carol")).toMatch(/^Team \d{4}$/);
+    expect(defaultTeamNameForUid("u-carol")).toBe(defaultTeamNameForUid("u-carol"));
 
     expect(
       (
@@ -419,88 +421,37 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
       dayResetHour: 3,
     });
 
-    // Joiner without a profile keeps auth display name and has no prefs
+    // Joiner without a profile gets the generated team name and has no prefs
     const carolJoin = await joinLeague("tok-alice", "tok-carol", created.leagueId);
-    expect(carolJoin.league.memberProfiles["u-carol"]?.displayName).toBe("Carol");
+    expect(carolJoin.league.memberProfiles["u-carol"]?.displayName).toBe(
+      defaultTeamNameForUid("u-carol"),
+    );
+    expect(JSON.stringify(carolJoin.league)).not.toContain("Carol");
     expect(carolJoin.league.memberPreferences?.["u-carol"]).toBeUndefined();
   });
 
-  it("notifications: default on, partial PATCH keeps other switches and fields, strict validation", async () => {
-    const { call, store, createLeague } = await startServer();
-    const league = await createLeague("tok-alice");
-
+  it("no longer stores notification switches (push notifications are not offered)", async () => {
+    const { call, store } = await startServer();
     const initial = (await (
       await call("tok-alice", "GET", "/api/me/profile")
     ).json()) as ProfileBody;
-    expect(initial.profile.notifications).toEqual({
-      allyReminder: true,
-      weeklyResult: true,
-      syncProblem: true,
-    });
+    expect(initial.profile).not.toHaveProperty("notifications");
 
-    for (const notifications of [
-      null,
-      true,
-      "off",
-      [],
-      {},
-      { allyReminder: "false" },
-      { allyReminder: 0 },
-      { weeklyResult: null },
-      { marketing: true },
-      { allyReminder: false, extra: false },
-    ]) {
-      const res = await call("tok-alice", "PATCH", "/api/me/profile", { notifications });
-      expect(res.status, JSON.stringify(notifications)).toBe(400);
-      await expect(res.json()).resolves.toMatchObject({ code: "INVALID_PAYLOAD" });
-    }
-    expect(await store.getUserProfile("u-alice")).toBeNull();
-
-    // Partial patch: only the given switch changes
-    const off = await call("tok-alice", "PATCH", "/api/me/profile", {
+    // A notifications-only PATCH from an older app build has nothing to update
+    const res = await call("tok-alice", "PATCH", "/api/me/profile", {
       notifications: { weeklyResult: false },
     });
-    expect(off.status).toBe(200);
-    const offBody = (await off.json()) as ProfileBody;
-    expect(offBody.profile.notifications).toEqual({
-      allyReminder: true,
-      weeklyResult: false,
-      syncProblem: true,
-    });
-    // Notification-only saves never touch leagues
-    expect(offBody.leaguesUpdated).toBe(0);
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toMatchObject({ code: "INVALID_PAYLOAD" });
+    expect(await store.getUserProfile("u-alice")).toBeNull();
 
-    // Other fields keep the switches, and the switches keep other fields
-    const named = await call("tok-alice", "PATCH", "/api/me/profile", { teamName: "Night Owls" });
-    expect(named.status).toBe(200);
-    const both = await call("tok-alice", "PATCH", "/api/me/profile", {
-      notifications: { syncProblem: false, allyReminder: false },
-    });
-    expect(both.status).toBe(200);
-    const fetched = (await (
-      await call("tok-alice", "GET", "/api/me/profile")
-    ).json()) as ProfileBody;
-    expect(fetched.profile).toMatchObject({
+    // Alongside real fields it is ignored, never persisted
+    const named = await call("tok-alice", "PATCH", "/api/me/profile", {
       teamName: "Night Owls",
-      notifications: { allyReminder: false, weeklyResult: false, syncProblem: false },
+      notifications: { weeklyResult: false },
     });
-    const stored = await store.getLeagueById(league.leagueId);
-    expect(stored?.memberProfiles["u-alice"]?.displayName).toBe("Night Owls");
-
-    // Profiles stored before notifications existed read back with the defaults
-    await store.upsertUserProfile({
-      uid: "u-bob",
-      teamName: "Legacy",
-      timeZone: null,
-      dayResetHour: null,
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    } as unknown as Parameters<typeof store.upsertUserProfile>[0]);
-    const legacy = (await (await call("tok-bob", "GET", "/api/me/profile")).json()) as ProfileBody;
-    expect(legacy.profile.notifications).toEqual({
-      allyReminder: true,
-      weeklyResult: true,
-      syncProblem: true,
-    });
+    expect(named.status).toBe(200);
+    expect(await store.getUserProfile("u-alice")).not.toHaveProperty("notifications");
   });
 
   it("DELETE /api/me/account removes the stored profile", async () => {
@@ -526,7 +477,6 @@ describe("Account-wide manager profile (/api/me/profile)", () => {
       teamName: null,
       timeZone: null,
       dayResetHour: null,
-      notifications: { allyReminder: true, weeklyResult: true, syncProblem: true },
       updatedAt: "",
     });
     // Other users' profiles are untouched

@@ -586,36 +586,15 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     });
     expect(simIngestRes.status).toBe(200);
 
-    await store.upsertOAuthConnection({
-      connectionId: "u-alice_strava",
+    store.seedLegacyRecord("oauthConnections", "u-alice_strava", {
       userId: "u-alice",
       provider: "strava",
-      externalAthleteId: "ath-a",
-      accessTokenEnc: "v1:enc",
-      refreshTokenEnc: "v1:ref",
-      expiresAtUtc: "2026-04-15T00:00:00.000Z",
-      scopes: ["activity:read_all"],
-      connectedAt: "2026-04-08T00:00:00.000Z",
     });
-    await store.upsertOAuthConnection({
-      connectionId: "u-alice_fitbit",
+    store.seedLegacyRecord("oauthConnections", "u-alice_fitbit", {
       userId: "u-alice",
       provider: "fitbit",
-      externalAthleteId: "fb-a",
-      accessTokenEnc: "v1:enc",
-      refreshTokenEnc: "v1:ref",
-      expiresAtUtc: "2026-04-15T00:00:00.000Z",
-      scopes: ["activity"],
-      connectedAt: "2026-04-08T00:00:00.000Z",
     });
-    await store.createOAuthStateNonce({
-      nonce: "alice-nonce-12345678",
-      userId: "u-alice",
-      provider: "strava",
-      redirectUri: "https://fantasy-fitness.cloud.run/oauth/callback",
-      createdAt: "2026-04-08T00:00:00.000Z",
-      expiresAt: "2026-04-08T00:10:00.000Z",
-    });
+    store.seedLegacyRecord("oauthStateNonces", "alice-nonce-12345678", { userId: "u-alice" });
 
     // Seed full Bob footprint across ALL 5 collections so peer isolation is strictly verified
     const bobTokRes = await fetch(`${baseUrl}/api/tokens/ingest`, {
@@ -641,25 +620,11 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
         ],
       }),
     });
-    await store.upsertOAuthConnection({
-      connectionId: "u-bob_strava",
+    store.seedLegacyRecord("oauthConnections", "u-bob_strava", {
       userId: "u-bob",
       provider: "strava",
-      externalAthleteId: "ath-b",
-      accessTokenEnc: "v1:enc",
-      refreshTokenEnc: "v1:ref",
-      expiresAtUtc: "2026-04-15T00:00:00.000Z",
-      scopes: ["activity:read_all"],
-      connectedAt: "2026-04-08T00:00:00.000Z",
     });
-    await store.createOAuthStateNonce({
-      nonce: "bob-nonce-12345678",
-      userId: "u-bob",
-      provider: "strava",
-      redirectUri: "https://fantasy-fitness.cloud.run/oauth/callback",
-      createdAt: "2026-04-08T00:00:00.000Z",
-      expiresAt: "2026-04-08T00:10:00.000Z",
-    });
+    store.seedLegacyRecord("oauthStateNonces", "bob-nonce-12345678", { userId: "u-bob" });
 
     // In FINAL window (2026-04-14T00:05Z), moving Week 1 hk-w1-run into Week 2 is blocked (409 FINALIZED_WEEK_LOCKED)
     setNow("2026-04-14T00:05:00.000Z");
@@ -715,14 +680,15 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
         snapshotsDeleted: 3,
         workoutsDeleted: 1,
         tokensDeleted: 2,
-        oauthConnectionsDeleted: 2,
-        oauthNoncesDeleted: 1,
+        legacyOAuthRecordsDeleted: 3,
       },
     });
     expect(await store.listUserSnapshots("u-alice")).toHaveLength(0);
     expect(await store.listUserWorkouts("u-alice")).toHaveLength(0);
     expect(await store.listIngestTokens("u-alice")).toHaveLength(0);
-    expect(await store.listOAuthConnections("u-alice")).toHaveLength(0);
+    expect(
+      store.listLegacyRecords("oauthConnections").filter((r) => r.userId === "u-alice"),
+    ).toHaveLength(0);
     expect(
       (
         await fetch(`${baseUrl}/api/ingest/metrics`, {
@@ -737,15 +703,10 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(await store.listUserSnapshots("u-bob")).toHaveLength(1);
     expect(await store.listUserWorkouts("u-bob")).toHaveLength(1);
     expect(await store.listIngestTokens("u-bob")).toHaveLength(1);
-    expect(await store.listOAuthConnections("u-bob")).toHaveLength(1);
     expect(
-      await store.consumeOAuthStateNonce(
-        "bob-nonce-12345678",
-        "u-bob",
-        "strava",
-        "2026-04-08T00:05:00.000Z",
-      ),
-    ).toBe("ok");
+      store.listLegacyRecords("oauthConnections").filter((r) => r.userId === "u-bob"),
+    ).toHaveLength(1);
+    expect(store.listLegacyRecords("oauthStateNonces")).toEqual([{ userId: "u-bob" }]);
   });
 
   it("enforces wearable-only 403 for native sources under JWT, ingests watch provenance under ff_sync_, skips finalized locked dates on rolling sync, and caps/rotates tokens at 10", async () => {
@@ -1031,16 +992,9 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
       workoutCount: 0,
       provenance: "manual",
     });
-    await store.upsertOAuthConnection({
-      connectionId: "u-alice_strava",
+    store.seedLegacyRecord("oauthConnections", "u-alice_strava", {
       userId: "u-alice",
       provider: "strava",
-      externalAthleteId: "ath-a",
-      accessTokenEnc: "v1:enc",
-      refreshTokenEnc: "v1:ref",
-      expiresAtUtc: "2026-04-22T00:00:00.000Z",
-      scopes: ["activity:read_all"],
-      connectedAt: "2026-04-20T00:00:00.000Z",
     });
     const afterLegacy = await fetch(`${baseUrl}/api/me/sync-status`, {
       headers: { authorization: "Bearer tok-alice" },

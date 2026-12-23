@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { buildLeagueCardStats, findMyRank, getLeagueWeekStatus } from "../lib/league-card.js";
 import { fixtureLeague } from "../lib/test-league-fixture.js";
-import type { LeagueRecord, SyncVerificationStatus, UserProfileRecord } from "../lib/types.js";
+import type { LeagueRecord, SyncVerificationStatus } from "../lib/types.js";
 import { LeaguesView, type LeaguesViewProps } from "./LeaguesView.js";
 import {
   buildProblemReportHref,
@@ -110,7 +110,6 @@ function renderSettings(overrides: Partial<SettingsViewProps> = {}): string {
       onOpenPrivacyModal: vi.fn(),
       onCheckDataPull: vi.fn(async () => undefined),
       onSaveProfile: vi.fn(async () => ({ ok: true, lockedLeagueNames: [] })),
-      onSaveNotifications: vi.fn(async () => true),
       onChangeTheme: vi.fn(),
       onSignOut: vi.fn(),
       onDeleteAccount: vi.fn(async () => true),
@@ -226,7 +225,7 @@ describe("Settings: collapsible sections", () => {
   it("shows every section in order; only the first starts open", () => {
     const list = sections(renderSettings());
     expect(list.map((s) => s.title)).toEqual([...SETTINGS_SECTION_TITLES]);
-    expect(list.map((s) => s.open)).toEqual([true, false, false, false, false, false]);
+    expect(list.map((s) => s.open)).toEqual([true, false, false, false, false]);
   });
 
   it("without a profile form (signed out) Watch and data comes first and opens", () => {
@@ -235,7 +234,6 @@ describe("Settings: collapsible sections", () => {
         onSaveProfile: undefined,
         onSignOut: undefined,
         onSignIn: vi.fn(),
-        notificationsVariant: "hidden",
       }),
     );
     expect(list.map((s) => s.title)).toEqual([
@@ -257,58 +255,13 @@ describe("Settings: collapsible sections", () => {
   });
 });
 
-describe("Settings: notifications", () => {
-  const profile: UserProfileRecord = {
-    uid: "u_you",
-    teamName: "Aces",
-    timeZone: null,
-    dayResetHour: null,
-    notifications: { allyReminder: true, weeklyResult: false, syncProblem: true },
-    updatedAt: "",
-  };
-
-  it("app: three switches reflecting the saved profile, plus the delivery note", () => {
-    const html = sectionHtml(
-      renderSettings({ profile, notificationsVariant: "app" }),
-      "Notifications",
-    );
-    const switches = html.match(/<input[^>]*role="switch"[^>]*>/g) ?? [];
-    expect(switches).toHaveLength(3);
-    const text = stripTags(html);
-    expect(text).toContain("Ally pick reminder");
-    expect(text).toContain("Weekly result");
-    expect(text).toContain("Sync problem");
-    expect(text).toContain("Notifications are delivered to the Scrimmage phone app.");
-    expect(switches[0]).toContain('id="notify-allyReminder"');
-    expect(switches[0]).toContain("checked");
-    expect(switches[1]).toContain('id="notify-weeklyResult"');
-    expect(switches[1]).not.toMatch(/\schecked=""/);
-    expect(switches[2]).toContain("checked");
-  });
-
-  it("app: switches default on when the profile has no notifications yet", () => {
-    const html = sectionHtml(
-      renderSettings({ profile: { ...profile, notifications: undefined } }),
-      "Notifications",
-    );
-    const switches = html.match(/<input[^>]*role="switch"[^>]*>/g) ?? [];
-    expect(switches.every((s) => /\schecked=""/.test(s))).toBe(true);
-  });
-
-  it("web viewer: points to the phone app instead of switches", () => {
-    const html = sectionHtml(
-      renderSettings({ notificationsVariant: "web-viewer" }),
-      "Notifications",
-    );
-    expect(stripTags(html)).toContain("Manage notifications in the Scrimmage phone app.");
-    expect(html).not.toContain('role="switch"');
-    expect(html).toContain("mobile-app-callout");
-  });
-
-  it("hidden variant: no Notifications section", () => {
-    const html = renderSettings({ notificationsVariant: "hidden" });
-    expect(sections(html).map((s) => s.title)).not.toContain("Notifications");
-    expect(html).not.toContain('role="switch"');
+describe("Settings: no notification controls", () => {
+  it("shows no Notifications section or switches anywhere (push is not offered)", () => {
+    for (const html of [renderSettings(), renderSettings({ isNativeOverride: true })]) {
+      expect(sections(html).map((s) => s.title)).not.toContain("Notifications");
+      expect(html).not.toContain('role="switch"');
+      expect(stripTags(html).toLowerCase()).not.toContain("notification");
+    }
   });
 });
 
@@ -361,16 +314,7 @@ describe("Settings: appearance and help", () => {
     expect(text).toContain("Privacy & Data Control");
     expect(text).toContain("Delete Account");
     expect(text).not.toContain("Muted Managers");
-    expect(
-      stripTags(
-        sectionHtml(
-          renderSettings({
-            blockedUsers: [{ blockedUid: "x", displayName: "Loud Larry" }] as never,
-          }),
-          "Account",
-        ),
-      ),
-    ).toContain("Muted Managers");
+    expect(text).not.toContain("chat");
   });
 });
 

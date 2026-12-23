@@ -1867,8 +1867,6 @@ table.data-table tbody tr.row-clickable:hover td {
   gap: 4px;
 }
 
-/* Locker Room Chat */
-
 /* 3-Door Gear Sync Hub & Studio Tiles */
 .gear-provider-row {
   display: flex;
@@ -3422,15 +3420,13 @@ table.data-table tbody tr.row-clickable:hover td {
   gap: 10px;
 }
 
-.settings-rows,
-.settings-switch-list {
+.settings-rows {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.settings-rows > li + li,
-.settings-switch-list > li + li {
+.settings-rows > li + li {
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -3470,81 +3466,6 @@ a.settings-row:focus-visible {
 .settings-row-icon {
   flex: 0 0 auto;
   color: var(--ink-muted);
-}
-
-.settings-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 56px;
-  padding: 8px 0;
-  cursor: pointer;
-}
-
-.settings-switch-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.settings-switch-label {
-  font-weight: 700;
-}
-
-.settings-switch-desc {
-  font-size: 0.8rem;
-  color: var(--ink-secondary);
-}
-
-.switch-input {
-  appearance: none;
-  -webkit-appearance: none;
-  position: relative;
-  flex: 0 0 auto;
-  width: 48px;
-  height: 28px;
-  margin: 8px 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--bg-col-header);
-  cursor: pointer;
-  transition:
-    background-color 0.15s,
-    border-color 0.15s;
-}
-
-.switch-input::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--bg-surface);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 0.15s ease;
-}
-
-.switch-input:checked {
-  background: var(--fill-navy);
-  border-color: var(--fill-navy);
-}
-
-.switch-input:checked::after {
-  transform: translateX(20px);
-}
-
-.switch-input:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.switch-input:focus-visible {
-  outline: 2px solid var(--navy);
-  outline-offset: 2px;
 }
 
 .theme-options {

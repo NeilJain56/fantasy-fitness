@@ -87,127 +87,26 @@ describe("store submission compliance APIs", () => {
     expect(assetLinks[0]?.target.sha256_cert_fingerprints).toHaveLength(1);
   });
 
-  it("supports message reporting and mute/block filtering in locker room chat", async () => {
-    const { baseUrl, store } = await startTestServer();
-    await store.upsertDailySnapshot({
-      idempotencyKey: "k_alice",
-      userId: "uid_alice",
-      localDate: "2026-10-12",
-      source: "apple_healthkit",
-      provenance: "watch",
-      steps: 9000,
-      sleepMinutes: 450,
-      zone2Minutes: 20,
-      activeMinutes: 40,
-      workoutCount: 1,
-    });
-    await store.upsertDailySnapshot({
-      idempotencyKey: "k_bob",
-      userId: "uid_bob",
-      localDate: "2026-10-12",
-      source: "health_connect",
-      provenance: "watch",
-      steps: 8000,
-      sleepMinutes: 440,
-      zone2Minutes: 15,
-      activeMinutes: 35,
-      workoutCount: 1,
-    });
-
-    const createRes = await fetch(`${baseUrl}/api/leagues`, {
-      method: "POST",
-      headers: { authorization: "Bearer alice", "content-type": "application/json" },
-      body: JSON.stringify({
-        name: "Moderation League",
-        seasonStartDate: "2026-10-19",
-        timezone: "UTC",
-      }),
-    });
-    expect(createRes.status).toBe(201);
-    const { league } = (await createRes.json()) as { league: { leagueId: string } };
-
-    const invRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/invites`, {
-      method: "POST",
-      headers: { authorization: "Bearer alice", "content-type": "application/json" },
-      body: JSON.stringify({ maxUses: 5 }),
-    });
-    const { inviteCode } = (await invRes.json()) as { inviteCode: string };
-
-    const joinRes = await fetch(`${baseUrl}/api/leagues/join`, {
-      method: "POST",
-      headers: { authorization: "Bearer bob", "content-type": "application/json" },
-      body: JSON.stringify({ inviteCode, displayName: "Bob" }),
-    });
-    expect(joinRes.status).toBe(200);
-
-    const postRes = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
-      method: "POST",
-      headers: { authorization: "Bearer bob", "content-type": "application/json" },
-      body: JSON.stringify({ body: "Friendly trash talk!", weekNumber: 1 }),
-    });
-    expect(postRes.status).toBe(201);
-    const { message } = (await postRes.json()) as { message: { messageId: string } };
-
-    // Cannot report own message
-    const selfReport = await fetch(
-      `${baseUrl}/api/leagues/${league.leagueId}/messages/${message.messageId}/report`,
-      {
-        method: "POST",
-        headers: { authorization: "Bearer bob", "content-type": "application/json" },
-        body: JSON.stringify({ reason: "self" }),
-      },
-    );
-    expect(selfReport.status).toBe(400);
-
-    // Alice can report Bob's message
-    const reportRes = await fetch(
-      `${baseUrl}/api/leagues/${league.leagueId}/messages/${message.messageId}/report`,
-      {
-        method: "POST",
+  it("no longer serves league chat, reporting, or mute/block endpoints", async () => {
+    const { baseUrl } = await startTestServer();
+    const routes: [string, string][] = [
+      ["GET", "/api/leagues/lg_x/messages"],
+      ["POST", "/api/leagues/lg_x/messages"],
+      ["POST", "/api/leagues/lg_x/messages/msg_1/reactions"],
+      ["POST", "/api/leagues/lg_x/messages/msg_1/report"],
+      ["DELETE", "/api/leagues/lg_x/messages/msg_1"],
+      ["GET", "/api/me/blocked-users"],
+      ["POST", "/api/me/blocked-users"],
+      ["DELETE", "/api/me/blocked-users/uid_bob"],
+    ];
+    for (const [method, path] of routes) {
+      const res = await fetch(`${baseUrl}${path}`, {
+        method,
         headers: { authorization: "Bearer alice", "content-type": "application/json" },
-        body: JSON.stringify({ reason: "Spam" }),
-      },
-    );
-    expect(reportRes.status).toBe(200);
-
-    // Cannot block self
-    const selfBlock = await fetch(`${baseUrl}/api/me/blocked-users`, {
-      method: "POST",
-      headers: { authorization: "Bearer alice", "content-type": "application/json" },
-      body: JSON.stringify({ blockedUid: "uid_alice" }),
-    });
-    expect(selfBlock.status).toBe(400);
-
-    // Alice mutes Bob -> Bob's message disappears from Alice's GET messages
-    const blockRes = await fetch(`${baseUrl}/api/me/blocked-users`, {
-      method: "POST",
-      headers: { authorization: "Bearer alice", "content-type": "application/json" },
-      body: JSON.stringify({ blockedUid: "uid_bob", displayName: "Bob" }),
-    });
-    expect(blockRes.status).toBe(200);
-
-    const listAfterBlock = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
-      headers: { authorization: "Bearer alice" },
-    });
-    const listPayload = (await listAfterBlock.json()) as {
-      blockedUids: string[];
-      messages: unknown[];
-    };
-    expect(listPayload.blockedUids).toEqual(["uid_bob"]);
-    expect(listPayload.messages).toHaveLength(0);
-
-    // Unmute Bob -> message reappears
-    const unblockRes = await fetch(`${baseUrl}/api/me/blocked-users/uid_bob`, {
-      method: "DELETE",
-      headers: { authorization: "Bearer alice" },
-    });
-    expect(unblockRes.status).toBe(200);
-
-    const listAfterUnblock = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
-      headers: { authorization: "Bearer alice" },
-    });
-    const restored = (await listAfterUnblock.json()) as { messages: unknown[] };
-    expect(restored.messages).toHaveLength(1);
+        ...(method === "POST" ? { body: JSON.stringify({ body: "hi" }) } : {}),
+      });
+      expect(res.status, `${method} ${path}`).toBe(404);
+    }
   });
 
   it("deletes account, transfers commissioner on active multi-member league, deletes solo league, and deletes Firebase Auth user", async () => {
@@ -256,10 +155,35 @@ describe("store submission compliance APIs", () => {
       body: JSON.stringify({ inviteCode, displayName: "Bob" }),
     });
     expect(joinRes.status).toBe(200);
-    await fetch(`${baseUrl}/api/leagues/${multiLeague.leagueId}/messages`, {
-      method: "POST",
-      headers: { authorization: "Bearer alice", "content-type": "application/json" },
-      body: JSON.stringify({ body: "Bye everyone!", weekNumber: 1 }),
+
+    // Records left by the retired chat and mute/block features
+    store.seedLegacyRecord("leagueMessages", "msg_alice", {
+      leagueId: multiLeague.leagueId,
+      authorUid: "uid_alice",
+      authorName: "Alice",
+    });
+    store.seedLegacyRecord("leagueMessages", "msg_bob", {
+      leagueId: multiLeague.leagueId,
+      authorUid: "uid_bob",
+    });
+    store.seedLegacyRecord("messageReports", "rep_by_alice", {
+      leagueId: multiLeague.leagueId,
+      reporterUid: "uid_alice",
+      authorUid: "uid_bob",
+    });
+    store.seedLegacyRecord("messageReports", "rep_of_alice", {
+      leagueId: multiLeague.leagueId,
+      reporterUid: "uid_bob",
+      authorUid: "uid_alice",
+    });
+    store.seedLegacyRecord("userBlocks", "blk_1", {
+      blockerUid: "uid_bob",
+      blockedUid: "uid_alice",
+      displayName: "Alice",
+    });
+    store.seedLegacyRecord("userBlocks", "blk_2", {
+      blockerUid: "uid_bob",
+      blockedUid: "uid_carol",
     });
 
     // Create solo league for Alice
@@ -291,13 +215,27 @@ describe("store submission compliance APIs", () => {
     expect(delRes.status).toBe(200);
     const delPayload = (await delRes.json()) as {
       ok: boolean;
-      result: { leaguesDeleted: number; leaguesExited: number; messagesDeleted: number };
+      result: {
+        leaguesDeleted: number;
+        leaguesExited: number;
+        accountRecords: { socialRecordsDeleted: number; recordsPseudonymized: number };
+      };
     };
     expect(delPayload.ok).toBe(true);
     expect(delPayload.result.leaguesDeleted).toBe(1);
     expect(delPayload.result.leaguesExited).toBe(1);
-    expect(delPayload.result.messagesDeleted).toBe(1);
+    expect(delPayload.result.accountRecords.socialRecordsDeleted).toBe(4);
+    expect(delPayload.result.accountRecords.recordsPseudonymized).toBeGreaterThan(0);
     expect(deletedUids).toEqual(["uid_alice"]);
+
+    // Every leftover chat, report and block record involving Alice is gone; Bob's own remain
+    expect(store.listLegacyRecords("leagueMessages")).toEqual([
+      { leagueId: multiLeague.leagueId, authorUid: "uid_bob" },
+    ]);
+    expect(store.listLegacyRecords("messageReports")).toEqual([]);
+    expect(store.listLegacyRecords("userBlocks")).toEqual([
+      { blockerUid: "uid_bob", blockedUid: "uid_carol" },
+    ]);
 
     // Solo league is gone
     expect(await store.getLeagueById(soloLeague.leagueId)).toBeNull();
@@ -307,5 +245,18 @@ describe("store submission compliance APIs", () => {
     expect(remaining?.commissionerUid).toBe("uid_bob");
     expect(remaining?.memberUids).toEqual(["uid_bob"]);
     expect(await store.listUserSnapshots("uid_alice")).toHaveLength(0);
+
+    // The season had started, so Alice stays in history, but only as a nameless stand-in
+    expect(JSON.stringify(remaining)).not.toContain("uid_alice");
+    const departed = Object.values(remaining?.departedMembers ?? {});
+    expect(departed).toHaveLength(1);
+    expect(departed[0]?.uid).toMatch(/^deleted-user-[A-Za-z0-9_-]{12}$/);
+    expect(departed[0]?.displayName).toBe("Former Manager");
+    expect(departed[0]).not.toHaveProperty("reason");
+    const invites = await store.listLeagueInvites(multiLeague.leagueId);
+    expect(invites.length).toBeGreaterThan(0);
+    expect(invites.every((inv) => inv.createdByUid !== "uid_alice")).toBe(true);
+    const rulesets = await store.listLeagueRulesets(multiLeague.leagueId);
+    expect(JSON.stringify(rulesets)).not.toContain("uid_alice");
   });
 });

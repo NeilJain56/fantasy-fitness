@@ -12,13 +12,25 @@ import {
 } from "./canonical-hosts.js";
 import { type FirebaseAppConfig, loadFirebaseAppConfig } from "./firebase-config.js";
 import { FirebaseAuthVerifier, FirestoreAppStore } from "./firebase-store.js";
-import { HttpError, sendJson } from "./http.js";
+import { HttpError, readJsonBody, sendJson } from "./http.js";
 import { renderSupportHtml, renderTermsHtml } from "./legal-pages.js";
 import { InMemoryAppStore } from "./memory-store.js";
+import {
+  applyBaseSecurityHeaders,
+  buildWebAppCsp,
+  createRateLimitGuard,
+  DEFAULT_RATE_LIMIT_RULES,
+  hasValidEdgeAuth,
+  LEGAL_PAGE_CSP,
+  MARKETING_CSP,
+  MAX_CLIENT_ERROR_BODY_BYTES,
+  parseClientErrorReport,
+  type RateLimitRule,
+  sendEdgeForbidden,
+} from "./request-guards.js";
 import { handleIngestRoutes } from "./routes/ingest.js";
 import { handleLeagueRoutes } from "./routes/leagues.js";
-import { handleOAuthRoutes, resolveOAuthFeatureFlags } from "./routes/oauth.js";
-import { handleSocialRoutes } from "./routes/social.js";
+import { handleRetiredOAuthRoutes } from "./routes/oauth.js";
 import type { AppStore } from "./store.js";
 
 const STATIC_MIME_TYPES: Record<string, string> = {
@@ -38,20 +50,37 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
+/**
+ * Security headers for an HTML document, given its markup: its Content-Security-Policy and,
+ * when it differs from the base `same-origin`, its Cross-Origin-Opener-Policy.
+ */
+type HtmlCsp = (html: string) => { csp: string; coop?: string };
+
+function htmlSecurityHeaders(content: Buffer, htmlCsp?: HtmlCsp): Record<string, string> {
+  const policy = htmlCsp ? htmlCsp(content.toString("utf8")) : { csp: LEGAL_PAGE_CSP };
+  return {
+    "content-security-policy": policy.csp,
+    ...(policy.coop ? { "cross-origin-opener-policy": policy.coop } : {}),
+  };
+}
+
 function sendStaticFile(
   res: ServerResponse,
   filePath: string,
   method: string,
   cacheControl: string,
+  htmlCsp?: HtmlCsp,
 ): void {
   const content = readFileSync(filePath);
   const contentType =
     STATIC_MIME_TYPES[extname(filePath).toLowerCase()] ?? "application/octet-stream";
+  const isHtml = contentType.startsWith("text/html");
   res.writeHead(200, {
     "content-type": contentType,
     "content-length": String(content.byteLength),
     "cache-control": cacheControl,
     "x-content-type-options": "nosniff",
+    ...(isHtml ? htmlSecurityHeaders(content, htmlCsp) : {}),
   });
   if (method === "HEAD") {
     res.end();
@@ -61,6 +90,8 @@ function sendStaticFile(
 }
 
 interface StaticAssetOptions {
+  /** CSP for HTML documents served from this directory. */
+  htmlCsp?: HtmlCsp | undefined;
   allowSpaFallback?: boolean | undefined;
   allowedCanonicalPrefixes?: readonly string[] | undefined;
   blockedCanonicalPaths?: readonly string[] | undefined;
@@ -169,7 +200,7 @@ function tryServeStaticAsset(
         }
         return true;
       }
-      sendStaticFile(res, realCandidate, method, cacheControl);
+      sendStaticFile(res, realCandidate, method, cacheControl, options.htmlCsp);
       return true;
     }
   }
@@ -196,10 +227,11 @@ function tryServeStaticAsset(
   if (!realIndex.startsWith(realRoot + sep) || !statSync(realIndex).isFile()) {
     return false;
   }
-  sendStaticFile(res, realIndex, method, "no-cache");
+  sendStaticFile(res, realIndex, method, "no-cache", options.htmlCsp);
   return true;
 }
 
+/** Server-rendered pages (privacy, terms, support, front-site fallback): inline styles only. */
 function sendHtmlDocument(
   res: ServerResponse,
   method: string,
@@ -212,6 +244,7 @@ function sendHtmlDocument(
     "content-length": String(body.byteLength),
     "cache-control": cacheControl,
     "x-content-type-options": "nosniff",
+    "content-security-policy": LEGAL_PAGE_CSP,
   });
   if (method === "HEAD") {
     res.end();
@@ -241,7 +274,7 @@ function tryServeMarketingIndexFile(
   if (!realIndex.startsWith(realRoot + sep) || !statSync(realIndex).isFile()) {
     return false;
   }
-  sendStaticFile(res, realIndex, method, "no-cache");
+  sendStaticFile(res, realIndex, method, "no-cache", () => ({ csp: MARKETING_CSP }));
   return true;
 }
 
@@ -254,6 +287,7 @@ function tryServeFaviconFallback(
   if (
     tryServeStaticAsset(res, method, "/favicon.svg", marketingStaticDir, {
       allowSpaFallback: false,
+      htmlCsp: () => ({ csp: MARKETING_CSP }),
     })
   ) {
     return;
@@ -314,6 +348,8 @@ export interface AppServerOptions {
   marketingStaticDir?: string | null | undefined;
   now?: (() => Date) | undefined;
   env?: NodeJS.ProcessEnv | undefined;
+  /** Per-IP abuse limits; `false` turns them off (tests that replay many requests). */
+  rateLimits?: readonly RateLimitRule[] | false | undefined;
 }
 
 function sanitizeOptionalHttpsUrl(
@@ -338,11 +374,6 @@ function sanitizeOptionalHttpsUrl(
   }
 }
 
-/**
- * Default (prod) canonical hosts. At runtime the server derives its hosts from
- * the `CANONICAL_SITE_DOMAIN` env var via resolveCanonicalHosts(); these are the
- * values used when that var is unset or invalid.
- */
 /**
  * Writes one structured line for a request that failed with a server error, so
  * Cloud Logging shows the cause next to the 500. Logs the path only (no query
@@ -378,9 +409,15 @@ export const CANONICAL_APP_HOST = DEFAULT_CANONICAL_HOSTS.app;
 export const CANONICAL_API_HOST = DEFAULT_CANONICAL_HOSTS.api;
 export { resolveCanonicalHosts };
 
-const BASE_NATIVE_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
-const LEGACY_HTTPS_ORIGINS = ["https://fantasy-fitness.cloud.run"];
-const DEV_VITE_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+/** WebView origins of the iOS (capacitor://localhost) and Android (https://localhost) shells. */
+const NATIVE_SHELL_ORIGINS = ["capacitor://localhost", "https://localhost"];
+/** Local development only (never on Cloud Run). */
+const DEV_ONLY_ORIGINS = [
+  "http://localhost",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "https://fantasy-fitness.cloud.run",
+];
 const VALID_HOST_HEADER_REGEX = /^[a-z0-9.-]+(?::\d+)?$/i;
 
 export function resolveRequestHost(req: IncomingMessage): string {
@@ -421,15 +458,10 @@ function normalizeAllowedOrigin(raw: string, allowHttp: boolean): string | null 
 }
 
 function buildAllowedCorsOrigins(env: NodeJS.ProcessEnv, hosts: CanonicalHosts): Set<string> {
-  const allowed = new Set<string>([
-    ...BASE_NATIVE_ORIGINS,
-    hosts.siteOrigin,
-    hosts.appOrigin,
-    ...LEGACY_HTTPS_ORIGINS,
-  ]);
+  const allowed = new Set<string>([...NATIVE_SHELL_ORIGINS, hosts.siteOrigin, hosts.appOrigin]);
   const allowHttp = !env.K_SERVICE;
   if (allowHttp) {
-    for (const devOrigin of DEV_VITE_ORIGINS) {
+    for (const devOrigin of DEV_ONLY_ORIGINS) {
       allowed.add(devOrigin);
     }
   }
@@ -520,7 +552,7 @@ function renderPrivacyHtml(hosts: CanonicalHosts): string {
       <h2>What We Collect</h2>
       <ul>
         <li><strong>Account details:</strong> the email address and name your Apple or Google sign-in shares with us, and a sign-in identifier.</li>
-        <li><strong>Profile and league details:</strong> your team name, time zone, notification preferences, the leagues you create or join, invite codes, weekly Ally picks, and people you block.</li>
+        <li><strong>Profile and league details:</strong> your team name, time zone, the leagues you create or join, invite codes, and weekly Ally picks.</li>
         <li><strong>Health and fitness data</strong>, read only with your permission from Apple Health or Health Connect:
           <ul>
             <li>Daily step counts. Steps you type in by hand are left out of scoring.</li>
@@ -532,7 +564,7 @@ function renderPrivacyHtml(hosts: CanonicalHosts): string {
           </ul>
         </li>
         <li><strong>A personal sync token</strong> for your phone. We store only a scrambled (hashed) copy on our servers; your phone keeps it in its secure storage (Keychain or Android Keystore).</li>
-        <li><strong>Basic technical logs</strong> (request time, address requested, error details) kept for up to 30 days to keep the service running and secure.</li>
+        <li><strong>Basic technical logs</strong> (request time, address requested, error details, and app crash reports that contain no account details) kept for up to 30 days to keep the service running and secure.</li>
       </ul>
       <p>We never ask for permission to write to Apple Health or Health Connect, and we don't use advertising identifiers, ad networks, or third-party analytics or tracking tools.</p>
 
@@ -556,7 +588,7 @@ function renderPrivacyHtml(hosts: CanonicalHosts): string {
       <p>We may disclose information if the law requires it, to protect people's safety, or as part of a merger or sale of the business, in which case this policy would continue to apply to your data.</p>
 
       <h2>How Long We Keep It</h2>
-      <p>We keep your data while your account is open. When you delete your health data or your account, we remove it from our live systems right away; copies in encrypted backups expire within 30 days.</p>
+      <p>We keep your data while your account is open. When you delete your health data or your account, we remove it from our live systems right away; copies in encrypted backups expire within 30 days. If you were in a league that keeps going after you leave, its past weekly results stay so the season still adds up, but they are relabeled &ldquo;Former Manager&rdquo; and no longer linked to you.</p>
 
       <h2>Your Choices and Rights</h2>
       <ul>
@@ -618,10 +650,26 @@ export function createAppServer(options: AppServerOptions = {}): Server {
   const termsHtml = renderTermsHtml(canonicalHosts);
   const supportHtml = renderSupportHtml(canonicalHosts);
   const frontsiteFallbackHtml = renderFrontsiteFallbackHtml(canonicalHosts);
+  // The Firebase JS SDK's Google sign-in popup needs to talk back to this window.
+  const webAppCsp: HtmlCsp = (html) => ({
+    csp: buildWebAppCsp({ html, authDomain: firebaseConfig.publicConfig?.authDomain }),
+    coop: "same-origin-allow-popups",
+  });
+  const edgeSharedSecret = serverEnv.EDGE_SHARED_SECRET?.trim() || null;
+  const checkRateLimit =
+    options.rateLimits === false
+      ? null
+      : createRateLimitGuard(options.rateLimits ?? DEFAULT_RATE_LIMIT_RULES);
+  const storeKind = store instanceof InMemoryAppStore ? "memory" : "firestore";
 
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
       const method = req.method ?? "GET";
+      applyBaseSecurityHeaders(res);
+      if (edgeSharedSecret !== null && !hasValidEdgeAuth(req, edgeSharedSecret)) {
+        sendEdgeForbidden(res);
+        return;
+      }
       const rawOrigin = req.headers.origin;
       const originHeader = typeof rawOrigin === "string" ? rawOrigin : undefined;
       const allowedOrigin =
@@ -659,6 +707,16 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       }
       const pathname = parsedUrl.pathname;
       const requestHost = resolveRequestHost(req);
+
+      const retryAfterSeconds = checkRateLimit?.(req, method, pathname, Date.now()) ?? 0;
+      if (retryAfterSeconds > 0) {
+        res.setHeader("retry-after", String(retryAfterSeconds));
+        sendJson(res, 429, {
+          error: "Too many requests. Try again in a moment.",
+          code: "RATE_LIMITED",
+        });
+        return;
+      }
 
       if (
         requestHost === canonicalHosts.www &&
@@ -741,7 +799,28 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           ok: true,
           service: "fantasy-fitness-api",
           rulesetVersion: DEFAULT_SCORING_RULESET.version,
+          store: storeKind,
         });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/client-errors") {
+        const report = parseClientErrorReport(
+          await readJsonBody(req, { maxBytes: MAX_CLIENT_ERROR_BODY_BYTES }),
+        );
+        if (!report) {
+          throw new HttpError(400, "INVALID_PAYLOAD", "message is required.");
+        }
+        // Structured, size-limited and redacted (see parseClientErrorReport); no user id or IP.
+        console.warn(
+          JSON.stringify({
+            severity: "WARNING",
+            message: `client error (${report.source}): ${report.message}`,
+            clientError: report,
+          }),
+        );
+        res.writeHead(204, { "cache-control": "no-store" });
+        res.end();
         return;
       }
 
@@ -758,7 +837,6 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           features: {
             appleWatchShortcuts: false,
             appleShortcutUrl: null,
-            oauth: resolveOAuthFeatureFlags(serverEnv),
             mockWatch: serverEnv.ENABLE_MOCK_WATCH === "true",
             mobileApps: {
               iosAppUrl: sanitizeOptionalHttpsUrl(serverEnv.PUBLIC_IOS_APP_URL),
@@ -779,15 +857,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
-      const oauthHandled = await handleOAuthRoutes(req, res, parsedUrl, {
-        store,
-        authVerifier: options.authVerifier,
-        now,
-        env: serverEnv,
-      });
-      if (oauthHandled) {
-        return;
-      }
+      handleRetiredOAuthRoutes(req, parsedUrl);
 
       const leagueHandled = await handleLeagueRoutes(req, res, parsedUrl, {
         store,
@@ -795,15 +865,6 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         now,
       });
       if (leagueHandled) {
-        return;
-      }
-
-      const socialHandled = await handleSocialRoutes(req, res, parsedUrl, {
-        store,
-        authVerifier: options.authVerifier,
-        now,
-      });
-      if (socialHandled) {
         return;
       }
 
@@ -887,6 +948,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           tryServeStaticAsset(res, method, pathname, marketingStaticDir, {
             allowSpaFallback: false,
             blockedCanonicalPaths: ["/index.html"],
+            htmlCsp: () => ({ csp: MARKETING_CSP }),
           })
         ) {
           return;
@@ -895,6 +957,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           tryServeStaticAsset(res, method, pathname, staticDir, {
             allowSpaFallback: false,
             blockedCanonicalPaths: ["/index.html"],
+            htmlCsp: webAppCsp,
           })
         ) {
           return;
@@ -916,7 +979,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         return;
       }
 
-      if (tryServeStaticAsset(res, method, pathname, staticDir)) {
+      if (tryServeStaticAsset(res, method, pathname, staticDir, { htmlCsp: webAppCsp })) {
         return;
       }
 
@@ -948,18 +1011,56 @@ const isEntrypoint =
   typeof process.argv[1] === "string" &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
+/**
+ * Store and auth for a real process. On Cloud Run (K_SERVICE set) Firebase must be configured:
+ * silently falling back to the in-memory store would serve an empty app and lose every write.
+ * Revocation checks (deleted, disabled, signed-out accounts) are on by default there.
+ */
+export function resolveRuntimeBackends(
+  env: NodeJS.ProcessEnv,
+  firebaseConfig: FirebaseAppConfig,
+): { store: AppStore; authVerifier: AuthVerifier | undefined } {
+  const onCloudRun = Boolean(env.K_SERVICE);
+  if (!firebaseConfig.enabled) {
+    if (onCloudRun) {
+      throw new Error(
+        "Firebase is not configured (set FIREBASE_PROJECT_ID). Refusing to start on Cloud Run with the in-memory store.",
+      );
+    }
+    return { store: new InMemoryAppStore(), authVerifier: undefined };
+  }
+  return {
+    store: new FirestoreAppStore(firebaseConfig),
+    authVerifier: new FirebaseAuthVerifier({
+      projectId: firebaseConfig.projectId,
+      checkRevoked: shouldCheckRevokedTokens(env),
+    }),
+  };
+}
+
+/** On by default on Cloud Run; FIREBASE_CHECK_REVOKED=true/false overrides either way. */
+export function shouldCheckRevokedTokens(env: NodeJS.ProcessEnv): boolean {
+  if (env.FIREBASE_CHECK_REVOKED === "true") return true;
+  if (env.FIREBASE_CHECK_REVOKED === "false") return false;
+  return Boolean(env.K_SERVICE);
+}
+
 if (isEntrypoint) {
   const { host, port } = resolveServerListenConfig(process.env);
   const firebaseConfig = loadFirebaseAppConfig(process.cwd(), process.env);
-  const store: AppStore = firebaseConfig.enabled
-    ? new FirestoreAppStore(firebaseConfig)
-    : new InMemoryAppStore();
-  const authVerifier: AuthVerifier | undefined = firebaseConfig.enabled
-    ? new FirebaseAuthVerifier({
-        projectId: firebaseConfig.projectId,
-        checkRevoked: process.env.FIREBASE_CHECK_REVOKED === "true",
-      })
-    : undefined;
+  let backends: ReturnType<typeof resolveRuntimeBackends>;
+  try {
+    backends = resolveRuntimeBackends(process.env, firebaseConfig);
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        severity: "CRITICAL",
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    process.exit(1);
+  }
+  const { store, authVerifier } = backends;
   const staticDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
   const marketingStaticDir = resolve(
     dirname(fileURLToPath(import.meta.url)),

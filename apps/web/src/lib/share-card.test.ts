@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   buildMatchupSharePayload,
@@ -161,5 +162,13 @@ describe("matchup 9:16 share card payload and summary", () => {
     });
     expect(buildShareSummaryText(tiedPayload)).toContain("All squared up");
     expect(SHARE_CARD_FOOTER_TEXT).toBe("playscrimmage.com · Weekly Wearable Fitness League");
+  });
+});
+
+describe("share card file", () => {
+  it("names the downloaded image after Scrimmage, not the old brand", () => {
+    const source = readFileSync(new URL("./share-card.ts", import.meta.url), "utf8");
+    expect(source).toContain("`scrimmage-week-");
+    expect(source).not.toContain("fantasy-fitness-week");
   });
 });

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AuthVerifier } from "./auth.js";
 import { loadFirebaseAppConfig } from "./firebase-config.js";
 import { InMemoryAppStore } from "./memory-store.js";
+import { defaultTeamNameForUid } from "./routes/leagues.js";
 import { createAppServer } from "./server.js";
 
 const TEST_USERS: Record<string, { uid: string; email: string; displayName: string }> = {
@@ -88,6 +89,8 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       store,
       authVerifier: fakeAuthVerifier,
       now: () => currentNow,
+      // League logic replays many joins/previews from one address; limits are covered in server.test.
+      rateLimits: false,
     });
     servers.push(server);
     await new Promise<void>((resolveListen) => {
@@ -931,7 +934,6 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       features: {
         appleWatchShortcuts: false,
         appleShortcutUrl: null,
-        oauth: { strava: false, fitbit: false },
         mockWatch: false,
         mobileApps: { iosAppUrl: null, androidAppUrl: null },
       },
@@ -955,7 +957,6 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       features: {
         appleWatchShortcuts: false,
         appleShortcutUrl: null,
-        oauth: { strava: false, fitbit: false },
         mockWatch: false,
         mobileApps: { iosAppUrl: null, androidAppUrl: null },
       },
@@ -1146,7 +1147,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       valid: true,
       status: "VALID",
       leagueName: "Spring Classic",
-      commissionerName: "Alice",
+      commissionerName: defaultTeamNameForUid("u-alice"),
       memberCount: 1,
       maxMembers: 12,
       seasonStartDate: "2026-04-13",
@@ -2561,7 +2562,7 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     expect(aliceW2Side?.allyFlex.targetUserId).not.toBe("u-alice");
   });
 
-  it("supports mid-season commissioner drop preserving past box scores/standings and private Locker Room chat & reactions", async () => {
+  it("supports mid-season commissioner drop preserving past box scores/standings, then scrubs the departed account on deletion", async () => {
     const { baseUrl, setNow, ingestWatch } = await startLeagueServer("2026-04-04T12:00:00.000Z");
 
     const createRes = await fetch(`${baseUrl}/api/leagues`, {
@@ -2578,13 +2579,6 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     });
     expect(createRes.status).toBe(201);
     const { league } = (await createRes.json()) as { league: { leagueId: string } };
-    const otherLeague = (await (
-      await fetch(`${baseUrl}/api/leagues`, {
-        method: "POST",
-        headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
-        body: JSON.stringify({ name: "Eve Cross League", timezone: "UTC" }),
-      })
-    ).json()) as { league: { leagueId: string } };
 
     const inv = (await (
       await fetch(`${baseUrl}/api/leagues/${league.leagueId}/invites`, {
@@ -2600,22 +2594,6 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
         body: JSON.stringify({ inviteCode: inv.inviteCode }),
       });
     }
-
-    // Mint personal sync token to confirm social routes reject sync tokens (403 FORBIDDEN_TOKEN_SCOPE)
-    const tokRes = (await (
-      await fetch(`${baseUrl}/api/tokens/ingest`, {
-        method: "POST",
-        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-        body: JSON.stringify({ label: "Scope Guard" }),
-      })
-    ).json()) as { token: string };
-    expect(
-      (
-        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
-          headers: { authorization: `Bearer ${tokRes.token}` },
-        })
-      ).status,
-    ).toBe(403);
 
     // Pre-season Week 1: a manager NOT facing Bob saves a Week 1 Ally Flex category (the ally is drawn)
     const w1View = (await (
@@ -2643,148 +2621,10 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     });
     expect(preAllyRes.status).toBe(200);
 
-    // Week 1 ingest & social chat
+    // Week 1 ingest
     setNow("2026-04-08T12:00:00.000Z");
     await ingestWatch("tok-bob", { localDate: "2026-04-07", steps: 10000 });
     await ingestWatch("tok-alice", { localDate: "2026-04-07", steps: 8000 });
-
-    // Validation & IDOR guards on Locker Room Chat
-    expect(
-      (
-        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
-          method: "POST",
-          headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
-          body: JSON.stringify({ body: "Crasher" }),
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
-          method: "POST",
-          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-          body: JSON.stringify({ body: "x".repeat(281) }),
-        })
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
-          method: "POST",
-          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-          body: JSON.stringify({ body: "bad\u0000msg" }),
-        })
-      ).status,
-    ).toBe(400);
-
-    const postDave = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-dave", "content-type": "application/json" },
-      body: JSON.stringify({ body: "Week 1 push!", weekNumber: 1 }),
-    });
-    expect(postDave.status).toBe(201);
-    const { message: daveMsg } = (await postDave.json()) as {
-      message: { messageId: string; reactions: Record<string, string[]> };
-    };
-
-    const postCarol = await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
-      method: "POST",
-      headers: { authorization: "Bearer tok-carol", "content-type": "application/json" },
-      body: JSON.stringify({ body: "Lets go team", weekNumber: 1 }),
-    });
-    const { message: carolMsg } = (await postCarol.json()) as {
-      message: { messageId: string };
-    };
-
-    // Reaction validation, non-member 403, cross-league 404 IDOR, and toggle on -> toggle off
-    expect(
-      (
-        await fetch(
-          `${baseUrl}/api/leagues/${league.leagueId}/messages/${daveMsg.messageId}/reactions`,
-          {
-            method: "POST",
-            headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
-            body: JSON.stringify({ emoji: "🔥" }),
-          },
-        )
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await fetch(
-          `${baseUrl}/api/leagues/${otherLeague.league.leagueId}/messages/${daveMsg.messageId}/reactions`,
-          {
-            method: "POST",
-            headers: { authorization: "Bearer tok-eve", "content-type": "application/json" },
-            body: JSON.stringify({ emoji: "🔥" }),
-          },
-        )
-      ).status,
-    ).toBe(404);
-    expect(
-      (
-        await fetch(
-          `${baseUrl}/api/leagues/${league.leagueId}/messages/${daveMsg.messageId}/reactions`,
-          {
-            method: "POST",
-            headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-            body: JSON.stringify({ emoji: "🤡" }),
-          },
-        )
-      ).status,
-    ).toBe(400);
-    const reactOn = (await (
-      await fetch(
-        `${baseUrl}/api/leagues/${league.leagueId}/messages/${daveMsg.messageId}/reactions`,
-        {
-          method: "POST",
-          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-          body: JSON.stringify({ emoji: "🔥" }),
-        },
-      )
-    ).json()) as { message: { reactions: Record<string, string[]> } };
-    expect(reactOn.message.reactions["🔥"]).toEqual(["u-alice"]);
-
-    const reactOff = (await (
-      await fetch(
-        `${baseUrl}/api/leagues/${league.leagueId}/messages/${daveMsg.messageId}/reactions`,
-        {
-          method: "POST",
-          headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
-          body: JSON.stringify({ emoji: "🔥" }),
-        },
-      )
-    ).json()) as { message: { reactions: Record<string, string[]> } };
-    expect(reactOff.message.reactions["🔥"]).toBeUndefined();
-
-    // Non-author non-commissioner Dave cannot delete Carol's message (403); cross-league delete -> 404; commissioner Alice can delete
-    expect(
-      (
-        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages/${carolMsg.messageId}`, {
-          method: "DELETE",
-          headers: { authorization: "Bearer tok-dave" },
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await fetch(
-          `${baseUrl}/api/leagues/${otherLeague.league.leagueId}/messages/${daveMsg.messageId}`,
-          {
-            method: "DELETE",
-            headers: { authorization: "Bearer tok-eve" },
-          },
-        )
-      ).status,
-    ).toBe(404);
-    expect(
-      (
-        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages/${carolMsg.messageId}`, {
-          method: "DELETE",
-          headers: { authorization: "Bearer tok-alice" },
-        })
-      ).status,
-    ).toBe(200);
 
     // Advance into Week 2 (Week 1 finalized) and test mid-season drop of Bob
     setNow("2026-04-14T12:00:00.000Z");
@@ -2830,7 +2670,9 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
     };
     expect(dropped.fromWeekNumber).toBe(2);
     expect(dropped.league.memberUids).not.toContain("u-bob");
-    expect(dropped.league.departedMembers["u-bob"]?.displayName).toBe("Bob");
+    expect(dropped.league.departedMembers["u-bob"]?.displayName).toBe(
+      defaultTeamNameForUid("u-bob"),
+    );
 
     // Week 1 preserves Bob; Week 2 replaces Bob with LEAGUE_MEDIAN on awayUserId
     expect(
@@ -2848,10 +2690,10 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       ),
     ).toBe(false);
 
-    // Bob immediately loses ACL access to league & chat
+    // Bob immediately loses access to the league
     expect(
       (
-        await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages`, {
+        await fetch(`${baseUrl}/api/leagues/${league.leagueId}`, {
           headers: { authorization: "Bearer tok-bob" },
         })
       ).status,
@@ -2934,13 +2776,41 @@ describe("Private Leagues, Invites, Immutable Rulesets, Ally Flex & Privacy API"
       w2PostDrop.matchups.some((m) => m.home.userId === "u-bob" || m.away.userId === "u-bob"),
     ).toBe(false);
 
-    // Carol can view filtered message history cleanly
-    const msgList = (await (
-      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/messages?week=1&limit=10`, {
+    // Bob later deletes his account: Week 1 history still renders for everyone else, under a
+    // stand-in id and a generic name instead of Bob's uid and team name.
+    const deleteBob = await fetch(`${baseUrl}/api/me/account`, {
+      method: "DELETE",
+      headers: { authorization: "Bearer tok-bob", "content-type": "application/json" },
+      body: JSON.stringify({ confirm: "DELETE_MY_ACCOUNT" }),
+    });
+    expect(deleteBob.status).toBe(200);
+    const w1AfterDelete = (await (
+      await fetch(`${baseUrl}/api/leagues/${league.leagueId}/weeks/1/matchups`, {
         headers: { authorization: "Bearer tok-carol" },
       })
-    ).json()) as { messages: { messageId: string; body: string }[] };
-    expect(msgList.messages.map((m) => m.messageId)).toEqual([daveMsg.messageId]);
+    ).json()) as {
+      memberProfiles: Record<string, { displayName: string }>;
+      matchups: { home: { userId: string }; away: { userId: string } }[];
+    };
+    const w1AfterDeleteJson = JSON.stringify(w1AfterDelete);
+    expect(w1AfterDeleteJson).not.toContain("u-bob");
+    expect(w1AfterDeleteJson).not.toContain(defaultTeamNameForUid("u-bob"));
+    expect(w1AfterDelete.matchups).toHaveLength(2);
+    const tombstoneId = w1AfterDelete.matchups
+      .flatMap((m) => [m.home.userId, m.away.userId])
+      .find((id) => id.startsWith("deleted-user-"));
+    expect(tombstoneId).toBeDefined();
+    expect(w1AfterDelete.memberProfiles[tombstoneId as string]?.displayName).toBe(
+      "Former Manager (Departed)",
+    );
+    const standingsAfterDelete = await fetch(
+      `${baseUrl}/api/leagues/${league.leagueId}/standings`,
+      {
+        headers: { authorization: "Bearer tok-alice" },
+      },
+    );
+    expect(standingsAfterDelete.status).toBe(200);
+    expect(JSON.stringify(await standingsAfterDelete.json())).not.toContain("u-bob");
   });
 
   it("preserves Week 3 playoff bracket and scores when dropping a finalist mid-playoffs effective Week 4", async () => {

@@ -93,15 +93,6 @@ export async function disableBackgroundHealthSync(): Promise<void> {
   }
 }
 
-export async function getBackgroundHealthSyncStatus(): Promise<BackgroundHealthSyncStatus | null> {
-  if (!isNativeApp()) return null;
-  try {
-    return await backgroundHealthSync().status();
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Daily step totals read natively: days start at `startDate`'s local time (the league's reset
  * hour) and steps typed in by hand are left out. Returns null when the native method is missing
