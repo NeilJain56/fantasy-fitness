@@ -24,8 +24,12 @@ public class BackgroundHealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("apiBaseUrl, token and a valid timeZone are required")
             return
         }
+        guard let apiOrigin = BackgroundHealthSync.allowedApiOrigin(apiBaseUrl) else {
+            call.reject("apiBaseUrl is not an allowed Scrimmage API origin")
+            return
+        }
         let config = BackgroundHealthSync.Config(
-            apiBaseUrl: apiBaseUrl,
+            apiBaseUrl: apiOrigin,
             timeZone: timeZone,
             dayResetHour: call.getInt("dayResetHour") ?? 0
         )

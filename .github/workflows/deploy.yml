@@ -1,0 +1,211 @@
+name: Deploy Backend
+
+# Builds once, deploys the API service (which also serves the web app and marketing site) to
+# staging, smoke-tests it, then deploys the same artifact to production after approval.
+#
+# Required configuration:
+#   Repository variables:
+#     GCP_WIF_PROVIDER  projects/302489519032/locations/global/workloadIdentityPools/github/providers/github
+#     GCP_DEPLOY_SA     github-deploy@dynamic-arcade-d5zxv.iam.gserviceaccount.com
+#   Environment:
+#     production        add required reviewers; gates the production job
+#   GCP (project dynamic-arcade-d5zxv): the Workload Identity pool/provider above trusting this
+#   repository, and the service account with roles/run.developer, roles/iam.serviceAccountUser on
+#   the Cloud Run runtime service account, and roles/storage.admin (or equivalent) on the
+#   run-sources bucket used by `gcloud run deploy --source`.
+#
+# Existing Cloud Run service configuration (env vars, runtime service account, scaling) is kept;
+# this workflow only ships new code.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag or SHA) to deploy
+        required: true
+        default: main
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT: dynamic-arcade-d5zxv
+  GCP_REGION: us-east1
+
+jobs:
+  staging:
+    name: Build and deploy staging
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      main_js: ${{ steps.artifact.outputs.main_js }}
+      sha: ${{ steps.artifact.outputs.sha }}
+    steps:
+      - name: Check required configuration
+        env:
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+        run: |
+          missing=()
+          [[ -n "$GCP_WIF_PROVIDER" ]] || missing+=("variable GCP_WIF_PROVIDER")
+          [[ -n "$GCP_DEPLOY_SA" ]] || missing+=("variable GCP_DEPLOY_SA")
+          if (( ${#missing[@]} )); then
+            printf '::error::Missing repository configuration: %s\n' "${missing[@]}"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build
+        run: bun run build
+
+      - name: Stage the deploy directory
+        run: scripts/build-deploy-dir.sh .deploy
+
+      - name: Start the server from the deploy directory and check it locally
+        working-directory: .deploy
+        run: |
+          PORT=18080 node apps/api/dist/server.js > "$RUNNER_TEMP/server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            curl --silent --fail --output /dev/null http://127.0.0.1:18080/api/health && break
+            sleep 1
+          done
+          health=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/api/health)
+          profile=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/api/me/profile)
+          cat "$RUNNER_TEMP/server.log"
+          if [[ "$health" != "200" || "$profile" != "401" ]]; then
+            echo "::error::Local check failed: /api/health=$health (want 200), /api/me/profile=$profile (want 401)"
+            exit 1
+          fi
+          echo "Local check passed: /api/health=200, /api/me/profile=401"
+
+      - name: Package the deploy artifact
+        id: artifact
+        run: |
+          main_js=$(find .deploy/apps/web/dist/assets -maxdepth 1 -name 'main-*.js' -printf '%f\n')
+          if [[ $(wc -l <<< "$main_js") -ne 1 || -z "$main_js" ]]; then
+            echo "::error::Expected exactly one assets/main-*.js, found: '$main_js'"
+            exit 1
+          fi
+          echo "main_js=$main_js" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          tar -czf deploy.tgz -C .deploy .
+
+      - name: Upload the deploy artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-deploy
+          path: deploy.tgz
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          install_components: beta
+
+      - name: Deploy fantasy-fitness-staging
+        run: |
+          gcloud beta run deploy fantasy-fitness-staging \
+            --source .deploy --no-build --base-image nodejs26 \
+            --region "$GCP_REGION" --project "$GCP_PROJECT" --quiet
+
+      - name: Smoke-check staging
+        env:
+          MAIN_JS: ${{ steps.artifact.outputs.main_js }}
+        run: |
+          scripts/smoke-check.sh "$MAIN_JS" \
+            https://fantasyfitness.club https://app.fantasyfitness.club https://api.fantasyfitness.club
+
+  production:
+    name: Deploy production
+    needs: staging
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout the deployed commit (scripts only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.staging.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Download the deploy artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-deploy
+
+      - name: Unpack the deploy artifact
+        env:
+          MAIN_JS: ${{ needs.staging.outputs.main_js }}
+        run: |
+          mkdir .deploy
+          tar -xzf deploy.tgz -C .deploy
+          test -f ".deploy/apps/web/dist/assets/$MAIN_JS"
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          install_components: beta
+
+      - name: Deploy fantasy-fitness
+        run: |
+          gcloud beta run deploy fantasy-fitness \
+            --source .deploy --no-build --base-image nodejs26 \
+            --region "$GCP_REGION" --project "$GCP_PROJECT" --quiet
+
+      - name: Smoke-check production
+        env:
+          MAIN_JS: ${{ needs.staging.outputs.main_js }}
+        run: |
+          scripts/smoke-check.sh "$MAIN_JS" \
+            https://playscrimmage.com https://app.playscrimmage.com https://api.playscrimmage.com
+
+      - name: Roll back hint on failure
+        if: failure()
+        run: |
+          echo "::warning::Production smoke checks failed. Roll back with:"
+          echo "gcloud run revisions list --service fantasy-fitness --region $GCP_REGION --project $GCP_PROJECT"
+          echo "gcloud run services update-traffic fantasy-fitness --to-revisions <previous-revision>=100 --region $GCP_REGION --project $GCP_PROJECT"

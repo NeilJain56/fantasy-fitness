@@ -474,5 +474,10 @@ describe("apps/marketing packaging & isolation audit", () => {
     expect(rootIgnore).toContain("apps/marketing/*");
     expect(rootIgnore).toContain("!apps/marketing/dist");
     expect(rootIgnore).toContain("apps/marketing/dist/**/*.map");
+    // firebase-admin needs @opentelemetry/api at runtime; only the browser OTel packages are dropped.
+    expect(rootIgnore).toContain("node_modules/@opentelemetry/*");
+    expect(rootIgnore).toContain("!node_modules/@opentelemetry/api/");
+    expect(rootIgnore).not.toContain("node_modules/@google-cloud/");
+    expect(rootIgnore).not.toContain("node_modules/firebase-admin/");
   });
 });

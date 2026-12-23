@@ -45,8 +45,20 @@ const server = createAppServer({
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
+type Side = {
+  userId: string;
+  totalPoints: number;
+  isLeagueMedian?: boolean;
+  irPassApplied?: boolean;
+  allyFlex?: { valid: boolean; targetUserId: string; metricCategory: string; points: number };
+};
+type Matchup = { home: Side; away: Side; status: string };
+
+// biome-ignore lint/suspicious/noExplicitAny: ad-hoc reads of the API's JSON in a dev-only script
 async function get(path: string): Promise<any> {
-  const res = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${LOCAL_TOKEN}` } });
+  const res = await fetch(`${base}${path}`, {
+    headers: { authorization: `Bearer ${LOCAL_TOKEN}` },
+  });
   const body = await res.json();
   if (!res.ok) throw new Error(`${path} -> ${res.status} ${JSON.stringify(body)}`);
   return body;
@@ -63,47 +75,65 @@ const check = (ok: boolean, msg: string) => {
 try {
   const { leagues } = await get("/api/leagues");
   for (const leagueId of ["lg_simdemo_long", "lg_simdemo_short"]) {
-    const summary = leagues.find((l: any) => l.leagueId === leagueId);
+    const summary = leagues.find((l: { leagueId: string }) => l.leagueId === leagueId);
     check(Boolean(summary), `${leagueId} not in the owner's league list`);
     if (!summary) continue;
     const detail = await get(`/api/leagues/${leagueId}`);
     const names = (uid: string) =>
-      uid === "LEAGUE_MEDIAN" ? "League Median" : (detail.league.memberProfiles[uid]?.displayName ?? uid);
-    console.log(`\n=== ${detail.league.name}: week ${detail.currentWeekNumber} of ${detail.league.totalWeeks}`);
+      uid === "LEAGUE_MEDIAN"
+        ? "League Median"
+        : (detail.league.memberProfiles[uid]?.displayName ?? uid);
+    console.log(
+      `\n=== ${detail.league.name}: week ${detail.currentWeekNumber} of ${detail.league.totalWeeks}`,
+    );
     const { standings, playoffBracket } = await get(`/api/leagues/${leagueId}/standings`);
     for (const r of standings) {
-      console.log(`  ${r.rank}. ${names(r.userId).padEnd(20)} ${r.wins}-${r.losses}-${r.ties}  PF ${r.pointsFor.toFixed(1)}`);
+      console.log(
+        `  ${r.rank}. ${names(r.userId).padEnd(20)} ${r.wins}-${r.losses}-${r.ties}  PF ${r.pointsFor.toFixed(1)}`,
+      );
     }
     let previousWeekFinal = true;
     for (let w = 1; w <= detail.currentWeekNumber; w++) {
       const data = await get(`/api/leagues/${leagueId}/weeks/${w}/matchups`);
-      const games = data.matchups.map((m: any) => {
-        const side = (s: any) =>
+      const games = data.matchups.map((m: Matchup) => {
+        const side = (s: Side) =>
           `${names(s.userId)} ${s.totalPoints.toFixed(1)}${s.allyFlex?.valid ? ` (ally ${names(s.allyFlex.targetUserId)} ${s.allyFlex.metricCategory} +${s.allyFlex.points.toFixed(1)})` : ""}${s.irPassApplied ? " [IR]" : ""}`;
         return `${side(m.home)} v ${side(m.away)} [${m.status}]`;
       });
       console.log(`  week ${w}: ${games.join(" | ")}`);
-      const playing = new Set(data.matchups.flatMap((m: any) => [m.home.userId, m.away.userId]));
+      const playing = new Set(
+        data.matchups.flatMap((m: Matchup) => [m.home.userId, m.away.userId]),
+      );
       const idle = detail.league.memberUids.filter((uid: string) => !playing.has(uid));
       // A playoff round is seeded only once last week's games are final (after stat correction).
       const waitingOnLastWeek = w > detail.league.regularSeasonWeeks && !previousWeekFinal;
       if (idle.length > 0 && waitingOnLastWeek) {
-        console.log(`    (no game yet for ${idle.map(names).join(", ")}: last week is still in stat correction)`);
+        console.log(
+          `    (no game yet for ${idle.map(names).join(", ")}: last week is still in stat correction)`,
+        );
       } else {
         for (const uid of idle) check(false, `week ${w}: ${names(uid)} has no game`);
       }
-      previousWeekFinal = data.matchups.every((m: any) => m.status === "final");
+      previousWeekFinal = data.matchups.every((m: Matchup) => m.status === "final");
       for (const m of data.matchups) {
-        for (const [s, opp] of [[m.home, m.away.userId], [m.away, m.home.userId]] as const) {
+        for (const [s, opp] of [
+          [m.home, m.away.userId],
+          [m.away, m.home.userId],
+        ] as const) {
           if (s.isLeagueMedian || !s.allyFlex?.valid) continue;
-          check(s.allyFlex.targetUserId !== s.userId && s.allyFlex.targetUserId !== opp, `week ${w}: ${names(s.userId)} ally is self/opponent`);
+          check(
+            s.allyFlex.targetUserId !== s.userId && s.allyFlex.targetUserId !== opp,
+            `week ${w}: ${names(s.userId)} ally is self/opponent`,
+          );
         }
       }
     }
     if (playoffBracket) {
       console.log("  bracket:");
       for (const m of playoffBracket.matchups) {
-        console.log(`    ${m.label}: ${m.homeUserId ? names(m.homeUserId) : "TBD"} v ${m.awayUserId ? names(m.awayUserId) : "TBD"}`);
+        console.log(
+          `    ${m.label}: ${m.homeUserId ? names(m.homeUserId) : "TBD"} v ${m.awayUserId ? names(m.awayUserId) : "TBD"}`,
+        );
       }
     }
   }

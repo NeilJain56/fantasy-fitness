@@ -13,8 +13,10 @@ android {
     defaultConfig {
         applicationId "club.fantasyfitness.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // CI release builds pass -PversionCode=<build number> -PversionName=<x.y.z> (or the
+        // ANDROID_VERSION_CODE / ANDROID_VERSION_NAME env vars); local builds default to 1 / "1.0".
+        versionCode((findProperty("versionCode") ?: System.getenv("ANDROID_VERSION_CODE") ?: "1").toString().toInteger())
+        versionName((findProperty("versionName") ?: System.getenv("ANDROID_VERSION_NAME") ?: "1.0").toString())
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -67,6 +69,24 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+// A release build without an upload keystore would produce an unsigned artifact that cannot be
+// uploaded to Play. Fail loudly instead, unless explicitly allowed (CI smoke builds that only
+// exercise R8 pass -PallowUnsignedRelease=true).
+gradle.taskGraph.whenReady { graph ->
+    def releaseRequested = graph.allTasks.any { task ->
+        task.project == project && (task.name ==~ /(assemble|bundle|package)Release/)
+    }
+    def allowUnsigned = (findProperty("allowUnsignedRelease") ?: "false").toString().toBoolean()
+    if (releaseRequested && android.signingConfigs.release.storeFile == null && !allowUnsigned) {
+        throw new GradleException(
+            "Release signing is not configured. Provide android/keystore.properties " +
+            "(storeFile, storePassword, keyAlias, keyPassword) or the ANDROID_KEYSTORE_FILE, " +
+            "ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD env vars. " +
+            "Pass -PallowUnsignedRelease=true only for unsigned smoke builds."
+        )
+    }
+}
 
 try {
     def servicesJSON = file('google-services.json')

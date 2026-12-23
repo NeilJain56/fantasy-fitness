@@ -1,0 +1,22 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    // The demo scripts run with `node` against the built API and scoring engine (dist/). Typecheck them
+    // against the sources instead, so this works before `bun run build`.
+    "rootDirs": [
+      "../packages/scoring-engine/src",
+      "../packages/scoring-engine/dist",
+      "../apps/api/src",
+      "../apps/api/dist"
+    ],
+    "paths": {
+      "@fantasy-fitness/scoring-engine": ["../packages/scoring-engine/src/index.ts"],
+      "@fantasy-fitness/connectors": ["../packages/connectors/src/index.ts"],
+      "@fantasy-fitness/connectors/native-health": ["../packages/connectors/src/native-health.ts"]
+    }
+  },
+  "include": ["**/*.ts"]
+}

@@ -1,0 +1,378 @@
+name: Mobile Release
+
+# Builds signed production apps (VITE_API_BASE_URL unset = https://app.playscrimmage.com) and
+# uploads them for testing: iOS to TestFlight, Android to the Play internal track as a draft.
+# Version = the tag without "v" (v1.2.0 -> 1.2.0) or the `version` input; build number =
+# github.run_number + vars.BUILD_NUMBER_OFFSET (default 0).
+#
+# Required configuration:
+#   Repository variables:
+#     APPLE_TEAM_ID                      10-character Apple Developer team id
+#     BUILD_NUMBER_OFFSET (optional)     added to run_number if builds were uploaded by hand before
+#   iOS secrets:
+#     IOS_GOOGLE_SERVICE_INFO_PLIST_B64  base64 of GoogleService-Info.plist (Firebase iOS app)
+#     IOS_DIST_CERT_P12_B64              base64 of the Apple Distribution certificate (.p12)
+#     IOS_DIST_CERT_PASSWORD             password of that .p12
+#     IOS_PROVISION_PROFILE_B64          base64 of the App Store provisioning profile for
+#                                        club.fantasyfitness.app (HealthKit + Sign in with Apple)
+#     ASC_KEY_ID, ASC_ISSUER_ID          App Store Connect API key id and issuer id
+#     ASC_KEY_P8_B64                     base64 of the API key's AuthKey_<id>.p8
+#   Android secrets:
+#     ANDROID_GOOGLE_SERVICES_JSON_B64   base64 of google-services.json (Firebase Android app)
+#     ANDROID_UPLOAD_KEYSTORE_B64        base64 of the Play upload keystore (.jks)
+#     ANDROID_KEYSTORE_PASSWORD          keystore password
+#     ANDROID_KEY_ALIAS                  upload key alias
+#     ANDROID_KEY_PASSWORD               upload key password
+#     PLAY_SERVICE_ACCOUNT_JSON          Play Console service account JSON (release manager on
+#                                        club.fantasyfitness.app)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Marketing version (X.Y.Z), e.g. 1.0.0
+        required: true
+      platforms:
+        description: Which platforms to release
+        type: choice
+        options: [both, ios, android]
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      build_number: ${{ steps.v.outputs.build_number }}
+    steps:
+      - id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          OFFSET: ${{ vars.BUILD_NUMBER_OFFSET }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$INPUT_VERSION"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '$version' is not X.Y.Z (tags must look like v1.2.3)"
+            exit 1
+          fi
+          build_number=$(( RUN_NUMBER + ${OFFSET:-0} ))
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version ($build_number)"
+
+  ios:
+    name: iOS -> TestFlight
+    needs: version
+    if: github.event_name == 'push' || inputs.platforms != 'android'
+    # Capacitor 9 needs Xcode 27; GitHub ships it only on the xcode-27 image (macOS 27, arm64).
+    runs-on: xcode-27
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - name: Check required secrets and variables
+        env:
+          IOS_GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST_B64 }}
+          IOS_DIST_CERT_P12_B64: ${{ secrets.IOS_DIST_CERT_P12_B64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE_B64: ${{ secrets.IOS_PROVISION_PROFILE_B64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+        run: |
+          missing=()
+          for name in APPLE_TEAM_ID IOS_GOOGLE_SERVICE_INFO_PLIST_B64 IOS_DIST_CERT_P12_B64 \
+            IOS_DIST_CERT_PASSWORD IOS_PROVISION_PROFILE_B64 ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_B64; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing iOS release configuration: ${missing[*]} (APPLE_TEAM_ID is a repository variable; the rest are secrets)"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select newest Xcode 27+ (Capacitor 9)
+        run: |
+          best=$(ls -d /Applications/Xcode*.app | grep -viE 'beta|release_candidate' | while read -r app; do
+            v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null || true)
+            [[ "$v" =~ ^[0-9]+(\.[0-9]+)*$ ]] && [[ "${v%%.*}" -ge 27 ]] && echo "$v $app"
+          done | sort -V | tail -n1 | cut -d' ' -f2-)
+          if [[ -z "$best" ]]; then
+            echo "::error::No Xcode 27+ found"; ls -d /Applications/Xcode*.app; exit 1
+          fi
+          sudo xcode-select -s "$best"
+          xcodebuild -version
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+
+      - name: Build the production web app
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Install mobile dependencies and sync iOS shell
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npx cap sync ios
+
+      - name: Write Firebase config, signing certificate, profile and API key
+        env:
+          IOS_GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST_B64 }}
+          IOS_DIST_CERT_P12_B64: ${{ secrets.IOS_DIST_CERT_P12_B64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE_B64: ${{ secrets.IOS_PROVISION_PROFILE_B64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+        run: |
+          set -euo pipefail
+          echo "$IOS_GOOGLE_SERVICE_INFO_PLIST_B64" | base64 --decode > apps/mobile/ios/App/App/GoogleService-Info.plist
+          plutil -lint apps/mobile/ios/App/App/GoogleService-Info.plist
+
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          echo "$IOS_DIST_CERT_P12_B64" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security import "$RUNNER_TEMP/dist.p12" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          rm -f "$RUNNER_TEMP/dist.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+          profile="$RUNNER_TEMP/release.mobileprovision"
+          echo "$IOS_PROVISION_PROFILE_B64" | base64 --decode > "$profile"
+          security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
+          uuid=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$RUNNER_TEMP/profile.plist")
+          name=$(/usr/libexec/PlistBuddy -c "Print :Name" "$RUNNER_TEMP/profile.plist")
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" \
+            "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            cp "$profile" "$dir/$uuid.mobileprovision"
+          done
+          echo "PROFILE_NAME=$name" >> "$GITHUB_ENV"
+
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          echo "$ASC_KEY_P8_B64" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
+
+      - name: Switch the App target (only) to manual distribution signing
+        # Command-line signing overrides would also hit the Swift package targets, which reject
+        # provisioning profiles; so the App target's Release settings are edited in place.
+        run: |
+          python3 - <<'PY'
+          import os, re
+          path = "apps/mobile/ios/App/App.xcodeproj/project.pbxproj"
+          text = open(path, encoding="utf-8").read()
+          start = text.index("504EC3181FED79650016851F /* Release */ = {")
+          end = text.index("name = Release;", start)
+          block = text[start:end]
+          assert "INFOPLIST_FILE = App/Info.plist;" in block, "unexpected App target Release config"
+          extra = (
+              "CODE_SIGN_STYLE = Manual;\n"
+              f"\t\t\t\tDEVELOPMENT_TEAM = {os.environ['APPLE_TEAM_ID']};\n"
+              '\t\t\t\tCODE_SIGN_IDENTITY = "Apple Distribution";\n'
+              f"\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = \"{os.environ['PROFILE_NAME']}\";"
+          )
+          block, n = re.subn(r"CODE_SIGN_STYLE = Automatic;", extra, block)
+          assert n == 1, "CODE_SIGN_STYLE not found in App target Release config"
+          open(path, "w", encoding="utf-8").write(text[:start] + block + text[end:])
+          PY
+
+      - name: Archive
+        working-directory: apps/mobile
+        run: |
+          xcodebuild archive \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+
+      - name: Export IPA
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>club.fantasyfitness.app</key><string>${PROFILE_NAME}</string>
+            </dict>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export"
+          ls -la "$RUNNER_TEMP/export"
+
+      - name: Upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          ipa=$(find "$RUNNER_TEMP/export" -maxdepth 1 -name '*.ipa' | head -n1)
+          xcrun altool --upload-app --type ios --file "$ipa" \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Keep the IPA and dSYMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scrimmage-ios-${{ env.VERSION }}-${{ env.BUILD_NUMBER }}
+          path: |
+            ${{ runner.temp }}/export/*.ipa
+            ${{ runner.temp }}/App.xcarchive/dSYMs
+          retention-days: 30
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
+          rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP/release.mobileprovision" \
+            apps/mobile/ios/App/App/GoogleService-Info.plist
+
+  android:
+    name: Android -> Play internal (draft)
+    needs: version
+    if: github.event_name == 'push' || inputs.platforms != 'ios'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
+    steps:
+      - name: Check required secrets
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}
+          ANDROID_UPLOAD_KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          missing=()
+          for name in ANDROID_GOOGLE_SERVICES_JSON_B64 ANDROID_UPLOAD_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD \
+            ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD PLAY_SERVICE_ACCOUNT_JSON; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing Android release secrets: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build the production web app
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Install mobile dependencies and sync Android shell
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Write Firebase config and upload keystore
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}
+          ANDROID_UPLOAD_KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 }}
+        run: |
+          echo "$ANDROID_GOOGLE_SERVICES_JSON_B64" | base64 --decode > apps/mobile/android/app/google-services.json
+          python3 -m json.tool apps/mobile/android/app/google-services.json > /dev/null
+          echo "$ANDROID_UPLOAD_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed release bundle
+        working-directory: apps/mobile/android
+        env:
+          # Read by the release signingConfig in app/build.gradle.
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon \
+            -PversionCode="$BUILD_NUMBER" -PversionName="$VERSION"
+
+      - name: Upload to Play internal track (draft)
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: club.fantasyfitness.app
+          releaseFiles: apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
+          mappingFile: apps/mobile/android/app/build/outputs/mapping/release/mapping.txt
+          releaseName: ${{ env.VERSION }} (${{ env.BUILD_NUMBER }})
+          track: internal
+          status: draft
+
+      - name: Keep the bundle and R8 mapping
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scrimmage-android-${{ env.VERSION }}-${{ env.BUILD_NUMBER }}
+          path: |
+            apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
+            apps/mobile/android/app/build/outputs/mapping/release/mapping.txt
+          retention-days: 30
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks" apps/mobile/android/app/google-services.json

@@ -7,7 +7,6 @@
 
 # Firebase & Cloud credentials
 firebase-applet-config.json
-.firebaserc
 *.pem
 *.key
 *service-account*.json
@@ -19,6 +18,7 @@ build/
 .next/
 .turbo/
 coverage/
+.deploy/
 *.tsbuildinfo
 
 # Python

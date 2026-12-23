@@ -178,10 +178,8 @@ class BackgroundHealthSyncWorker(context: Context, params: WorkerParameters) :
     }
 
     private fun upload(apiBaseUrl: String, token: String, body: JSONObject): String {
-        val url = URL("$apiBaseUrl/api/ingest/native-raw")
-        if (url.protocol != "https" && url.host != "localhost" && url.host != "10.0.2.2") {
-            return "invalid_request"
-        }
+        val origin = ApiOriginAllowlist.normalize(apiBaseUrl) ?: return "invalid_request"
+        val url = URL("$origin/api/ingest/native-raw")
         val connection = url.openConnection() as HttpURLConnection
         return try {
             connection.requestMethod = "POST"

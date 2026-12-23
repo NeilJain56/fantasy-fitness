@@ -11,6 +11,12 @@
 .github/
 docs/
 apps/mobile/
+infra/
+scripts/
+tests/
+firebase.json
+firebase-applet-config.json
+firestore-debug.log
 apps/marketing/*
 !apps/marketing/dist
 apps/marketing/dist/**/*.map
@@ -32,6 +38,13 @@ node_modules/vitest/
 node_modules/vite/
 node_modules/vite-node/
 node_modules/typescript/
+node_modules/@typescript/
+node_modules/@capacitor*/
+node_modules/@firebase/rules-unit-testing/
+# Browser-only OpenTelemetry (from the web Firebase SDK). The server needs @opentelemetry/api
+# (used by @google-cloud/firestore and google-gax via firebase-admin), so it stays.
+node_modules/@opentelemetry/*
+!node_modules/@opentelemetry/api/
 node_modules/lightningcss*/
 node_modules/lucide-react/
 node_modules/react/

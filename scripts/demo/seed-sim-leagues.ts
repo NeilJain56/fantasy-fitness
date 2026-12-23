@@ -29,6 +29,8 @@
 import { execFileSync } from "node:child_process";
 import { Firestore } from "@google-cloud/firestore";
 import { OAuth2Client } from "google-auth-library";
+import { FirestoreAppStore } from "../../apps/api/dist/firebase-store.js";
+import type { AllyPickRecord, LeagueRecord } from "../../apps/api/dist/store.js";
 import {
   assignWeeklyAlly,
   buildSeasonWeeks,
@@ -46,8 +48,6 @@ import {
   simulateTruth,
   type WatchId,
 } from "../../packages/scoring-engine/dist/testing/season-sim-data.js";
-import { FirestoreAppStore } from "../../apps/api/dist/firebase-store.js";
-import type { AllyPickRecord, LeagueRecord } from "../../apps/api/dist/store.js";
 
 const TIME_ZONE = "America/Chicago";
 const SIM_UID_PREFIX = "sim-demo-";
@@ -239,8 +239,9 @@ async function seedLeague(
     consolationBracketName: "Toilet Bowl",
     autoRolloverAllyFlex: true,
     lockedSchedule: schedule,
-    scheduleLockedAt: new Date(Date.parse(windows[0]?.windowStartUtc ?? nowIso) - 86_400_000)
-      .toISOString(),
+    scheduleLockedAt: new Date(
+      Date.parse(windows[0]?.windowStartUtc ?? nowIso) - 86_400_000,
+    ).toISOString(),
     createdAt: nowIso,
     updatedAt: nowIso,
   };

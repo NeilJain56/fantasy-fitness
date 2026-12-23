@@ -1,0 +1,20 @@
+{
+  "name": "fantasy-fitness-edge-router",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "playscrimmage.com", "custom_domain": true },
+    { "pattern": "www.playscrimmage.com", "custom_domain": true },
+    { "pattern": "app.playscrimmage.com", "custom_domain": true },
+    { "pattern": "api.playscrimmage.com", "custom_domain": true },
+    { "pattern": "fantasyfitness.club", "custom_domain": true },
+    { "pattern": "www.fantasyfitness.club", "custom_domain": true },
+    { "pattern": "app.fantasyfitness.club", "custom_domain": true },
+    { "pattern": "api.fantasyfitness.club", "custom_domain": true }
+  ],
+  "observability": {
+    "enabled": true
+  }
+  // Secret (not in this file): EDGE_SHARED_SECRET, set with `wrangler secret put EDGE_SHARED_SECRET`.
+}

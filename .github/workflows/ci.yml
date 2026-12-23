@@ -1,5 +1,8 @@
 name: CI
 
+# Lint, typecheck, unit tests and build on every PR and push to main, plus the Firestore security
+# rules tests under the emulator. No secrets or variables are needed.
+
 on:
   push:
     branches: [main]
@@ -18,103 +21,86 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Detect application stack
-        id: stack
-        run: |
-          has_node=false
-          node_pm=npm
-          has_lock=false
-          if [[ -f package.json ]]; then
-            has_node=true
-            if [[ -f bun.lock || -f bun.lockb ]]; then
-              node_pm=bun
-              has_lock=true
-            elif [[ -f pnpm-lock.yaml ]]; then
-              node_pm=pnpm
-              has_lock=true
-            elif [[ -f yarn.lock ]]; then
-              node_pm=yarn
-              has_lock=true
-            elif [[ -f package-lock.json ]]; then
-              node_pm=npm
-              has_lock=true
-            fi
-          fi
-          has_python=$([[ -f pyproject.toml ]] && echo true || echo false)
-          echo "has_node=$has_node" >> "$GITHUB_OUTPUT"
-          echo "node_pm=$node_pm" >> "$GITHUB_OUTPUT"
-          echo "has_lock=$has_lock" >> "$GITHUB_OUTPUT"
-          echo "has_python=$has_python" >> "$GITHUB_OUTPUT"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js 26
-        if: steps.stack.outputs.has_node == 'true'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
-          cache: ${{ steps.stack.outputs.node_pm == 'npm' && steps.stack.outputs.has_lock == 'true' && 'npm' || '' }}
 
       - name: Set up Bun
-        if: steps.stack.outputs.node_pm == 'bun'
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.5.0"
 
-      - name: Run Node.js lint, typecheck, tests, and build
-        if: steps.stack.outputs.has_node == 'true'
-        run: |
-          PM="${{ steps.stack.outputs.node_pm }}"
-          if [[ "$PM" == "pnpm" || "$PM" == "yarn" ]]; then
-            corepack enable
-          fi
-          if [[ "$PM" == "bun" ]]; then
-            bun install --frozen-lockfile
-          elif [[ "$PM" == "pnpm" ]]; then
-            pnpm install --frozen-lockfile
-          elif [[ "$PM" == "yarn" ]]; then
-            yarn install --frozen-lockfile
-          elif [[ -f package-lock.json ]]; then
-            npm ci
-          else
-            npm install
-          fi
-
-          has_script() {
-            node -e 'process.exit(require("./package.json").scripts?.[process.argv[1]] ? 0 : 1)' "$1"
-          }
-
-          for script in lint typecheck test build; do
-            if has_script "$script"; then
-              echo "Running: $PM run $script"
-              "$PM" run "$script"
-            fi
-          done
-
-      - name: Set up Python 3.12
-        if: steps.stack.outputs.has_python == 'true'
-        uses: actions/setup-python@v7
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          python-version: "3.12"
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
 
-      - name: Run Python checks and tests
-        if: steps.stack.outputs.has_python == 'true'
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]" || pip install -e .
-          if command -v ruff >/dev/null 2>&1; then
-            ruff check .
-          fi
-          pytest -q
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
 
-      - name: Baseline status when no app runtime is added yet
-        if: steps.stack.outputs.has_node != 'true' && steps.stack.outputs.has_python != 'true'
-        run: echo "Baseline CI green — ready for application stack in Part 2."
+      - name: Lint
+        run: bun run lint
 
-  cve-auto-merge:
-    name: Zero-Impact CVE Auto-Merge
-    needs: verify
-    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && github.base_ref == 'main'
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Unit tests
+        run: bun run test
+
+      - name: Build
+        run: bun run build
+
+  firestore-rules:
+    name: Firestore Rules Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+
+      - name: Set up Java 25 (firebase-tools 16 Firestore emulator)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Cache Bun packages and the Firestore emulator
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.cache/firebase/emulators
+          key: rules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: rules-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run rules tests under the Firestore emulator
+        run: bun run test:rules
+
+  dependabot-auto-merge:
+    name: Dependabot Auto-Merge (dev patch only)
+    needs: [verify, firestore-rules]
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.base_ref == 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -122,38 +108,25 @@ jobs:
     steps:
       - name: Fetch Dependabot PR metadata
         id: dependabot-metadata
-        uses: dependabot/fetch-metadata@v3
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify zero-impact gates and auto-merge
+      - name: Auto-merge patch-level updates of dev dependencies only
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPDATE_TYPE: ${{ steps.dependabot-metadata.outputs.update-type }}
           DEPENDENCY_TYPE: ${{ steps.dependabot-metadata.outputs.dependency-type }}
+          ECOSYSTEM: ${{ steps.dependabot-metadata.outputs.package-ecosystem }}
           MAINTAINER_CHANGES: ${{ steps.dependabot-metadata.outputs.maintainer-changes }}
         run: |
           if [[ "$MAINTAINER_CHANGES" == "true" ]]; then
             echo "Skipping auto-merge: maintainer changes detected; requires human review."
             exit 0
           fi
-
-          is_dev_bump=false
-          if [[ "$DEPENDENCY_TYPE" == "direct:development" ]] && [[ "$UPDATE_TYPE" == "version-update:semver-patch" || "$UPDATE_TYPE" == "version-update:semver-minor" ]]; then
-            is_dev_bump=true
-          fi
-
-          is_cve_patch=false
-          if [[ "$UPDATE_TYPE" == "version-update:semver-patch" ]]; then
-            pr_meta="$(gh pr view "$PR_URL" --json title,body,labels)"
-            if grep -qE 'GHSA-[a-z0-9-]+|CVE-[0-9]+-[0-9]+|"name":"security"' <<< "$pr_meta"; then
-              is_cve_patch=true
-            fi
-          fi
-
-          if [[ "$is_dev_bump" != "true" && "$is_cve_patch" != "true" ]]; then
-            echo "Skipping auto-merge: update-type='$UPDATE_TYPE', dependency-type='$DEPENDENCY_TYPE' is not an approved dev bump or CVE patch."
+          if [[ "$DEPENDENCY_TYPE" != "direct:development" || "$UPDATE_TYPE" != "version-update:semver-patch" ]]; then
+            echo "Skipping auto-merge: '$DEPENDENCY_TYPE' / '$UPDATE_TYPE' ($ECOSYSTEM) is not a dev-dependency patch."
             exit 0
           fi
 
@@ -162,8 +135,7 @@ jobs:
             echo "Skipping auto-merge: no changed files returned."
             exit 0
           fi
-
-          allowed_re='^(.*\/)?(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pyproject\.toml|poetry\.lock|uv\.lock|requirements[^/]*\.txt)$'
+          allowed_re='^(.*/)?(package\.json|package-lock\.json|bun\.lock)$'
           while IFS= read -r file; do
             if [[ ! "$file" =~ $allowed_re ]]; then
               echo "Skipping auto-merge: non-dependency file '$file' modified; requires human review."
@@ -172,4 +144,4 @@ jobs:
           done <<< "$changed_files"
 
           gh pr review --approve "$PR_URL" || true
-          gh pr merge --squash --delete-branch --auto "$PR_URL" || gh pr merge --squash --delete-branch "$PR_URL"
+          gh pr merge --squash --delete-branch --auto "$PR_URL"
