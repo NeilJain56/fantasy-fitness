@@ -21,6 +21,7 @@ import {
 } from "../lib/native-platform.js";
 import {
   connectButtonLabel,
+  isBrandComingSoon,
   isBrandPlatformMismatch,
   WATCH_BRANDS,
   watchBrandName,
@@ -128,16 +129,19 @@ export function WatchConnectPanel({
           {WATCH_BRANDS.map((brand) => {
             const isSelected = brand.id === selectedBrand;
             const showConnected = isSelected && isConnected && native;
+            const soon = isBrandComingSoon(brand.id, platform);
             return (
               <button
                 key={brand.id}
                 type="button"
-                className={`watch-brand-card${isSelected ? " is-selected" : ""}${showConnected ? " is-connected" : ""}`}
+                className={`watch-brand-card${isSelected ? " is-selected" : ""}${showConnected ? " is-connected" : ""}${soon ? " is-coming-soon" : ""}`}
                 aria-pressed={isSelected}
+                disabled={soon}
                 onClick={() => onSelectBrand(brand.id)}
               >
                 <span className="watch-brand-icon">{renderBrandIcon(brand.id)}</span>
                 <span className="watch-brand-name">{brand.name}</span>
+                {soon ? <span className="brand-coming-soon">Coming soon</span> : null}
                 {isSelected ? (
                   <CheckCircle2 size={16} aria-hidden="true" className="watch-brand-check" />
                 ) : null}

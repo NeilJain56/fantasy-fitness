@@ -94,6 +94,19 @@ describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", 
       expect(text).toContain(brand);
     }
     expect(text).toContain("Turn on Health Connect sync in the Pixel Watch app.");
+    expect(text).not.toContain("Coming soon");
+
+    const iosHtml = renderToStaticMarkup(
+      createElement(WatchConnectPanel, {
+        timezone: "America/Los_Angeles",
+        selectedBrand: "apple_watch",
+        onSelectBrand: vi.fn(),
+        isNativeOverride: true,
+        platformOverride: "ios",
+      }),
+    );
+    expect(iosHtml.match(/is-coming-soon/g)).toHaveLength(1);
+    expect(stripTags(iosHtml)).toContain("Pixel Watch Coming soon");
     for (const banned of BANNED_COPY) {
       expect(text.toLowerCase()).not.toContain(banned.toLowerCase());
     }

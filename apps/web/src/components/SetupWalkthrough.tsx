@@ -20,6 +20,7 @@ import {
 import {
   connectButtonLabel,
   healthHubName,
+  isBrandComingSoon,
   isBrandPlatformMismatch,
   WATCH_BRANDS,
   watchBrandName,
@@ -195,6 +196,7 @@ export function SetupWalkthrough({
               {WATCH_BRANDS.map((b) => {
                 const Icon = brandIcon(b.id);
                 const selected = b.id === selectedBrand;
+                const soon = isBrandComingSoon(b.id, platform);
                 return (
                   // biome-ignore lint/a11y/useSemanticElements: big tappable tiles act as a radio group.
                   <button
@@ -202,11 +204,14 @@ export function SetupWalkthrough({
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    className={`walkthrough-tile${selected ? " is-selected" : ""}`}
+                    aria-disabled={soon || undefined}
+                    disabled={soon}
+                    className={`walkthrough-tile${selected ? " is-selected" : ""}${soon ? " is-coming-soon" : ""}`}
                     onClick={() => onSelectBrand(b.id)}
                   >
                     <Icon size={30} aria-hidden="true" className="walkthrough-tile-icon" />
                     <span>{b.name}</span>
+                    {soon ? <span className="brand-coming-soon">Coming soon</span> : null}
                     {selected ? (
                       <CheckCircle2
                         size={18}

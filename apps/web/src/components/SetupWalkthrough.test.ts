@@ -115,6 +115,16 @@ describe("Setup walkthrough: steps", () => {
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
   });
 
+  it("watch: Pixel Watch is Coming soon and not pickable on iPhone, pickable on Android", () => {
+    const ios = renderStep("watch", { selectedBrand: "apple_watch", platform: "ios" });
+    expect(ios.match(/is-coming-soon/g)).toHaveLength(1);
+    expect(ios).toMatch(
+      /disabled=""[^>]*>.*?Pixel Watch<\/span><span class="brand-coming-soon">Coming soon/,
+    );
+    const android = renderStep("watch", { selectedBrand: "garmin", platform: "android" });
+    expect(android).not.toContain("Coming soon");
+  });
+
   it("connect: one primary button for the phone's health hub plus a brand tip", () => {
     const ios = stripTags(renderStep("connect", { selectedBrand: "garmin", platform: "ios" }));
     expect(ios).toContain("Connect Apple Health");

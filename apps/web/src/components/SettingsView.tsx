@@ -304,7 +304,7 @@ export function SettingsView({
                 <MobileAppCallout
                   compact
                   heading="Connect your watch in the app"
-                  body="Apple Watch, Garmin, Pixel Watch, and WHOOP are supported."
+                  body="Apple Watch, Garmin, and WHOOP are supported. Pixel Watch is coming soon."
                   mobileApps={mobileApps}
                 />
                 {syncDetails}
