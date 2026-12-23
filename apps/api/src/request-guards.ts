@@ -151,12 +151,15 @@ export function resolveClientIp(req: IncomingMessage): string {
 /** Fixed-window per-key counter kept in memory (per instance; fine for abuse damping). */
 export class FixedWindowRateLimiter {
   private readonly windows = new Map<string, { startedAt: number; count: number }>();
+  private readonly limit: number;
+  private readonly windowMs: number;
+  private readonly maxKeys: number;
 
-  constructor(
-    private readonly limit: number,
-    private readonly windowMs: number,
-    private readonly maxKeys = 10_000,
-  ) {}
+  constructor(limit: number, windowMs: number, maxKeys = 10_000) {
+    this.limit = limit;
+    this.windowMs = windowMs;
+    this.maxKeys = maxKeys;
+  }
 
   /** Records a hit; returns 0 when allowed, else the seconds until the window resets. */
   hit(key: string, nowMs: number): number {
