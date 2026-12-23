@@ -10,7 +10,7 @@
 
 import { type CanonicalHosts, DEFAULT_CANONICAL_HOSTS, SUPPORT_EMAIL } from "./canonical-hosts.js";
 
-export const TERMS_EFFECTIVE_DATE = "December 18, 2026";
+export const TERMS_EFFECTIVE_DATE = "December 23, 2026";
 
 export function renderTermsHtml(hosts: CanonicalHosts): string {
   return `<!doctype html>
@@ -58,7 +58,7 @@ export function renderTermsHtml(hosts: CanonicalHosts): string {
     <main>
       <h1>Terms of Service</h1>
       <p class="meta">Effective date: ${TERMS_EFFECTIVE_DATE} &middot; Applies to the Scrimmage website, web app, and iOS and Android beta apps.</p>
-      <p>These terms are an agreement between you and Scrimmage. By creating an account, joining a league, or otherwise using Scrimmage, you agree to them. If you don't agree, please don't use the service.</p>
+      <p>These terms are an agreement between you and Neil Jain, the individual who operates Scrimmage ("Scrimmage", "we", or "us"). By creating an account, joining a league, or otherwise using Scrimmage, you agree to them. If you don't agree, please don't use the service.</p>
 
       <h2>1. The beta</h2>
       <p>Scrimmage is in beta. Features may change, break, or be removed, and scores or data could occasionally be wrong or lost. The service is currently free, and we will tell you before introducing any paid features.</p>
@@ -98,6 +98,9 @@ export function renderTermsHtml(hosts: CanonicalHosts): string {
 
       <h2>10. Changes to these terms</h2>
       <p>We may update these terms as the product evolves. If we make significant changes, we'll update the effective date above and let you know in the app. Continuing to use Scrimmage after changes take effect means you accept the updated terms.</p>
+
+      <h2>11. Contact</h2>
+      <p>Scrimmage is operated by Neil Jain, an individual. Questions about these terms: <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</p>
 
       <h2>Back to Scrimmage</h2>
       <p><a href="${hosts.appOrigin}">Open Scrimmage App &rarr;</a> &middot; <a href="${hosts.siteOrigin}/privacy">Privacy Policy</a> &middot; <a href="${hosts.siteOrigin}/support">Support</a> &middot; <a href="${hosts.siteOrigin}">${hosts.site}</a></p>

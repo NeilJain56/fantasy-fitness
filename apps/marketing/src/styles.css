@@ -342,6 +342,23 @@ input {
   min-height: 48px;
 }
 
+.store-cta-soon {
+  cursor: default;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.store-cta-soon-label {
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--navy-tint);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
 .btn-surface {
   background-color: var(--bg-surface);
   border-color: var(--border-strong);

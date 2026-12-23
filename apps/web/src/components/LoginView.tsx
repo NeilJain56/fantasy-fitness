@@ -277,7 +277,7 @@ export function LoginView({
             <MobileAppCallout
               compact
               heading="New to Scrimmage? Get the mobile app"
-              body="Create your account, connect Apple Watch, Garmin, Pixel Watch, or WHOOP, and join or start leagues in our iOS and Android app."
+              body="Create your account, connect Apple Watch, Garmin, Pixel Watch, or WHOOP, and join or start leagues in our iPhone app."
               mobileApps={mobileApps}
             />
           ) : null}

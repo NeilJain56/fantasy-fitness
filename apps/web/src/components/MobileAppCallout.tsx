@@ -95,7 +95,7 @@ export function MobileAppCallout({
         <div className="mobile-app-beta-row">
           <div className="mobile-app-beta-badges">
             <span className="stamp stamp-dark">iOS App · Apple Health</span>
-            <span className="stamp stamp-dark">Android App · Health Connect</span>
+            <span className="stamp stamp-upcoming">Android · Coming soon</span>
           </div>
           <p className="small muted mobile-app-beta-note">
             Mobile beta links are shared with your league invite.
