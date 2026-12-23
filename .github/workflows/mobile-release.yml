@@ -1,7 +1,7 @@
 name: Mobile Release
 
 # Builds signed production apps (VITE_API_BASE_URL unset = https://app.playscrimmage.com) and
-# uploads them for testing: iOS to TestFlight, Android to the Play internal track as a draft.
+# uploads them for testing: iOS to TestFlight, and (opt-in) Android to the Play internal track as a draft.
 # Version = the tag without "v" (v1.2.0 -> 1.2.0) or the `version` input; build number =
 # github.run_number + vars.BUILD_NUMBER_OFFSET (default 0).
 #
@@ -17,6 +17,8 @@ name: Mobile Release
 #                                        club.fantasyfitness.app (HealthKit + Sign in with Apple)
 #     ASC_KEY_ID, ASC_ISSUER_ID          App Store Connect API key id and issuer id
 #     ASC_KEY_P8_B64                     base64 of the API key's AuthKey_<id>.p8
+#   Android (opt-in): tag pushes release iOS only unless repository variable
+#   ENABLE_ANDROID_RELEASE is "true"; a manual run can still pick android or both.
 #   Android secrets:
 #     ANDROID_GOOGLE_SERVICES_JSON_B64   base64 of google-services.json (Firebase Android app)
 #     ANDROID_UPLOAD_KEYSTORE_B64        base64 of the Play upload keystore (.jks)
@@ -37,8 +39,8 @@ on:
       platforms:
         description: Which platforms to release
         type: choice
-        options: [both, ios, android]
-        default: both
+        options: [ios, both, android]
+        default: ios
 
 permissions:
   contents: read
@@ -274,7 +276,9 @@ jobs:
   android:
     name: Android -> Play internal (draft)
     needs: version
-    if: github.event_name == 'push' || inputs.platforms != 'ios'
+    if: >-
+      (github.event_name == 'push' && vars.ENABLE_ANDROID_RELEASE == 'true') ||
+      (github.event_name == 'workflow_dispatch' && inputs.platforms != 'ios')
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}

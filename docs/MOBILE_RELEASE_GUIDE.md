@@ -24,9 +24,9 @@ Scrimmage packages its web app (`apps/web/dist`) inside a **Capacitor 9** shell 
 [`.github/workflows/mobile-release.yml`](../.github/workflows/mobile-release.yml) builds signed **production** apps and uploads them for testing:
 
 - **iOS:** archive, export and upload to **TestFlight** (`xcrun altool`). The IPA and dSYMs are kept as a workflow artifact.
-- **Android:** signed release bundle uploaded to the Play **internal** track as a **draft**. The AAB and R8 mapping are kept as a workflow artifact.
+- **Android (opt-in, not part of the first launch):** signed release bundle uploaded to the Play **internal** track as a **draft**. The AAB and R8 mapping are kept as a workflow artifact.
 
-**Triggers:** pushing a `vX.Y.Z` tag, or **Run workflow** with a `version` (X.Y.Z) and `platforms` (`both`, `ios`, `android`). A `v*` tag also starts the backend [`deploy.yml`](../.github/workflows/deploy.yml), so tag only commits you mean to ship to the API too.
+**Triggers:** pushing a `vX.Y.Z` tag, or **Run workflow** with a `version` (X.Y.Z) and `platforms` (`ios` by default, or `both` / `android`). Launch is iPhone-first: a tag releases iOS only, and the Android job runs on tags only when the repository variable `ENABLE_ANDROID_RELEASE` is `true`. A `v*` tag also starts the backend [`deploy.yml`](../.github/workflows/deploy.yml), so tag only commits you mean to ship to the API too.
 
 **Version and build numbers:** the marketing version is the tag without the `v` (`v1.2.0` → `1.2.0`; iOS `MARKETING_VERSION`, Android `versionName`). The build number is `github.run_number + vars.BUILD_NUMBER_OFFSET` (iOS `CURRENT_PROJECT_VERSION`, Android `versionCode`). If builds were ever uploaded by hand, set `BUILD_NUMBER_OFFSET` so new numbers are higher than any already in App Store Connect or Play Console.
 
