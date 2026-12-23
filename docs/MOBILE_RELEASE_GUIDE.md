@@ -87,7 +87,7 @@ These match [`PrivacyInfo.xcprivacy`](../apps/mobile/ios/App/App/PrivacyInfo.xcp
 
 Required-reason API: `NSPrivacyAccessedAPICategoryUserDefaults` with reason `CA92.1`.
 
-Client error reports (`POST /api/client-errors`) carry the error message, stack, page path, app version and platform, with no user id, email or IP (the server redacts emails, tokens and query strings again). If you declare them, add **Diagnostics: Crash Data** (not linked to the user, App Functionality) to both the App Store label and `PrivacyInfo.xcprivacy` so the two stay in sync.
+Client error reports (`POST /api/client-errors`) carry the error message, stack, page path, app version and platform, with no user id, email or IP (the server redacts emails, tokens and query strings again). `PrivacyInfo.xcprivacy` declares them as **Diagnostics: Crash Data** (not linked to the user, App Functionality); declare the same in the App Store privacy label so the two stay in sync.
 
 ### Google Play Data safety
 
