@@ -915,3 +915,18 @@ textarea,
   line-height: 1.45;
   color: var(--ink-secondary);
 }
+
+/* Pixel Watch waits for the Android app: shown, but not pickable. */
+.watch-brand-card.is-coming-soon,
+.walkthrough-tile.is-coming-soon {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.brand-coming-soon {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}

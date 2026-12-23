@@ -925,3 +925,18 @@ input {
     transition: none;
   }
 }
+
+.gear-soon {
+  opacity: 0.6;
+}
+
+.gear-soon-label {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: var(--navy-tint);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}

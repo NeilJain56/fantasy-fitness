@@ -196,6 +196,9 @@ describe("apps/marketing SSR contract", () => {
     for (const gear of ["Apple Watch", "Garmin", "Pixel Watch", "WHOOP"]) {
       expect(visibleText).toContain(gear);
     }
+    expect(html).toMatch(
+      /class="gear-soon"[^>]*>Pixel Watch<span class="gear-soon-label">Coming soon/,
+    );
     for (const forbidden of ["Fitbit", "Strava", "CSV", "Manual check-in"]) {
       expect(visibleText).not.toMatch(new RegExp(forbidden, "i"));
     }

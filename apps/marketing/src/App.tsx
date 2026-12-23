@@ -69,7 +69,7 @@ const SAMPLE_OPP_INPUT = {
 const HOW_IT_WORKS: readonly { title: string; body: string; icon: ReactNode }[] = [
   {
     title: "Get the app & sync your watch",
-    body: "Download the iPhone app and connect Apple Watch, Garmin, Pixel Watch, or WHOOP once through Apple Health. Android is coming soon.",
+    body: "Download the iPhone app and connect Apple Watch, Garmin, or WHOOP once through Apple Health. Android and Pixel Watch are coming soon.",
     icon: <Smartphone size={22} aria-hidden="true" />,
   },
   {
@@ -101,13 +101,14 @@ const SCORING_CATEGORIES: readonly { name: string; hint: string; icon: ReactNode
   },
 ];
 
-const SUPPORTED_GEAR = ["Apple Watch", "Garmin", "Pixel Watch", "WHOOP"] as const;
+const SUPPORTED_GEAR = ["Apple Watch", "Garmin", "WHOOP"] as const;
+const COMING_SOON_GEAR = ["Pixel Watch"] as const;
 
 const FAQ_ITEMS = [
   {
     question: "Which watches and wearables work?",
     answer:
-      "Apple Watch, Garmin, Pixel Watch, and WHOOP. Connect once through Apple Health on iPhone (Android with Health Connect is coming soon) for automatic syncs through the day and an anytime data-pull check, with no manual logging or file uploads.",
+      "Apple Watch, Garmin, and WHOOP. Connect once through Apple Health on iPhone (Android with Health Connect, and Pixel Watch, are coming soon) for automatic syncs through the day and an anytime data-pull check, with no manual logging or file uploads.",
   },
   {
     question: "Is it fair if one friend runs marathons and another lifts weights?",
@@ -498,6 +499,12 @@ export function App({ appBaseUrl, iosAppUrl, androidAppUrl }: AppProps) {
             <ul className="gear-list">
               {SUPPORTED_GEAR.map((name) => (
                 <li key={name}>{name}</li>
+              ))}
+              {COMING_SOON_GEAR.map((name) => (
+                <li key={name} className="gear-soon">
+                  {name}
+                  <span className="gear-soon-label">Coming soon</span>
+                </li>
               ))}
             </ul>
             <p className="privacy-line">

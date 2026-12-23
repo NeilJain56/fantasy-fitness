@@ -30,6 +30,14 @@ export function connectButtonLabel(platform: NativePlatformName): string {
   return `Connect ${healthHubName(platform)}`;
 }
 
+/**
+ * Pixel Watch needs the Android app, which isn't released yet, so outside Android it is listed as
+ * "Coming soon" and can't be picked.
+ */
+export function isBrandComingSoon(brand: WatchBrandId, platform: NativePlatformName): boolean {
+  return brand === "pixel_watch" && platform !== "android";
+}
+
 /** True when the watch can't pair with this phone (Apple Watch on Android, Pixel Watch on iOS). */
 export function isBrandPlatformMismatch(
   brand: WatchBrandId,
