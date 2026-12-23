@@ -181,11 +181,11 @@
 			);
 			name = "Copy GoogleService-Info.plist";
 			outputPaths = (
-				"$(BUILT_PRODUCTS_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/GoogleService-Info.plist",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/GoogleService-Info.plist",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# GoogleService-Info.plist is gitignored (per-machine Firebase config).\n# Copy it into the app bundle when present; CI builds without it.\nSRC=\"${SRCROOT}/App/GoogleService-Info.plist\"\nif [ -f \"$SRC\" ]; then\n  cp \"$SRC\" \"${BUILT_PRODUCTS_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist\"\nelse\n  echo \"warning: GoogleService-Info.plist not found; Firebase sign-in will not work in this build\"\nfi\n";
+			shellScript = "# GoogleService-Info.plist is gitignored (per-machine Firebase config).\n# Copy it into the app bundle when present; CI builds without it.\n# TARGET_BUILD_DIR (not BUILT_PRODUCTS_DIR) is the real bundle path during archive,\n# which the script sandbox requires.\nSRC=\"${SRCROOT}/App/GoogleService-Info.plist\"\nif [ -f \"$SRC\" ]; then\n  cp \"$SRC\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist\"\nelse\n  echo \"warning: GoogleService-Info.plist not found; Firebase sign-in will not work in this build\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
