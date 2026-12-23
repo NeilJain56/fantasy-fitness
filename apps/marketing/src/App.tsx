@@ -69,7 +69,7 @@ const SAMPLE_OPP_INPUT = {
 const HOW_IT_WORKS: readonly { title: string; body: string; icon: ReactNode }[] = [
   {
     title: "Get the app & sync your watch",
-    body: "Download on iOS or Android and connect Apple Watch, Garmin, Pixel Watch, or WHOOP once through Apple Health or Health Connect.",
+    body: "Download the iPhone app and connect Apple Watch, Garmin, Pixel Watch, or WHOOP once through Apple Health. Android is coming soon.",
     icon: <Smartphone size={22} aria-hidden="true" />,
   },
   {
@@ -107,7 +107,7 @@ const FAQ_ITEMS = [
   {
     question: "Which watches and wearables work?",
     answer:
-      "Apple Watch, Garmin, Pixel Watch, and WHOOP. Connect once through Apple Health on iPhone or Health Connect on Android for automatic syncs through the day and an anytime data-pull check, with no manual logging or file uploads.",
+      "Apple Watch, Garmin, Pixel Watch, and WHOOP. Connect once through Apple Health on iPhone (Android with Health Connect is coming soon) for automatic syncs through the day and an anytime data-pull check, with no manual logging or file uploads.",
   },
   {
     question: "Is it fair if one friend runs marathons and another lifts weights?",
@@ -321,23 +321,21 @@ export function App({ appBaseUrl, iosAppUrl, androidAppUrl }: AppProps) {
                     Get it on Google Play
                   </a>
                 ) : (
-                  <button
-                    type="button"
-                    className="btn btn-surface btn-lg store-cta"
-                    aria-expanded={betaInfoOpen}
-                    aria-controls="hero-beta-note"
-                    onClick={() => setBetaInfoOpen((prev) => !prev)}
+                  <span
+                    className="btn btn-surface btn-lg store-cta store-cta-soon"
+                    aria-disabled="true"
                   >
                     <Smartphone size={18} aria-hidden="true" />
-                    Get it on Android
-                  </button>
+                    Android
+                    <span className="store-cta-soon-label">Coming soon</span>
+                  </span>
                 )}
               </div>
 
-              {betaInfoOpen && (!resolvedIosUrl || !resolvedAndroidUrl) ? (
+              {betaInfoOpen && !resolvedIosUrl ? (
                 <p id="hero-beta-note" className="hero-beta-note" role="status">
-                  The mobile app is coming soon to the App Store and Google Play. If you already set
-                  up on your phone, open the Web Scoreboard.
+                  The iPhone app is coming soon to the App Store. If you already set up on your
+                  phone, open the Web Scoreboard.
                 </p>
               ) : null}
 

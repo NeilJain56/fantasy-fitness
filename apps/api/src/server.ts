@@ -546,8 +546,8 @@ function renderPrivacyHtml(hosts: CanonicalHosts): string {
     <header><strong>Scrimmage</strong></header>
     <main>
       <h1>Privacy Policy</h1>
-      <p class="meta">Effective date: December 22, 2026 &middot; Applies to the Scrimmage web app, iOS app (Apple HealthKit), and Android app (Health Connect).</p>
-      <p>Scrimmage runs private fitness leagues: friends compete in weekly head-to-head matchups scored from the steps, sleep, and workouts their watches (Apple Watch, Garmin, Pixel Watch, and WHOOP, through Apple Health or Health Connect) already record. This policy explains what we collect, why, who can see it, and the choices you have. Questions or requests: <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</p>
+      <p class="meta">Effective date: December 23, 2026 &middot; Applies to the Scrimmage web app, iOS app (Apple HealthKit), and Android app (Health Connect).</p>
+      <p>Scrimmage runs private fitness leagues: friends compete in weekly head-to-head matchups scored from the steps, sleep, and workouts their watches (Apple Watch, Garmin, Pixel Watch, and WHOOP, through Apple Health or Health Connect) already record. Scrimmage is operated by Neil Jain, an individual ("we" or "us"). This policy explains what we collect, why, who can see it, and the choices you have. Questions or requests: <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</p>
 
       <h2>What We Collect</h2>
       <ul>

@@ -146,7 +146,8 @@ describe("apps/marketing SSR contract", () => {
     expect(webScoreboardAnchors[0]?.[1]).toBe(`${APP_BASE}/`);
 
     expect(visibleText).toContain("Download for iPhone");
-    expect(visibleText).toContain("Get it on Android");
+    expect(visibleText).toContain("Coming soon");
+    expect(visibleText).not.toContain("Get it on Android");
     expect(visibleText).not.toMatch(/Start a League/i);
 
     const configuredHtml = renderToStaticMarkup(
