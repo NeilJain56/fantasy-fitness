@@ -4,7 +4,7 @@ Scrimmage is a private fantasy league for fitness. Friends play weekly head-to-h
 
 - **Production:** [playscrimmage.com](https://playscrimmage.com) (marketing and legal pages), `app.playscrimmage.com` (web app), `api.playscrimmage.com` (API).
 - **Staging (internal only):** `fantasyfitness.club`, with the same `app.` / `api.` layout.
-- The product used to be called Fantasy Fitness. That name survives only in internal identifiers: the bundle id `club.fantasyfitness.app`, the `fantasyfitness://` scheme, the `@fantasy-fitness/*` packages, the Cloud Run services (`fantasy-fitness`, `fantasy-fitness-staging`) and the Firestore databases.
+- The product used to be called Fantasy Fitness. The app id is `com.playscrimmage.app` and the deep-link scheme is `scrimmage://`. The old name survives only in internal identifiers: the `@fantasy-fitness/*` packages, the Cloud Run services (`fantasy-fitness`, `fantasy-fitness-staging`) and the Firestore databases.
 
 ## Data sources
 

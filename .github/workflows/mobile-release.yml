@@ -14,7 +14,7 @@ name: Mobile Release
 #     IOS_DIST_CERT_P12_B64              base64 of the Apple Distribution certificate (.p12)
 #     IOS_DIST_CERT_PASSWORD             password of that .p12
 #     IOS_PROVISION_PROFILE_B64          base64 of the App Store provisioning profile for
-#                                        club.fantasyfitness.app (HealthKit + Sign in with Apple)
+#                                        com.playscrimmage.app (HealthKit + Sign in with Apple)
 #     ASC_KEY_ID, ASC_ISSUER_ID          App Store Connect API key id and issuer id
 #     ASC_KEY_P8_B64                     base64 of the API key's AuthKey_<id>.p8
 #   Android (opt-in): tag pushes release iOS only unless repository variable
@@ -26,7 +26,7 @@ name: Mobile Release
 #     ANDROID_KEY_ALIAS                  upload key alias
 #     ANDROID_KEY_PASSWORD               upload key password
 #     PLAY_SERVICE_ACCOUNT_JSON          Play Console service account JSON (release manager on
-#                                        club.fantasyfitness.app)
+#                                        com.playscrimmage.app)
 
 on:
   push:
@@ -235,7 +235,7 @@ jobs:
             <key>signingCertificate</key><string>Apple Distribution</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>club.fantasyfitness.app</key><string>${PROFILE_NAME}</string>
+              <key>com.playscrimmage.app</key><string>${PROFILE_NAME}</string>
             </dict>
             <key>uploadSymbols</key><true/>
             <key>manageAppVersionAndBuildNumber</key><false/>
@@ -361,7 +361,7 @@ jobs:
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: club.fantasyfitness.app
+          packageName: com.playscrimmage.app
           releaseFiles: apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
           mappingFile: apps/mobile/android/app/build/outputs/mapping/release/mapping.txt
           releaseName: ${{ env.VERSION }} (${{ env.BUILD_NUMBER }})

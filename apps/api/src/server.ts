@@ -759,7 +759,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
           applinks: {
             details: [
               {
-                appIDs: [`${teamId}.club.fantasyfitness.app`],
+                appIDs: [`${teamId}.com.playscrimmage.app`],
                 components: [{ "/": "/*" }],
               },
             ],
@@ -782,7 +782,7 @@ export function createAppServer(options: AppServerOptions = {}): Server {
               relation: ["delegate_permission/common.handle_all_urls"],
               target: {
                 namespace: "android_app",
-                package_name: "club.fantasyfitness.app",
+                package_name: "com.playscrimmage.app",
                 sha256_cert_fingerprints: fingerprints,
               },
             },

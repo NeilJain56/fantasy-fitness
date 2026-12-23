@@ -43,9 +43,9 @@ final class BackgroundHealthSync {
     private let configKey = "ff_bg_sync_config_v1"
     private let lastRunKey = "ff_bg_sync_last_run_v1"
     private let lastResultKey = "ff_bg_sync_last_result_v1"
-    private let keychainService = "club.fantasyfitness.app.bg-sync"
+    private let keychainService = "com.playscrimmage.app.bg-sync"
     private let keychainAccount = "ingest-token"
-    private let queue = DispatchQueue(label: "club.fantasyfitness.bg-sync")
+    private let queue = DispatchQueue(label: "com.playscrimmage.bg-sync")
     private var observers: [HKObserverQuery] = []
     private var running = false
     private var pendingCompletions: [() -> Void] = []

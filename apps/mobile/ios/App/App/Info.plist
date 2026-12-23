@@ -43,10 +43,10 @@
         <key>CFBundleTypeRole</key>
         <string>Editor</string>
         <key>CFBundleURLName</key>
-        <string>club.fantasyfitness.app.deeplink</string>
+        <string>com.playscrimmage.app.deeplink</string>
         <key>CFBundleURLSchemes</key>
         <array>
-          <string>fantasyfitness</string>
+          <string>scrimmage</string>
         </array>
       </dict>
       <dict>
@@ -56,7 +56,7 @@
         <string>google-sign-in</string>
         <key>CFBundleURLSchemes</key>
         <array>
-          <string>com.googleusercontent.apps.302489519032-24h082h6lgrgju8rk1rd9acgu6c8v92j</string>
+          <string>com.googleusercontent.apps.302489519032-3heb0ojie1l3tn0ag2e32mf9qpmjn4lu</string>
         </array>
       </dict>
     </array>

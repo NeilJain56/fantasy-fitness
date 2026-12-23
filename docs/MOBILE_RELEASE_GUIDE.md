@@ -4,10 +4,10 @@ Scrimmage packages its web app (`apps/web/dist`) inside a **Capacitor 9** shell 
 
 ## 1. Shell Architecture
 
-- **App ID / package name:** `club.fantasyfitness.app` (internal id kept from the old Fantasy Fitness name; the user-visible name is **Scrimmage**).
+- **App ID / package name:** `com.playscrimmage.app`; the user-visible name is **Scrimmage**.
 - **API target:** prod builds leave `VITE_API_BASE_URL` unset (defaults to `https://app.playscrimmage.com`); staging builds set `VITE_API_BASE_URL=https://app.fantasyfitness.club` (invite links follow it unless `VITE_PUBLIC_APP_ORIGIN` is set).
 - **Devices:** iPhone only (`TARGETED_DEVICE_FAMILY = "1"`), iOS 16.0+, SwiftUI entry point (`App.swift` + `CapacitorView.swift` returning `MainViewController`, which registers the app's own plugins). Android `minSdkVersion 26`, compile/target SDK 37, R8 on for release, `android:allowBackup="false"`.
-- **Deep links:** `fantasyfitness://` in `Info.plist` and `AndroidManifest.xml`. Universal Links / App Links are served by `apps/api` when `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` are set on Cloud Run.
+- **Deep links:** `scrimmage://` in `Info.plist` and `AndroidManifest.xml`. Universal Links / App Links are served by `apps/api` when `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` are set on Cloud Run.
 - **Assets:** `python3 scripts/generate-mobile-assets.py` (app icons, splashes, Android adaptive icons, `apps/mobile/store-assets/play-store-icon-512x512.png` and `play-feature-graphic-1024x500.png`).
 - **Workspace isolation:** `apps/mobile/` is not a Bun workspace (`npm ci` inside it) and is excluded from the Cloud Run upload.
 - **iOS dependencies:** Swift Package Manager (`apps/mobile/ios/App/CapApp-SPM/`, `packageTraits: ["Google"]` so the Facebook SDK is not linked). Requires **Xcode 27+**.
@@ -38,11 +38,11 @@ Scrimmage packages its web app (`apps/web/dist`) inside a **Capacitor 9** shell 
 | Variable (optional) | `BUILD_NUMBER_OFFSET` | Added to the run number |
 | iOS secret | `IOS_GOOGLE_SERVICE_INFO_PLIST_B64` | base64 of `GoogleService-Info.plist` (Firebase iOS app) |
 | iOS secret | `IOS_DIST_CERT_P12_B64`, `IOS_DIST_CERT_PASSWORD` | Apple Distribution certificate (.p12) and its password |
-| iOS secret | `IOS_PROVISION_PROFILE_B64` | App Store provisioning profile for `club.fantasyfitness.app` with HealthKit and Sign in with Apple |
+| iOS secret | `IOS_PROVISION_PROFILE_B64` | App Store provisioning profile for `com.playscrimmage.app` with HealthKit and Sign in with Apple |
 | iOS secret | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_B64` | App Store Connect API key id, issuer id and base64 of `AuthKey_<id>.p8` |
 | Android secret | `ANDROID_GOOGLE_SERVICES_JSON_B64` | base64 of `google-services.json` (Firebase Android app) |
 | Android secret | `ANDROID_UPLOAD_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Play upload keystore and its credentials |
-| Android secret | `PLAY_SERVICE_ACCOUNT_JSON` | Play Console service account JSON with release permissions on `club.fantasyfitness.app` |
+| Android secret | `PLAY_SERVICE_ACCOUNT_JSON` | Play Console service account JSON with release permissions on `com.playscrimmage.app` |
 
 Submitting for review stays manual: pick the TestFlight build in App Store Connect, and promote the Play draft from the internal track.
 
@@ -112,10 +112,10 @@ Client error reports (`POST /api/client-errors`) carry the error message, stack,
 
 ### Apple
 
-1. **App ID:** register `club.fantasyfitness.app` with **HealthKit** (with background delivery) and **Sign in with Apple**.
-2. **Firebase iOS app:** register `club.fantasyfitness.app` in Firebase (`dynamic-arcade-d5zxv`), download `GoogleService-Info.plist` (gitignored; CI gets it from `IOS_GOOGLE_SERVICE_INFO_PLIST_B64`) and add its `REVERSED_CLIENT_ID` URL scheme to `Info.plist`.
+1. **App ID:** register `com.playscrimmage.app` with **HealthKit** (with background delivery) and **Sign in with Apple**.
+2. **Firebase iOS app:** register `com.playscrimmage.app` in Firebase (`dynamic-arcade-d5zxv`), download `GoogleService-Info.plist` (gitignored; CI gets it from `IOS_GOOGLE_SERVICE_INFO_PLIST_B64`) and add its `REVERSED_CLIENT_ID` URL scheme to `Info.plist`.
 3. **Sign in with Apple in Firebase (required before review, because Delete Account revokes the Apple token):**
-   1. Apple Developer → Identifiers → **Services IDs**: create one (for example `club.fantasyfitness.app.signin`), enable Sign in with Apple, set the primary App ID to `club.fantasyfitness.app`, and add the return URL `https://<firebase-auth-domain>/__/auth/handler`.
+   1. Apple Developer → Identifiers → **Services IDs**: create one (for example `com.playscrimmage.app.signin`), enable Sign in with Apple, set the primary App ID to `com.playscrimmage.app`, and add the return URL `https://<firebase-auth-domain>/__/auth/handler`.
    2. Apple Developer → **Keys**: create a key with Sign in with Apple enabled for that App ID, download the `.p8` and note the Key ID.
    3. Firebase Console → Authentication → Sign-in method → **Apple**: enable it and fill in the Services ID, Apple Team ID, Key ID and private key.
 4. **Signing for CI:** create an Apple Distribution certificate, an App Store provisioning profile for the App ID, and an App Store Connect API key (App Manager), then store them as the secrets in section 2.
@@ -123,7 +123,7 @@ Client error reports (`POST /api/client-errors`) carry the error message, stack,
 ### Google Play
 
 1. **Upload keystore:** generate it and keep it out of git (`*.jks`, `*.keystore`, `keystore.properties` are ignored). Locally, `apps/mobile/android/app/build.gradle` reads `apps/mobile/android/keystore.properties` or `ANDROID_KEYSTORE_FILE` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`.
-2. **Firebase Android app:** register `club.fantasyfitness.app`, add the upload and Play App Signing SHA-1/SHA-256 fingerprints, and download `google-services.json` (gitignored).
+2. **Firebase Android app:** register `com.playscrimmage.app`, add the upload and Play App Signing SHA-1/SHA-256 fingerprints, and download `google-services.json` (gitignored).
 3. **Play service account:** create one in Google Cloud, invite it in Play Console with release permissions for the app, and store its JSON as `PLAY_SERVICE_ACCOUNT_JSON`.
 4. Set `ANDROID_SHA256_CERT_FINGERPRINTS` (Play App Signing key) and `APPLE_TEAM_ID` on the Cloud Run services so App Links / Universal Links verify.
 

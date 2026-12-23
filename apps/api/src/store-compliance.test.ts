@@ -76,14 +76,14 @@ describe("store submission compliance APIs", () => {
     const aasaRes = await fetch(`${baseUrl}/.well-known/apple-app-site-association`);
     expect(aasaRes.status).toBe(200);
     const aasa = (await aasaRes.json()) as { applinks: { details: Array<{ appIDs: string[] }> } };
-    expect(aasa.applinks.details[0]?.appIDs).toEqual(["ABCDE12345.club.fantasyfitness.app"]);
+    expect(aasa.applinks.details[0]?.appIDs).toEqual(["ABCDE12345.com.playscrimmage.app"]);
 
     const assetLinksRes = await fetch(`${baseUrl}/.well-known/assetlinks.json`);
     expect(assetLinksRes.status).toBe(200);
     const assetLinks = (await assetLinksRes.json()) as Array<{
       target: { package_name: string; sha256_cert_fingerprints: string[] };
     }>;
-    expect(assetLinks[0]?.target.package_name).toBe("club.fantasyfitness.app");
+    expect(assetLinks[0]?.target.package_name).toBe("com.playscrimmage.app");
     expect(assetLinks[0]?.target.sha256_cert_fingerprints).toHaveLength(1);
   });
 
