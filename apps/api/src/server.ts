@@ -8,6 +8,7 @@ import {
   type CanonicalHosts,
   DEFAULT_CANONICAL_HOSTS,
   resolveCanonicalHosts,
+  SUPPORT_EMAIL,
 } from "./canonical-hosts.js";
 import { type FirebaseAppConfig, loadFirebaseAppConfig } from "./firebase-config.js";
 import { FirebaseAuthVerifier, FirestoreAppStore } from "./firebase-store.js";
@@ -342,6 +343,35 @@ function sanitizeOptionalHttpsUrl(
  * the `CANONICAL_SITE_DOMAIN` env var via resolveCanonicalHosts(); these are the
  * values used when that var is unset or invalid.
  */
+/**
+ * Writes one structured line for a request that failed with a server error, so
+ * Cloud Logging shows the cause next to the 500. Logs the path only (no query
+ * string, headers or body) to keep tokens and personal data out of the logs.
+ */
+export function logRequestError(req: IncomingMessage, err: unknown): void {
+  const path = (req.url ?? "").split("?")[0] ?? "";
+  const error =
+    err instanceof Error
+      ? {
+          name: err.name,
+          message: err.message,
+          ...(typeof (err as { code?: unknown }).code !== "undefined"
+            ? { code: String((err as { code?: unknown }).code) }
+            : {}),
+          stack: err.stack,
+        }
+      : { message: String(err) };
+  console.error(
+    JSON.stringify({
+      severity: "ERROR",
+      message: `${req.method ?? "GET"} ${path} failed: ${error.message}`,
+      method: req.method ?? "GET",
+      path,
+      error,
+    }),
+  );
+}
+
 export const CANONICAL_SITE_HOST = DEFAULT_CANONICAL_HOSTS.site;
 export const CANONICAL_WWW_HOST = DEFAULT_CANONICAL_HOSTS.www;
 export const CANONICAL_APP_HOST = DEFAULT_CANONICAL_HOSTS.app;
@@ -483,24 +513,72 @@ function renderPrivacyHtml(hosts: CanonicalHosts): string {
   <body>
     <header><strong>Scrimmage</strong></header>
     <main>
-      <h1>Privacy Policy &amp; Health Data Limited Use</h1>
-      <p class="meta">Effective date: December 18, 2026 &middot; Applies to the Scrimmage web app, iOS app (Apple HealthKit), and Android app (Google Health Connect).</p>
-      <p>Scrimmage helps private friend leagues compete fairly in weekly head-to-head fitness matchups using metrics synced from your wearable (Apple Watch, Garmin, Pixel Watch, and WHOOP) via Apple Health and Google Health Connect.</p>
-      <h2>Health &amp; Fitness Data We Read</h2>
+      <h1>Privacy Policy</h1>
+      <p class="meta">Effective date: December 22, 2026 &middot; Applies to the Scrimmage web app, iOS app (Apple HealthKit), and Android app (Health Connect).</p>
+      <p>Scrimmage runs private fitness leagues: friends compete in weekly head-to-head matchups scored from the steps, sleep, and workouts their watches (Apple Watch, Garmin, Pixel Watch, and WHOOP, through Apple Health or Health Connect) already record. This policy explains what we collect, why, who can see it, and the choices you have. Questions or requests: <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</p>
+
+      <h2>What We Collect</h2>
       <ul>
-        <li><strong>Daily steps, sleep duration (asleep stages only), active/exercise minutes, and workout sessions</strong> to compute weekly matchup scores.</li>
-        <li><strong>Heart-rate samples during workouts or daily readings</strong> solely to compute capped Zone 2 aerobic minutes.</li>
-        <li><strong>Optional resting heart rate</strong> solely to calculate personal cardio trend bonuses.</li>
-        <li>We <strong>do not</strong> request write access to Apple HealthKit or Google Health Connect.</li>
+        <li><strong>Account details:</strong> the email address and name your Apple or Google sign-in shares with us, and a sign-in identifier.</li>
+        <li><strong>Profile and league details:</strong> your team name, time zone, notification preferences, the leagues you create or join, invite codes, weekly Ally picks, and people you block.</li>
+        <li><strong>Health and fitness data</strong>, read only with your permission from Apple Health or Health Connect:
+          <ul>
+            <li>Daily step counts. Steps you type in by hand are left out of scoring.</li>
+            <li>Sleep sessions (asleep stages only).</li>
+            <li>Workout sessions: type, start and end time, and duration.</li>
+            <li>Heart rate during workouts, used only to work out time in Zone 2. The individual readings are sent to our servers to do that calculation and are not stored; we keep only the resulting minutes.</li>
+            <li>Resting heart rate, for the cardio trend bonus.</li>
+            <li>The name of the app or device that recorded each item, so we can help you fix sync problems.</li>
+          </ul>
+        </li>
+        <li><strong>A personal sync token</strong> for your phone. We store only a scrambled (hashed) copy on our servers; your phone keeps it in its secure storage (Keychain or Android Keystore).</li>
+        <li><strong>Basic technical logs</strong> (request time, address requested, error details) kept for up to 30 days to keep the service running and secure.</li>
       </ul>
-      <h2>Apple HealthKit Commitment</h2>
-      <p>Data read from Apple HealthKit is used exclusively to power your Scrimmage scores inside leagues you choose to join. We never use HealthKit data for advertising, marketing, or analytics profiling, and we never sell or transfer HealthKit data to third-party data brokers.</p>
-      <h2>Google Health Connect Limited Use</h2>
-      <p>Scrimmage's use and transfer of information received from Health Connect adheres to the Health Connect Permissions policy, including the Limited Use requirements. Health Connect data is used strictly to provide user-facing fantasy league scoring, weekly matchup breakdowns, and optional Ally Flex metric picks that you explicitly join.</p>
-      <h2>What League Members Can See</h2>
-      <p>Only members inside your private league can see your weekly category totals and matchup score. Raw minute-by-minute heart-rate samples remain on your device and are never uploaded to our servers; only aggregated daily totals and summarized workout durations are synced.</p>
-      <h2>Data Retention &amp; Permanent Deletion</h2>
-      <p>Your synced health metrics and workout summaries are retained only while your account is active, until you delete them. You can revoke watch access at any time in Apple Health (iOS Settings &rarr; Privacy &amp; Security &rarr; Health) or Google Health Connect settings. To permanently erase all stored metrics, workouts, and sync tokens from our servers, use the <strong>Delete All My Health Data</strong> action inside the <strong>Privacy &amp; Data Control</strong> modal (or send an authenticated <code>DELETE /api/me/data</code> request).</p>
+      <p>We never ask for permission to write to Apple Health or Health Connect, and we don't use advertising identifiers, ad networks, or third-party analytics or tracking tools.</p>
+
+      <h2>How We Use It</h2>
+      <p>Only to run Scrimmage: to sign you in, compute your daily totals and weekly matchup scores, show your league's standings, and support you when something goes wrong. We do not sell your data, use it for advertising, or use it to build profiles of you.</p>
+
+      <h2>What Other People Can See</h2>
+      <p>Members of a league you join can see your team name, your matchup scores, and your daily and weekly totals for each scoring category (such as steps, sleep, and Zone 2 minutes). They cannot see your email, which watch or phone you use, individual heart-rate readings, or the leagues you're in elsewhere. Nobody outside your leagues can see your data.</p>
+
+      <h2>Apple HealthKit and Health Connect</h2>
+      <p>Data from Apple HealthKit is used only to provide Scrimmage's scoring and league features. It is never used for advertising or marketing, never sold, and never shared with data brokers or other third parties except the service providers below, who process it only on our behalf.</p>
+      <p>Scrimmage's use and transfer of information received from Health Connect adheres to the <a href="https://support.google.com/googleplay/android-developer/answer/9888170">Health Connect Permissions policy</a>, including the Limited Use requirements.</p>
+
+      <h2>Service Providers</h2>
+      <p>We use a small number of providers to run the service. They may process your data only to provide their service to us:</p>
+      <ul>
+        <li><strong>Google Cloud and Firebase</strong> (Google LLC): app hosting, sign-in, and our database, located in the United States.</li>
+        <li><strong>Cloudflare</strong>: secure network delivery between your device and our servers.</li>
+        <li><strong>Apple and Google sign-in</strong>: to verify who you are when you log in.</li>
+      </ul>
+      <p>We may disclose information if the law requires it, to protect people's safety, or as part of a merger or sale of the business, in which case this policy would continue to apply to your data.</p>
+
+      <h2>How Long We Keep It</h2>
+      <p>We keep your data while your account is open. When you delete your health data or your account, we remove it from our live systems right away; copies in encrypted backups expire within 30 days.</p>
+
+      <h2>Your Choices and Rights</h2>
+      <ul>
+        <li><strong>Stop sharing health data</strong> at any time in iPhone Settings &rarr; Privacy &amp; Security &rarr; Health &rarr; Scrimmage, or in Health Connect's app permissions on Android.</li>
+        <li><strong>Delete your synced health data</strong> in the app under Settings &rarr; Privacy &amp; Data Control.</li>
+        <li><strong>Delete your account</strong> and everything tied to it in the app under Settings &rarr; Delete Account, or follow the steps on our <a href="${hosts.siteOrigin}/support#delete-account">support page</a>.</li>
+        <li><strong>Get a copy of your data, correct it, or ask us anything</strong> by emailing <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> from the address on your account. We respond within 30 days (45 days where the law allows) and never charge for these requests. If we decline a request, you can reply to appeal and we'll review it again.</li>
+      </ul>
+      <p>These rights apply to everyone, wherever you live, including rights under state privacy laws such as those in California and Washington.</p>
+
+      <h2>Washington Consumer Health Data</h2>
+      <p>The health and fitness data described above is "consumer health data" under Washington's My Health My Data Act. We collect it from you (through Apple Health or Health Connect, with your permission) to provide league scoring, share it only with the league members and service providers described above, and never sell it. You can access, delete, or withdraw consent for it as described in "Your Choices and Rights."</p>
+
+      <h2>Security</h2>
+      <p>Data is encrypted in transit and at rest, sync tokens are stored only in scrambled form, and access to our systems is limited. No system is perfectly secure, and we will notify you if a breach affects your information as the law requires.</p>
+
+      <h2>Children</h2>
+      <p>Scrimmage is for people 13 and older. We don't knowingly collect data from children under 13; if you believe a child has created an account, email us and we will delete it.</p>
+
+      <h2>Changes</h2>
+      <p>If we change this policy, we'll update the effective date above, and for significant changes we'll let you know in the app before they take effect.</p>
+
       <h2>Back to Scrimmage</h2>
       <p><a href="${hosts.appOrigin}">Open Scrimmage App &rarr;</a> &middot; <a href="${hosts.siteOrigin}">${hosts.site}</a></p>
     </main>
@@ -844,6 +922,15 @@ export function createAppServer(options: AppServerOptions = {}): Server {
 
       sendJson(res, 404, { error: "Not Found" });
     })().catch((err: unknown) => {
+      if (err instanceof HttpError && err.statusCode < 500) {
+        if (res.headersSent) {
+          res.destroy();
+          return;
+        }
+        sendJson(res, err.statusCode, { error: err.message, code: err.code });
+        return;
+      }
+      logRequestError(req, err);
       if (res.headersSent) {
         res.destroy();
         return;

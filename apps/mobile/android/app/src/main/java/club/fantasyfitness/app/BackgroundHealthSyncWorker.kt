@@ -8,9 +8,7 @@ import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
-import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.metadata.Metadata
-import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.work.CoroutineWorker
@@ -20,7 +18,6 @@ import java.net.URL
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
-import java.time.Period
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.reflect.KClass
@@ -73,7 +70,7 @@ class BackgroundHealthSyncWorker(context: Context, params: WorkerParameters) :
         // Sleep is read from the evening before so the first day's night is complete.
         val sleepStart = windowStart.minus(Duration.ofHours(18))
 
-        val steps = readSteps(client, windowStartLocal, LocalDateTime.ofInstant(now, zone), zone)
+        val steps = StepsReader.readDailySteps(client, windowStartLocal, LocalDateTime.ofInstant(now, zone), zone)
         val sleep = readSleep(client, sleepStart, now)
         val sessions =
             readAll(client, ExerciseSessionRecord::class, windowStart, now)
@@ -102,6 +99,7 @@ class BackgroundHealthSyncWorker(context: Context, params: WorkerParameters) :
                     .put("startDate", ISO.format(record.time))
                     .put("value", record.beatsPerMinute.toDouble())
                     .put("sourceName", sourceName(record.metadata))
+                    .markManual(record.metadata)
             )
         }
 
@@ -122,33 +120,6 @@ class BackgroundHealthSyncWorker(context: Context, params: WorkerParameters) :
         return upload(config.apiBaseUrl, token, body)
     }
 
-    private suspend fun readSteps(
-        client: HealthConnectClient,
-        start: LocalDateTime,
-        end: LocalDateTime,
-        zone: ZoneId,
-    ): JSONArray {
-        val buckets =
-            client.aggregateGroupByPeriod(
-                AggregateGroupByPeriodRequest(
-                    metrics = setOf(StepsRecord.COUNT_TOTAL),
-                    timeRangeFilter = TimeRangeFilter.between(start, end),
-                    timeRangeSlicer = Period.ofDays(1),
-                )
-            )
-        val out = JSONArray()
-        for (bucket in buckets) {
-            val count = bucket.result[StepsRecord.COUNT_TOTAL] ?: continue
-            out.put(
-                JSONObject()
-                    .put("startDate", ISO.format(bucket.startTime.atZone(zone).toInstant()))
-                    .put("endDate", ISO.format(bucket.endTime.atZone(zone).toInstant()))
-                    .put("count", count)
-            )
-        }
-        return out
-    }
-
     /** Matches the foreground plugin: only sessions with stage data, stages named the same way. */
     private suspend fun readSleep(client: HealthConnectClient, start: Instant, end: Instant): JSONArray {
         val out = JSONArray()
@@ -161,6 +132,7 @@ class BackgroundHealthSyncWorker(context: Context, params: WorkerParameters) :
                         .put("endDate", ISO.format(stage.endTime))
                         .put("stage", name)
                         .put("sourceName", sourceName(session.metadata))
+                        .markManual(session.metadata)
                 )
             }
         }
@@ -176,6 +148,11 @@ class BackgroundHealthSyncWorker(context: Context, params: WorkerParameters) :
             .put("endDate", ISO.format(session.endTime))
             .put("durationSec", Duration.between(session.startTime, session.endTime).seconds)
             .put("sourceName", sourceName(session.metadata))
+            .markManual(session.metadata)
+
+    /** Flags hand-entered records so scoring skips them (the server drops recordingMethod "manual"). */
+    private fun JSONObject.markManual(metadata: Metadata): JSONObject =
+        if (metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) put("recordingMethod", "manual") else this
 
     private suspend fun <T : Record> readAll(
         client: HealthConnectClient,
