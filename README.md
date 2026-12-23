@@ -66,3 +66,7 @@ Details, including the manual `gcloud` fallback, are in [`docs/ARCHITECTURE.md`]
   - [ADR-0003: Native watch onboarding via Capacitor](./docs/adr/0003-seamless-native-watch-onboarding-capacitor.md)
   - [ADR-0004: Standalone marketing site](./docs/adr/0004-standalone-marketing-site-architecture.md)
   - [ADR-0005: Native health hub and watch-only ingestion](./docs/adr/0005-universal-native-health-hub-watch-only.md)
+
+## License
+
+Proprietary: the code is public to read, not to reuse. Copying, modifying, redistributing or deploying it needs written permission. See [LICENSE](./LICENSE).
