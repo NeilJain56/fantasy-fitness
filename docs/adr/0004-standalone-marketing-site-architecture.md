@@ -1,6 +1,6 @@
 # ADR-0004: Standalone Zero-Runtime-Dependency Marketing Site (`apps/marketing/`)
 
-> **Update (2026-12-22):** The marketing build (`apps/marketing/dist`) is now served by the main API service on the apex `playscrimmage.com` (staging: `fantasyfitness.club`), behind the Cloudflare edge router. The separate `fantasy-fitness-site` service and the `*.cloud.run` URLs below are historical; `apps/marketing/server.mjs` remains as a standalone server.
+> **Update (2026-12-22):** The marketing build (`apps/marketing/dist`) is now served by the main API service on the apex `playscrimmage.com` (staging: `fantasyfitness.club`), behind the Cloudflare edge router. The separate `fantasy-fitness-site` service and the `*.cloud.run` URLs below are historical; the service was deleted and `apps/marketing/server.mjs` removed on 2026-12-23.
 >
 > **Update (2026-12-20):** The public demo (demo host, demo leagues, client demo engine) was removed in favor of staging; see [`remove-demo.md`](../specs/remove-demo.md). Demo references below are historical.
 
