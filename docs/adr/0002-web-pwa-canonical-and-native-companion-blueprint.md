@@ -1,5 +1,7 @@
 # ADR-0002: Web PWA Canonical Strategy & Phase 2 Thin Native Companion Blueprint
 
+> **Update (2026-12-22):** Partly superseded. The native app became the full experience and the web a read-only scoreboard ([ADR-0003](./0003-seamless-native-watch-onboarding-capacitor.md), [ADR-0005](./0005-universal-native-health-hub-watch-only.md)); Strava/Fitbit/Shortcuts sync is retired, and league chat was removed before launch. The product is now called **Scrimmage**.
+
 - **Date:** 2026-12-18
 - **Status:** `Accepted`
 - **Deciders:** NeilJain56, Stage 1 Think Tank Swarm (`product-architect`, `thinker-product`, `thinker-architect`, `thinker-devil`)

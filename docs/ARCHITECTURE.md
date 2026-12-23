@@ -1,86 +1,127 @@
-# Fantasy Fitness — Architecture
+# Scrimmage — Architecture
 
-- **Status:** `Accepted (v1 MVP)` — see [`ADR-0001`](./adr/0001-tech-stack.md).
+- **Status:** `Accepted` — see [`ADR-0001`](./adr/0001-tech-stack.md) (stack) and [`ADR-0005`](./adr/0005-universal-native-health-hub-watch-only.md) (watch-only ingestion).
+- Scrimmage was formerly called Fantasy Fitness; internal identifiers (bundle id `club.fantasyfitness.app`, `@fantasy-fitness/*` packages, Cloud Run service and Firestore database names) keep the old name.
 
 ## 1. Tech Stack
 
-- **Core Domain / Scoring Engine (`packages/scoring-engine`):** Zero-dependency pure TypeScript + Vitest fail-if-broken tests.
-- **Wearable Connectors (`packages/connectors`):** Pure TypeScript normalization adapters (`DailyMetricSnapshot`, `WorkoutEvent`, `WearableConnector`) supporting Apple HealthKit and Android Health Connect (`@fantasy-fitness/connectors/native-health`) for **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP**, plus a deterministic mock-week generator used only by staging sample data (`ENABLE_MOCK_WATCH`). Manual activity logging, CSV/JSON file import, webhooks, and direct Strava/Fitbit OAuth are retired (`ADR-0005`).
-- **Backend API (`apps/api`):** Node.js 26 HTTP server (`node apps/api/dist/server.js`, Cloud Run `--no-build` compatible—no `Dockerfile`), verifying Firebase Auth ID tokens (`firebase-admin`), running `scoring-engine` server-authoritatively, enforcing watch-only ingest (`403 MANUAL_LOGGING_DISABLED`, `403 FORBIDDEN_SOURCE`, `410 WEBHOOK_RETIRED`, `410 OAUTH_PROVIDER_RETIRED`), serving `/api/sync/status` (`latestPull` receipt + WHOOP 0-step day support), strict exact-origin CORS for HTTPS/`capacitor:` clients, runtime `/app-config.js` with optional App Store / Google Play URLs, and unauthenticated static `GET/HEAD /privacy` & `/terms`.
-- **Frontend (`apps/web`):** Shared React + Vite client serving both the hybrid Capacitor 9 mobile app (`isNative === true`: full setup, 2x2 4-watch onboarding, automatic syncs + anytime **Sync Now**, league creation/management, Ally Flex, IR Pass, Locker Room chat, and viewing) and the read-only **Web Scoreboard** (`app.playscrimmage.com`, `isWebViewer`: Matchups, Standings, 7-Day Watch Ledger + Check Data Pull, read-only chat/roster/rules, Privacy & Data Control, Sign Out, plus `Finish Setup in the Mobile App` handoff for unverified/0-league web users).
-- **Mobile Shell (`apps/mobile`):** Isolated Capacitor 9 iOS (iOS 16.0+, built with Xcode 27+, SwiftUI entry point, Swift Package Manager, `swift-tools-version: 6.1`, `Google`-only trait excluding Facebook SDK, read-only HealthKit entitlements + `PrivacyInfo.xcprivacy`) and Android (`minSdkVersion = 26`, compile/target SDK 37, `rgcfaIncludeGoogle = true`, `allowBackup="false"`, strictly 6 read-only Health Connect permissions) packaging project.
-- **Database & Auth:** Firebase Authentication (Google Sign-In + Sign in with Apple on native iOS; `skipNativeAuth: true` so JS SDK owns session state) + named Firestore Enterprise database (Starter Tier) guarded by audited `firestore.rules`.
-- **Tooling & Native CI:** `bun` workspaces (`packages/*`, `apps/api`, `apps/web`, `apps/marketing`) locally + Node 26 runtime, Biome (`lint`), TypeScript (`typecheck`), Vitest (`test`), [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), and [`.github/workflows/mobile-build.yml`](../.github/workflows/mobile-build.yml) (Android debug APK + iOS Simulator unsigned build).
+- **Scoring engine (`packages/scoring-engine`):** Zero-dependency TypeScript: scoring curves and caps, Ally Flex draw and invariants, week windows, schedules, playoffs and IR passes. Server-authoritative: the API runs it; the client only displays results.
+- **Connectors (`packages/connectors`):** Normalizers and validation for the two supported sources, `apple_healthkit` and `health_connect` (`@fantasy-fitness/connectors/native-health`), covering Apple Watch, Garmin, Pixel Watch and WHOOP. A deterministic mock-week generator feeds staging sample data only (`ENABLE_MOCK_WATCH=true`). Strava/Fitbit OAuth, webhooks, file import and manual logging are retired (`ADR-0005`).
+- **API (`apps/api`):** Node 26 HTTP server (`node apps/api/dist/server.js`, no Dockerfile; Cloud Run `--no-build`). Verifies Firebase Auth ID tokens with `firebase-admin` (revocation checks on by default on Cloud Run, cached 5 minutes per uid; `FIREBASE_CHECK_REVOKED=false` turns them off), accepts device sync tokens (`ff_sync_…`) for ingest, and serves by host: the marketing site on the apex, the web app on `app.`, an API landing page on `api.`, plus `/privacy`, `/terms`, `/support`, `/app-config.js` and `/.well-known/*` files.
+- **Web client (`apps/web`):** React + Vite. Inside the Capacitor app (`isNative`) it is the full experience: sign-in, watch onboarding, automatic syncs plus **Sync Now**, creating and joining leagues, Ally Flex, IR passes and commissioner tools. In a browser it is a read-only scoreboard (`isWebViewer`): Matchup, Standings, the last 7 days of watch totals, Privacy & Data Control, Sign Out, and a "Finish setup in the mobile app" handoff for users without a verified sync or a league. A root `ErrorBoundary` plus window `error` / `unhandledrejection` handlers report to `POST /api/client-errors` (at most 10 de-duplicated reports per session).
+- **Mobile shell (`apps/mobile`):** Capacitor 9. iOS 16.0+, built with Xcode 27+, Swift Package Manager, read-only HealthKit with background delivery, `PrivacyInfo.xcprivacy`. Android `minSdkVersion 26`, compile/target SDK 37, R8 on for release, `allowBackup="false"`, five Health Connect read permissions plus background read. Manually entered health records are dropped on the phone. The device sync token lives in the Keychain / Android Keystore.
+- **Auth and data:** Firebase Authentication (Google, plus Sign in with Apple on iOS; `skipNativeAuth: true` so the JS SDK owns the session) and two named Firestore Enterprise databases, `fantasy-fitness-db` (prod) and `fantasy-fitness-staging-db` (staging), both governed by [`firestore.rules`](../firestore.rules) via [`firebase.json`](../firebase.json).
+- **Tooling:** Bun workspaces (`packages/*`, `apps/api`, `apps/web`, `apps/marketing`; `apps/mobile` is separate and uses `npm ci`), Biome, TypeScript, Vitest, Firestore emulator rules tests (`bun run test:rules`).
 
 ## 2. Repository Layout
 
 ```text
 .
-├── .agents/plugins/dev-lifecycle/   # Prompt-first Antigravity rules, skills, & team personas
-├── .github/                         # PR template, Dependabot config, CI & Mobile Build workflows
-├── docs/                            # PRD, Architecture, Milestones, Metrics, Mobile Guide, specs/, adr/
+├── .agents/plugins/dev-lifecycle/   # Prompt files for AI coding agents (personas, skills); not executed by CI
+├── .github/workflows/               # ci, deploy, mobile-build, mobile-release, retry-ios-runner
+├── docs/                            # PRD, architecture, design, mobile release guide, specs/, adr/
+├── infra/cloudflare/edge-router/    # Cloudflare Worker (worker.js, wrangler.jsonc, tests)
+├── scripts/                         # build-deploy-dir.sh, smoke-check.sh, generate-mobile-assets.py
+├── tests/firestore-rules/           # Emulator tests for firestore.rules
 ├── packages/
-│   ├── scoring-engine/              # Pure TS scoring curves, Ally Flex rules, schedules, playoffs
-│   └── connectors/                  # WearableConnector adapters, CSV/JSON & native health normalizers
+│   ├── scoring-engine/              # Scoring, Ally Flex, schedules, playoffs
+│   └── connectors/                  # Apple HealthKit / Health Connect normalizers, staging mock week
 └── apps/
-    ├── api/                         # Server-authoritative ingestion, league API, /privacy & scoring runner
-    ├── web/                         # Broadcast React + Vite PWA (index.html) & Capacitor bridge
-    ├── mobile/                      # Isolated Capacitor 9 iOS (SPM) & Android (Gradle) shell
-    └── marketing/                   # Standalone zero-runtime-dep broadcast marketing front-site (ADR-0004)
+    ├── api/                         # HTTP server: API, host routing, legal pages, static apps
+    ├── web/                         # React + Vite client (in-app and browser scoreboard)
+    ├── mobile/                      # Capacitor 9 iOS (SPM) and Android (Gradle) shell
+    └── marketing/                   # Marketing site (ADR-0004), served by apps/api on the apex
 ```
 
-## 3. Data Model (Flat Top-Level Firestore Collections)
+## 3. API Surface
 
-- `leagues/{leagueId}`: `leagueId`, `name`, `commissionerUid`, `memberUids[]`, `memberProfiles`, `timezone` (IANA), `seasonStartDate`, `totalWeeks`, `regularSeasonWeeks`, `statCorrectionHours`, `activeRulesetVersion`, `useLeagueMedian`, `irPassesPerSeason`, `irUsageByUser` (no invite hashes stored here).
-- `leagueInvites/{tokenHash}`: server-only revocable invites (`inviteId`, `tokenHash`, `leagueId`, `createdByUid`, `createdAt`, `expiresAt`, `maxUses`, `usedCount`, `revokedAt?`). Each league has one shared invite: an 8-character code (no look-alike characters, shown as `K7QX-2MXP`) that the commissioner shares as a code or `/?join=` link, kept in `shareCode` so it can be shown again. It works until the league is full or the Week 1 schedule locks; `POST /api/leagues/{id}/share-invite` returns it (creating it if needed) and `…/share-invite/reset` replaces it. Join and preview accept the code in any case or spacing, or the whole link. Older `ff_inv_` codes keep working.
-- `rulesets/{rulesetId}`: `rulesetId`, `leagueId`, `version`, `effectiveFromWeek`, `memberUids[]`, immutable copy of metric caps/weights/bell curves (`ruleset`), `createdByUid`, `createdAt`.
-- `dailySnapshots/{snapshotId}`: keyed deterministically using delimiter-safe SHA-256 hex key `sha256("${uid}\0${source}\0${localDate}")` — `idempotencyKey`, `userId`, `localDate` (`YYYY-MM-DD`), `source`, `provenance` (`oauth` | `watch` | `shortcut` | `manual` | `simulator`), `steps`, `sleepMinutes`, `zone2Minutes`, `activeMinutes`, `workoutCount`, `vo2Max?`, `restingHr?`.
-- `workouts/{workoutId}`: keyed deterministically via `sha256("${uid}\0${source}\0${externalId}")` (prevents `/` or `_` delimiter/path collisions on untrusted `externalId`) for deduplicated workout events.
-- `allyPicks/{pickId}`: keyed `${leagueId}_w${weekNumber}_${pickerId}` — `pickId`, `leagueId`, `weekNumber`, `pickerId`, `targetUserId`, `opponentUserId`, `metricCategory`, `memberUids[]`, `lockedAt`, `updatedAt` (server validates `targetUserId !== pickerId` and `targetUserId !== opponentUserId`, served solely via backend API).
-- `weeklyMatchups/{matchupId}`: server-owned — `matchupId`, `leagueId`, `weekNumber`, `memberUids[]`, `status` (`upcoming` | `live` | `correcting` | `final`), `homeUserId`, `awayUserId`, `homePoints`, `awayPoints`, `finalWinnerId?`, `updatedAt`.
-- `ingestTokens/{tokenId}`: revocable personal webhook / native device sync tokens (max 10 active per user, supports `replaceExistingWithLabel` rotation) — `tokenId`, `tokenHash`, `userId`, `label`, `createdAt`, `lastUsedAt?`, `revokedAt?`.
-- `oauthConnections/{connectionId}`: server-only AES-256-GCM encrypted Strava/Fitbit OAuth credentials (`connectionId`, `userId`, `provider`, `externalAthleteId`, `accessTokenEnc`, `refreshTokenEnc`, `expiresAtUtc`, `scopes[]`, `connectedAt`, `lastSyncedAt?`, `lastSyncStatus?`).
-- `oauthStateNonces/{nonceId}`: server-only single-use PKCE/CSRF OAuth state nonces (`nonce`, `userId`, `provider`, `redirectUri`, `expiresAt`, `createdAt`, `usedAt?`).
-- `leagueMessages/{messageId}`: private in-league locker room chat messages (`messageId`, `leagueId`, `memberUids[]`, `authorUid`, `authorName`, `weekNumber?`, `body`, `reactions`, `createdAt`).
+All routes live in `apps/api/src/server.ts` and `apps/api/src/routes/{leagues,ingest,oauth}.ts`.
 
-## 4. Security, Fairness & Timezone Invariants
+- **Public:** `GET/HEAD /api/health` (also `/healthz`; reports `store`), `GET/HEAD /api/config/public`, `POST /api/client-errors`, `POST /api/leagues/invites/preview`.
+- **Profile and account:** `GET/PATCH /api/me/profile`, `GET /api/me/sync-status`, `GET /api/me/metrics`, `DELETE /api/me/data` (body `{ "confirm": "DELETE_MY_DATA" }`), `DELETE /api/me/account` (body `{ "confirm": "DELETE_MY_ACCOUNT" }`).
+- **Ingest:** `POST /api/ingest/metrics`, `POST /api/ingest/native-raw`; sync tokens via `GET/POST /api/tokens/ingest` and `DELETE /api/tokens/ingest/{tokenId}` (max 10 active per user, rotation by label). `POST /api/dev/mock-watch-sync` exists only when `ENABLE_MOCK_WATCH=true` (staging).
+- **Leagues:** `GET/POST /api/leagues`, `POST /api/leagues/join`, `GET/PATCH/DELETE /api/leagues/{id}`, `PATCH …/members/me`, `POST …/members/{uid}/drop`, `POST …/lock-schedule`, `POST …/leave`, `POST …/share-invite` and `…/share-invite/reset`, `GET/POST …/invites`, `DELETE …/invites/{inviteId}`, `POST …/rulesets`, `PUT …/weeks/{n}/ally-pick`, `POST …/weeks/{n}/ir-pass`, `GET …/ir-preview`, `GET …/weeks/{n}/matchups`, `GET …/standings`.
+- **Retired (kept so old clients get a clear answer):** `/api/oauth/*` → `410 OAUTH_PROVIDER_RETIRED`; `POST /api/ingest/health-auto-export` and `POST /api/ingest/test` → `410 WEBHOOK_RETIRED`; manual or browser-submitted watch data on `/api/ingest/metrics` → `403 MANUAL_LOGGING_DISABLED` / `403 FORBIDDEN_SOURCE`.
 
-- **Strict Server-Authoritative Writes & User Purge (`DELETE /api/me/data`):** All domain mutations (`leagues`, `leagueInvites`, `rulesets`, `dailySnapshots`, `workouts`, `allyPicks`, `weeklyMatchups`, `ingestTokens`, `oauthConnections`, `oauthStateNonces`, and `leagueMessages`) flow through verified `apps/api` endpoints (`allow write: if false;` on clients in `firestore.rules`; `allow read, write: if false;` on `rulesets`, `weeklyMatchups`, `leagueMessages`, `ingestTokens`, `oauthConnections`, `oauthStateNonces`, `leagueInvites`, and `allyPicks`). Signed-in users can permanently purge their health snapshots, workouts, sync tokens, OAuth connections, and OAuth nonces via `DELETE /api/me/data` with explicit confirmation.
-- **Private Health Data ACLs:** Signed-in league members can read `leagues` only when `request.auth.uid in resource.data.memberUids` and can read only their own `dailySnapshots` / `workouts` (`resource.data.userId == request.auth.uid`); all child league records (`rulesets`, `weeklyMatchups`, `leagueMessages`, `allyPicks`) are served strictly through verified `apps/api` endpoints checking live `/leagues/{leagueId}` membership.
-- **Field-Level Precedence & Browser Spoof Lock:** Within `(uid, localDate)`, scoring applies deterministic field-level precedence (`oauth (4)` > `watch (3)` > `shortcut (2)` > `manual (1)` > `simulator (0)` for gaps, with non-clobbering `Math.max` rollover on dual-connected OAuth workouts), blocks browser JWTs from claiming automated wearable provenance (`apple_healthkit`/`health_connect`/`apple_shortcut`/`health_auto_export`/`oauth`/`strava`/`fitbit`), and restricts `simulator` provenance strictly to `isDemo: true` leagues.
-- **League Timezone, DST Safety & Window Locks:** Weeks anchor to league/member IANA timezones (`Mon 00:00`–`Sun 23:59`, optional shift `dayResetHour`), locking `manual` edits strictly at Sunday night (`409 MANUAL_WINDOW_CLOSED`) while allowing automated `oauth`/`watch`/`shortcut` corrections until `statCorrectionEndsAt` (rolling `ingest_token` syncs skip finalized prior-week dates and report `skippedLockedCount`; manual/JWT writes return `409 FINALIZED_WEEK_LOCKED`), including cross-week workout `externalId` overwrite protection.
-- **Strict CORS & Native Store Privacy:** Exact-origin allowlist (`https:` / `capacitor:` in prod `K_SERVICE`, `Vary: Origin`, pre-auth `OPTIONS` preflight, headers on error responses), static unauthenticated `GET/HEAD /privacy` HTML, and `/.well-known/*` serving JSON or `404` (never SPA `index.html`).
-- **No Committed Credentials:** `.env*`, `firebase-applet-config.json`, `.firebaserc`, `GoogleService-Info.plist`, `google-services.json`, `*.keystore`, `*.jks`, `keystore.properties`, and private keys remain excluded via [`.gitignore`](../.gitignore) and [`.gcloudignore`](../.gcloudignore).
+## 4. Data Model (flat top-level Firestore collections)
 
-## 5. Deployment
+- `leagues/{leagueId}`: `name`, `commissionerUid`, `memberUids[]`, `memberProfiles`, `timezone` (IANA), `seasonStartDate`, `totalWeeks`, `regularSeasonWeeks`, `statCorrectionHours`, `activeRulesetVersion`, `useLeagueMedian`, `irPassesPerSeason`, `irUsageByUser`, `lockedSchedule`. Older documents may still carry an unused `isDemo` field.
+- `leagueInvites/{tokenHash}`: server-only invites (`inviteId`, `tokenHash`, `leagueId`, `createdByUid`, `createdAt`, `expiresAt`, `maxUses`, `usedCount`, `revokedAt?`). Each league has one shared invite: an 8-character code (shown as `K7QX-2MXP`) shared as a code or `/?join=` link and kept in `shareCode`. It works until the league is full or the Week 1 schedule locks. Join and preview accept the code in any case or spacing, or the whole link; older `ff_inv_` codes keep working.
+- `rulesets/{rulesetId}`: versioned, immutable copies of caps/weights/curves with `effectiveFromWeek`.
+- `dailySnapshots/{snapshotId}`: id `sha256("${uid}\0${source}\0${localDate}")`; `userId`, `localDate`, `source`, `provenance`, `steps`, `sleepMinutes`, `zone2Minutes`, `activeMinutes`, `workoutCount`, `restingHr?`. Ingest writes `watch` provenance; staging sample data uses `simulator`.
+- `workouts/{workoutId}`: id `sha256("${uid}\0${source}\0${externalId}")`; de-duplicated workout events.
+- `allyPicks/{pickId}`: `${leagueId}_w${weekNumber}_${pickerId}`; server validates the target is neither the picker nor this week's opponent.
+- `weeklyMatchups/{matchupId}`: server-owned results (`status` `upcoming` | `live` | `correcting` | `final`, points, winner).
+- `ingestTokens/{tokenId}`: SHA-256 hashes of device sync tokens (`label`, `createdAt`, `lastUsedAt?`, `revokedAt?`).
+- `userProfiles/{uid}`: `teamName`, `timeZone`, `dayResetHour`, `updatedAt`.
+- Legacy collections from removed features (`leagueMessages`, `messageReports`, `userBlocks`, `oauthConnections`, `oauthStateNonces`) are no longer written. Account deletion still removes any leftover records in them.
 
-- **Main App (`fantasy-fitness`):** Google Cloud Run (`--no-build`, `node apps/api/dist/server.js` serving host-routed `apps/marketing/dist` + runtime `/app-config.js` with `appBaseUrl`, `iosAppUrl`, and `androidAppUrl` on `playscrimmage.com`, dedicated Login → Verified Sync / Web Viewer Handoff → Multi-League Read-Only Web Scoreboard + Settings app on `app.playscrimmage.com`, no public demo (staging replaces it, see [`specs/remove-demo.md`](./specs/remove-demo.md)), API on `api.playscrimmage.com` with `GET/HEAD /api/health`, transition URL `fantasy-fitness.cloud.run`, `/favicon.ico` SVG fallback, and `/privacy`; `PUBLIC_BASE_URL=https://app.playscrimmage.com`, optional `PUBLIC_IOS_APP_URL` / `PUBLIC_ANDROID_APP_URL`; `apps/mobile/` and `apps/marketing/` sources excluded via root `.gcloudignore` while `apps/marketing/dist/` compiled assets are included). Paired with Cloudflare edge routing (`fantasy-fitness-edge-router` Worker + `www` 301 redirect), Firebase Auth, and Firestore Enterprise. Native mobile (`club.fantasyfitness.app`) release steps live in [`MOBILE_RELEASE_GUIDE.md`](./MOBILE_RELEASE_GUIDE.md).
-- **Marketing Front-Site (`fantasy-fitness-site`, ADR-0004):** Separate Google Cloud Run service (`--source apps/marketing --no-build`, pure Node 26 `node server.mjs` serving `apps/marketing/dist` with zero runtime npm dependencies and runtime `/app-config.js` configured with `APP_BASE_URL` (default `https://app.playscrimmage.com`) and optional `IOS_APP_URL` / `ANDROID_APP_URL`), mapped to `https://get-fantasy-fitness.cloud.run`. All click-throughs are top-level navigations (optional App Store / Google Play mobile download links with beta fallback, plus `Open Web Scoreboard` at `https://app.playscrimmage.com/` and invite handoff `/?join=<code>`); zero cross-origin API calls required.
+## 5. Security, Fairness and Privacy
 
-### Domains (prod vs staging)
+- **Server-authoritative writes:** clients cannot write any collection (`allow write: if false`). Clients can read only leagues they belong to and their own `dailySnapshots` / `workouts`; everything else is denied and served through the API after a live membership check. Rules tests: `tests/firestore-rules`.
+- **Edge shared secret:** when `EDGE_SHARED_SECRET` is set, the API answers `403` to any request without a matching `x-edge-auth` header (constant-time compare, never logged). The Cloudflare Worker strips any client-supplied value and adds the secret, so the public `*.run.app` URLs cannot bypass Cloudflare.
+- **Security headers on every response:** HSTS, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a restrictive `Permissions-Policy`, COOP, and a CSP per response type. JSON and assets get `default-src 'none'`; the web app's CSP allows `script-src 'self'` plus hashes of its inline scripts and the Firebase / Google / Apple sign-in origins.
+- **Rate limits (in memory, per IP from `cf-connecting-ip`):** invite preview 30/min, join 20/min, `POST /api/ingest/*` 120/min, client errors 20/min; over the limit returns `429` with `Retry-After`.
+- **CORS:** exact-origin allowlist. Production allows the site and app origins, `PUBLIC_BASE_URL`, `capacitor://localhost`, `https://localhost` and `CORS_ALLOWED_ORIGINS`.
+- **Watch-only provenance:** sync tokens may submit only `apple_healthkit` or `health_connect`; browser sessions cannot claim wearable sources. The scoring engine still ranks provenance (`oauth` > `watch` > `shortcut` > `manual` > `simulator`) for older stored records.
+- **Week windows:** weeks run Mon 00:00–Sun 23:59 in the league or member timezone (optional `dayResetHour`). Watch corrections are accepted until the stat-correction window closes; later syncs skip finalized dates (`skippedLockedCount`) or return `409 FINALIZED_WEEK_LOCKED`.
+- **Account deletion (`DELETE /api/me/account`):** deletes health data, sync tokens and the profile, deletes leagues where the user is the only member, hands the commissioner role to another member elsewhere and leaves those leagues, then deletes the Firebase Auth user. History other members still see (past matchups, Ally picks, invites, rulesets, IR usage, schedules) is pointed at a random `deleted-user-…` id shown as "Former Manager". On iOS the app revokes the Sign in with Apple token first. `DELETE /api/me/data` removes health data and sync tokens only.
+- **Client error reports:** `POST /api/client-errors` takes at most 8 KB, redacts emails, JWTs, tokens and query strings, stores no user id or IP, and logs at `WARNING`.
+- **No committed credentials:** `.env*`, `GoogleService-Info.plist`, `google-services.json`, keystores and keys are ignored via [`.gitignore`](../.gitignore) and [`.gcloudignore`](../.gcloudignore).
 
-The product is branded **Scrimmage**. Prod and staging use the same host layout on different domains:
+## 6. Deploys
 
-| | Prod (`fantasy-fitness`) | Staging (`fantasy-fitness-staging`, internal only) |
+### Environments and domains
+
+| | Prod | Staging (internal only) |
 | :--- | :--- | :--- |
-| Site, marketing & legal pages | `https://playscrimmage.com` | `https://fantasyfitness.club` |
+| Cloud Run service | `fantasy-fitness` | `fantasy-fitness-staging` |
+| Runtime service account | `ff-prod-run@dynamic-arcade-d5zxv.iam.gserviceaccount.com` | `ff-staging-run@dynamic-arcade-d5zxv.iam.gserviceaccount.com` |
+| Firestore database | `fantasy-fitness-db` | `fantasy-fitness-staging-db` |
+| Site, marketing and legal pages | `https://playscrimmage.com` | `https://fantasyfitness.club` |
 | Web app | `https://app.playscrimmage.com` | `https://app.fantasyfitness.club` |
-| API landing | `https://api.playscrimmage.com` | `https://api.fantasyfitness.club` |
+| API | `https://api.playscrimmage.com` | `https://api.fantasyfitness.club` |
 | `www.` | 301 → apex | 301 → apex |
 
-- `apps/api` reads **`CANONICAL_SITE_DOMAIN`** (a plain hostname, e.g. `fantasyfitness.club`) and derives the `www.`, `app.` and `api.` hosts from it for host routing (www→apex redirect, api landing, apex `/?join=` → app redirect), default CORS origins, `appUrl`/`siteUrl` in responses, and the links on the landing, privacy, terms and support pages. Unset or invalid → `playscrimmage.com`. Set `CANONICAL_SITE_DOMAIN=fantasyfitness.club` on the staging service; prod can leave it unset.
-- The support email is always `support@playscrimmage.com`, on staging too.
-- Staging web/mobile builds use `VITE_API_BASE_URL=https://app.fantasyfitness.club`; native invite links follow it unless `VITE_PUBLIC_APP_ORIGIN` is set. Prod builds leave both unset (default `https://app.playscrimmage.com`).
-- Internal identifiers keep the old name: bundle id `club.fantasyfitness.app`, the `fantasyfitness://` scheme, Cloud Run service names, Firestore database ids, and storage keys.
+- Project `dynamic-arcade-d5zxv`, region `us-east1`. Each service runs as its own service account with Firestore access limited to its own database (prod may still be switching over to `ff-prod-run`).
+- One service serves all three hosts. `CANONICAL_SITE_DOMAIN` (a plain hostname) selects the domain; unset means `playscrimmage.com`. Staging sets `CANONICAL_SITE_DOMAIN=fantasyfitness.club` and `ENABLE_MOCK_WATCH=true`.
+- Other runtime configuration: `FIREBASE_PROJECT_ID` (required on Cloud Run), `FIRESTORE_DATABASE_ID`, `FIREBASE_WEB_*` (public web config), `EDGE_SHARED_SECRET`, `PUBLIC_BASE_URL`, optional `PUBLIC_IOS_APP_URL` / `PUBLIC_ANDROID_APP_URL` (store links in `/app-config.js`), `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (Universal Links / App Links), `CORS_ALLOWED_ORIGINS`.
+- The support email is `support@playscrimmage.com` everywhere. Staging mobile builds set `VITE_API_BASE_URL=https://app.fantasyfitness.club`; prod builds leave it unset.
 
-### Deploy commands
+### Edge router (Cloudflare)
 
-Build from a clean `main` with `bun run build`, then deploy from the repo root (Cloud Run uploads the prebuilt `dist/` folders; there is no container build):
+The `fantasy-fitness-edge-router` Worker ([`infra/cloudflare/edge-router`](../infra/cloudflare/edge-router)) owns all eight custom domains (apex, `www.`, `app.`, `api.` on both sites). It redirects `www.` to the apex, proxies everything else to the matching Cloud Run service with `x-forwarded-host`, marks staging `noindex`, and adds `x-edge-auth` from its `EDGE_SHARED_SECRET` secret (`wrangler secret put EDGE_SHARED_SECRET`). Deploy the Worker with the secret before setting `EDGE_SHARED_SECRET` on Cloud Run.
+
+### Deploy workflow
+
+[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) runs on a `v*` tag or via **Run workflow** with a ref:
+
+1. Builds once (`bun run build`), stages the source with `scripts/build-deploy-dir.sh .deploy`, starts it locally as a check, and uploads it as an artifact.
+2. Deploys `fantasy-fitness-staging` and runs `scripts/smoke-check.sh` against the staging hosts (site 200; `/api/health` 200 and unauthenticated `/api/me/profile` 401 on `app.` and `api.`; `app.` serves exactly the built `main-*.js`).
+3. Waits for approval on the `production` GitHub environment, deploys the same artifact to `fantasy-fitness`, and smoke-checks production. On failure it prints the rollback commands.
+
+It authenticates with Workload Identity Federation (repository variables `GCP_WIF_PROVIDER` and `GCP_DEPLOY_SA`; no keys). Service env vars, service accounts and scaling are left as they are; the workflow only ships code. Firestore rules are deployed separately (`firebase deploy --only firestore:rules` deploys them to both databases).
+
+### Manual fallback
+
+From a clean checkout of the commit to ship:
 
 ```bash
-gcloud beta run deploy fantasy-fitness-staging --source . --no-build --base-image nodejs26 --region us-east1 --project dynamic-arcade-d5zxv --quiet
-gcloud beta run deploy fantasy-fitness --source . --no-build --base-image nodejs26 --region us-east1 --project dynamic-arcade-d5zxv --quiet
-gcloud beta run deploy fantasy-fitness-site --source apps/marketing --no-build --base-image nodejs26 --command node --args server.mjs --region us-east1 --project dynamic-arcade-d5zxv --quiet
+bun install --frozen-lockfile
+bun run build
+scripts/build-deploy-dir.sh .deploy
+gcloud beta run deploy fantasy-fitness-staging --source .deploy --no-build --base-image nodejs26 --region us-east1 --project dynamic-arcade-d5zxv --quiet
+scripts/smoke-check.sh <main-*.js> https://fantasyfitness.club https://app.fantasyfitness.club https://api.fantasyfitness.club
+gcloud beta run deploy fantasy-fitness --source .deploy --no-build --base-image nodejs26 --region us-east1 --project dynamic-arcade-d5zxv --quiet
+scripts/smoke-check.sh <main-*.js> https://playscrimmage.com https://app.playscrimmage.com https://api.playscrimmage.com
 ```
 
-Deploy staging first and smoke-test (`/api/health`, an unauthenticated `/api/me/profile` returns `401`, the served `assets/main-*.js` matches the local build), then production. Roll back with `gcloud run services update-traffic <service> --to-revisions <revision>=100`.
+`<main-*.js>` is the file name in `apps/web/dist/assets/`. Roll back with `gcloud run services update-traffic <service> --to-revisions <revision>=100 --region us-east1 --project dynamic-arcade-d5zxv`.
+
+### Monitoring and backups
+
+- Cloud Monitoring uptime checks: "Scrimmage API health (prod)" on `https://api.playscrimmage.com/api/health`, and a matching staging check.
+- API 500s and client error reports are structured Cloud Logging entries.
+- The prod Firestore database has point-in-time recovery plus daily backups kept for 7 days.
+
+Native mobile releases are covered in [`MOBILE_RELEASE_GUIDE.md`](./MOBILE_RELEASE_GUIDE.md).

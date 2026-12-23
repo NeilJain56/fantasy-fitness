@@ -1,10 +1,11 @@
-# Fantasy Fitness — Milestones
+# Scrimmage — Milestones
 
 ## Current Focus
 
-- **Active Milestones:** Milestone 8 — `fantasyfitness.club` Domain, Frontsite & Edge Routing (`in progress`)
-- **2026-12-20:** The public demo sandbox was removed; staging (sample data) and production replace it. Old demo URLs 302 to `app.fantasyfitness.club` ([`specs/remove-demo.md`](./specs/remove-demo.md)).
-- **Latest Production Release:** Auth fix, Demo host routing & Login → Verified Sync → My Leagues + Settings (`PR #34`, `683a6c7`) live on Google Cloud Run (`us-east1`, `https://fantasy-fitness.cloud.run` / `https://app.fantasyfitness.club`) · Standalone marketing site `fantasy-fitness-site` (`PR #30`, `PR #32`, `PR #34`) live at `https://get-fantasy-fitness.cloud.run`
+- **Active milestone:** Store launch readiness: App Store and Google Play submission (see [`MOBILE_RELEASE_GUIDE.md`](./MOBILE_RELEASE_GUIDE.md)).
+- **2026-12-22:** Renamed to **Scrimmage** (PR #63). Production moved to `playscrimmage.com` (apex marketing, `app.`, `api.`); `fantasyfitness.club` is now internal staging. Pre-launch fixes (PR #64), automated backend deploys and mobile releases plus the edge router source (PR #65), and API/web hardening that removed league chat, mute and notification settings (PR #66).
+- **2026-12-20:** The public demo sandbox was removed; staging (sample data) and production replace it ([`specs/remove-demo.md`](./specs/remove-demo.md)).
+- Entries below are a historical log: URLs, service names and features in them describe the state at the time.
 
 ---
 
@@ -60,7 +61,7 @@
 - [x] `stack/m7-watches/03-capacitor-mobile-shell-and-packaging` (PR #28 `c8bd391`): Isolated `apps/mobile/` Capacitor 8 iOS (SPM `swift-tools-version: 6.1`, `Google`-only trait excluding Facebook SDK, read-only HealthKit entitlements + `PrivacyInfo.xcprivacy`) & Android (`minSdkVersion = 26`, `rgcfaIncludeGoogle = true`, `allowBackup="false"`, exact 6 read-only Health Connect permissions via `tools:node="remove"`), `docs/MOBILE_RELEASE_GUIDE.md` (`3/3 APPROVE`)
 - [x] `stack/m7-watches/04-mobile-ci-workflow-and-live-deploy` (PR #29 `9bac53b`): `.github/workflows/mobile-build.yml` (Android APK + merged-manifest audit on `ubuntu-latest`, iOS Simulator build + no-Facebook check on `macos-15`), `/privacy` data-URI favicon fix, docs refresh
 
-## Milestone 8: `fantasyfitness.club` Domain, Frontsite & Mobile ID Migration (`in progress`)
+## Milestone 8: `fantasyfitness.club` Domain, Frontsite & Mobile ID Migration (`done`; superseded by the `playscrimmage.com` move in PR #63)
 
 - [x] Pre-deploy Cloudflare edge router Worker (`fantasy-fitness-edge-router`) and authorize `fantasyfitness.club`, `www.fantasyfitness.club`, and `app.fantasyfitness.club` in Firebase Auth
 - [x] Rename permanent iOS Bundle ID & Android Package Name from `run.cloud.fantasyfitness` to `club.fantasyfitness.app` (+ Health Connect privacy URL -> `https://fantasyfitness.club/privacy`)

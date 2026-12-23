@@ -1,23 +1,26 @@
 rules_version = '2';
 
-// Assumed Data Model (Flat Top-Level Collections matching firebase-blueprint.json):
-// - leagues/{leagueId}: memberUids (list[string] <= 24), commissionerUid, memberProfiles (no email/PII), settings, irUsageByUser
-// - leagueInvites/{tokenHash}: server-only invite metadata + SHA-256 tokenHash
+// Data model (flat top-level collections; every write goes through apps/api with firebase-admin):
+// - leagues/{leagueId}: memberUids (list[string] <= 24), commissionerUid, memberProfiles (no email/PII), settings, irUsageByUser, lockedSchedule
+// - leagueInvites/{tokenHash}: server-only invite metadata + SHA-256 tokenHash, shareCode
 // - rulesets/{rulesetId}: server-served leagueId, version, effectiveFromWeek, memberUids, ruleset
-// - dailySnapshots/{snapshotId}: userId, localDate, source, provenance, steps, sleepMinutes, zone2Minutes, activeMinutes, workoutCount
+// - dailySnapshots/{snapshotId}: userId, localDate, source, provenance, steps, sleepMinutes, zone2Minutes, activeMinutes, workoutCount, restingHr
 // - workouts/{workoutId}: userId, source, externalId, type, startedAt, durationSec, provenance
 // - allyPicks/{pickId}: server-only leagueId, weekNumber, pickerId, targetUserId, opponentUserId, metricCategory, memberUids, lockedAt
 // - weeklyMatchups/{matchupId}: server-served leagueId, weekNumber, memberUids, derived scores (no raw health fields)
-// - ingestTokens/{tokenId}: server-only SHA-256 webhook token metadata
-// - oauthConnections/{connectionId}: server-only AES-256-GCM encrypted Strava/Fitbit OAuth tokens + athlete metadata
-// - oauthStateNonces/{nonceId}: server-only single-use OAuth PKCE/CSRF state nonces
-// - leagueMessages/{messageId}: server-served messageId, leagueId, memberUids (list[string] <= 24), authorUid, body, reactions, createdAt
+// - ingestTokens/{tokenId}: server-only SHA-256 hashes of device sync tokens
+// - userProfiles/{uid}: server-only teamName, timeZone, dayResetHour (covered by the catch-all deny)
+// - Legacy, no longer written: leagueMessages, messageReports, userBlocks (removed league chat) and
+//   oauthConnections, oauthStateNonces (retired Strava/Fitbit OAuth, ADR-0005). Their explicit
+//   deny rules below stay until any leftover documents are gone; account deletion removes them.
 //
-// Access Matrix (Strict Server-Authoritative Backend Reads/Writes via firebase-admin):
+// Access matrix (clients use the Firebase JS SDK; the API uses firebase-admin, which bypasses rules):
 // - All collections: create/update/delete DENIED to all clients (`allow write: if false`).
-// - rulesets, weeklyMatchups, leagueMessages, allyPicks, leagueInvites, ingestTokens, oauthConnections, & oauthStateNonces: get/list/write DENIED (`allow read, write: if false`; accessed exclusively through verified apps/api endpoints that enforce live /leagues/{leagueId} membership).
+// - rulesets, weeklyMatchups, allyPicks, leagueInvites, ingestTokens and the legacy collections: get/list/write DENIED (`allow read, write: if false`; served only through apps/api endpoints that check live /leagues/{leagueId} membership).
 // - dailySnapshots & workouts: `get` verifies `isRecordOwner(resource.data)`; `list` verifies `isRecordOwnerQuery(resource.data)` matching `where('userId', '==', auth.uid)`.
 // - leagues: `get` verifies `isLeagueMember(resource.data)`; `list` verifies `isLeagueMemberQuery(resource.data)` matching `where('memberUids', 'array-contains', auth.uid)`.
+// - Anything else (userProfiles, messageReports, userBlocks, ...): DENIED by the final catch-all.
+// The same file is deployed to both databases (fantasy-fitness-db, fantasy-fitness-staging-db) via firebase.json.
 
 service cloud.firestore {
   match /databases/{database}/documents {

@@ -1,87 +1,154 @@
-# Mobile Release Guide (iOS TestFlight / App Store & Android Play Store)
+# Mobile Release Guide (iOS App Store & Google Play)
 
-Scrimmage packages its web app (`apps/web/dist`) inside an isolated **Capacitor 9** shell under `apps/mobile/` so **Apple Watch**, **Garmin**, **Pixel Watch**, and **WHOOP** sync automatically through the day (plus anytime **Sync Now** in Settings) through **Apple Health** on iOS and **Health Connect** on Android.
+Scrimmage packages its web app (`apps/web/dist`) inside a **Capacitor 9** shell under `apps/mobile/`. Apple Watch, Garmin, Pixel Watch and WHOOP data arrives through **Apple Health** on iOS and **Health Connect** on Android, synced automatically (app open plus background sync) and on demand with **Sync Now** in Settings.
 
-## 1. Shell Architecture & Isolation
+## 1. Shell Architecture
 
-- **App ID / Package Name:** `club.fantasyfitness.app` (internal identifier kept from the pre-rename "Fantasy Fitness" name; the user-visible app name is **Scrimmage**)
-- **Builds:** prod builds leave `VITE_API_BASE_URL` unset (defaults to `https://app.playscrimmage.com`); staging builds set `VITE_API_BASE_URL=https://app.fantasyfitness.club` (invite links follow it unless `VITE_PUBLIC_APP_ORIGIN` is set).
-- **Target Device Family:** iPhone-only (`TARGETED_DEVICE_FAMILY = "1"`) on iOS; iOS deployment target **16.0** with a SwiftUI entry point (`App.swift` + `CapacitorView.swift`, which returns `MainViewController` so `BackgroundHealthSyncPlugin` registers); Android `minSdkVersion = 26`, `compileSdkVersion = 37`, `targetSdkVersion = 37` (API 37, AGP 9.4.1, Gradle 9.8.2, R8 on for release), `android:allowBackup="false"`, `rgcfaIncludeGoogle = true`.
-- **Deep Links:** `fantasyfitness://` registered in `Info.plist` (`CFBundleURLTypes`) and `AndroidManifest.xml` (`<intent-filter>`). Optional Universal Links / App Links served automatically by `apps/api` when `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` are configured.
-- **Branded Assets:** Generated via `python3 scripts/generate-mobile-assets.py` (opaque `1024×1024` RGB `AppIcon-512@2x.png`, obsidian `#121316` splashes, Android adaptive vectors/mipmaps, plus `apps/mobile/store-assets/play-store-icon-512x512.png` and `play-feature-graphic-1024x500.png`).
-- **Web Bundle:** `webDir: "../web/dist"` (run `bun run build` at the repo root before syncing)
-- **Workspace Isolation:** `apps/mobile/` is excluded from root `package.json` `"workspaces"` and `.gcloudignore` so Cloud Run container builds and Linux `ci.yml` stay lean and fast.
-- **iOS Dependency Manager:** Swift Package Manager (`Package.swift` under `apps/mobile/ios/App/CapApp-SPM/` — `swiftToolsVersion: "6.1"`, `packageTraits: ["Google"]` excluding Facebook SDK; Capacitor itself builds from the local `node_modules/@capacitor/ios` — requires **Xcode 27+**).
-- **Auth Ownership:** `skipNativeAuth: true` — Capacitor provides native Google/Apple credentials while Firebase JS SDK (`apps/web/src/lib/firebase.ts`) owns the session via `signInWithCredential()`.
-- **Health Sync Permissions (Strictly Read-Only):**
-  - **iOS (`App.entitlements` & `Info.plist`):** `com.apple.developer.healthkit = true`, `com.apple.developer.applesignin = ["Default"]`, `NSHealthShareUsageDescription` only (no write key, no clinical records).
-  - **Android (`AndroidManifest.xml`):** Only 5 Health Connect read permissions remain after merging (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`), plus `READ_HEALTH_DATA_IN_BACKGROUND` for background sync (WorkManager job `BackgroundHealthSyncWorker`, asked for once after the first foreground sync). All other read/write permissions (including `READ_VO2_MAX`, which scoring no longer uses) are stripped via `tools:node="remove"`.
-  - **Privacy Policy Rationale:** `health_connect_privacy_policy_url = https://playscrimmage.com/privacy`.
+- **App ID / package name:** `club.fantasyfitness.app` (internal id kept from the old Fantasy Fitness name; the user-visible name is **Scrimmage**).
+- **API target:** prod builds leave `VITE_API_BASE_URL` unset (defaults to `https://app.playscrimmage.com`); staging builds set `VITE_API_BASE_URL=https://app.fantasyfitness.club` (invite links follow it unless `VITE_PUBLIC_APP_ORIGIN` is set).
+- **Devices:** iPhone only (`TARGETED_DEVICE_FAMILY = "1"`), iOS 16.0+, SwiftUI entry point (`App.swift` + `CapacitorView.swift` returning `MainViewController`, which registers the app's own plugins). Android `minSdkVersion 26`, compile/target SDK 37, R8 on for release, `android:allowBackup="false"`.
+- **Deep links:** `fantasyfitness://` in `Info.plist` and `AndroidManifest.xml`. Universal Links / App Links are served by `apps/api` when `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` are set on Cloud Run.
+- **Assets:** `python3 scripts/generate-mobile-assets.py` (app icons, splashes, Android adaptive icons, `apps/mobile/store-assets/play-store-icon-512x512.png` and `play-feature-graphic-1024x500.png`).
+- **Workspace isolation:** `apps/mobile/` is not a Bun workspace (`npm ci` inside it) and is excluded from the Cloud Run upload.
+- **iOS dependencies:** Swift Package Manager (`apps/mobile/ios/App/CapApp-SPM/`, `packageTraits: ["Google"]` so the Facebook SDK is not linked). Requires **Xcode 27+**.
+- **Auth:** `skipNativeAuth: true`. The native plugin returns Google / Apple credentials and the Firebase JS SDK (`apps/web/src/lib/firebase.ts`) owns the session via `signInWithCredential()`.
+- **Health permissions (read-only):**
+  - **iOS:** `com.apple.developer.healthkit = true` with background delivery, `com.apple.developer.applesignin = ["Default"]`, and only `NSHealthShareUsageDescription` (no write key, no clinical records).
+  - **Android:** five Health Connect reads (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`) plus `READ_HEALTH_DATA_IN_BACKGROUND` for the `BackgroundHealthSyncWorker` WorkManager job. Every other permission the health plugin merges in is removed with `tools:node="remove"`; `mobile-build.yml` checks the merged manifest.
+  - Manually entered records (HealthKit `HKWasUserEntered`, Health Connect `MANUAL_ENTRY`) are dropped on the phone and never score.
+  - `health_connect_privacy_policy_url = https://playscrimmage.com/privacy`.
+- **Sync token storage:** the device sync token is kept in the iOS Keychain / Android Keystore (AES-GCM).
 
-## 2. Store Submission Metadata & Required URLs (Ready to Paste)
+## 2. Automated Release (`mobile-release.yml`)
 
-| Field | Apple App Store / TestFlight | Google Play Store |
+[`.github/workflows/mobile-release.yml`](../.github/workflows/mobile-release.yml) builds signed **production** apps and uploads them for testing:
+
+- **iOS:** archive, export and upload to **TestFlight** (`xcrun altool`). The IPA and dSYMs are kept as a workflow artifact.
+- **Android:** signed release bundle uploaded to the Play **internal** track as a **draft**. The AAB and R8 mapping are kept as a workflow artifact.
+
+**Triggers:** pushing a `vX.Y.Z` tag, or **Run workflow** with a `version` (X.Y.Z) and `platforms` (`both`, `ios`, `android`). A `v*` tag also starts the backend [`deploy.yml`](../.github/workflows/deploy.yml), so tag only commits you mean to ship to the API too.
+
+**Version and build numbers:** the marketing version is the tag without the `v` (`v1.2.0` → `1.2.0`; iOS `MARKETING_VERSION`, Android `versionName`). The build number is `github.run_number + vars.BUILD_NUMBER_OFFSET` (iOS `CURRENT_PROJECT_VERSION`, Android `versionCode`). If builds were ever uploaded by hand, set `BUILD_NUMBER_OFFSET` so new numbers are higher than any already in App Store Connect or Play Console.
+
+**Required configuration** (each job checks for its values and fails early if one is missing):
+
+| Kind | Name | What it is |
 | :--- | :--- | :--- |
-| **App Name** | `Scrimmage` (store title suggestion: `Scrimmage: Fitness Leagues`) | `Scrimmage` (store title suggestion: `Scrimmage: Fitness Leagues`) |
-| **Subtitle / Short Desc** | `Weekly Watch Fitness Leagues` | `Compete with friends in weekly head-to-head leagues powered by your watch.` |
-| **Category / Age Rating** | Health & Fitness (Secondary: Sports) · `12+` (private chat UGC; no real-money wagering) | Health & Fitness · IARC Teen / 13+ (Users Interact; no wagering) |
-| **Privacy Policy URL** | `https://playscrimmage.com/privacy` | `https://playscrimmage.com/privacy` |
+| Variable | `APPLE_TEAM_ID` | 10-character Apple Developer team id |
+| Variable (optional) | `BUILD_NUMBER_OFFSET` | Added to the run number |
+| iOS secret | `IOS_GOOGLE_SERVICE_INFO_PLIST_B64` | base64 of `GoogleService-Info.plist` (Firebase iOS app) |
+| iOS secret | `IOS_DIST_CERT_P12_B64`, `IOS_DIST_CERT_PASSWORD` | Apple Distribution certificate (.p12) and its password |
+| iOS secret | `IOS_PROVISION_PROFILE_B64` | App Store provisioning profile for `club.fantasyfitness.app` with HealthKit and Sign in with Apple |
+| iOS secret | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_B64` | App Store Connect API key id, issuer id and base64 of `AuthKey_<id>.p8` |
+| Android secret | `ANDROID_GOOGLE_SERVICES_JSON_B64` | base64 of `google-services.json` (Firebase Android app) |
+| Android secret | `ANDROID_UPLOAD_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Play upload keystore and its credentials |
+| Android secret | `PLAY_SERVICE_ACCOUNT_JSON` | Play Console service account JSON with release permissions on `club.fantasyfitness.app` |
+
+Submitting for review stays manual: pick the TestFlight build in App Store Connect, and promote the Play draft from the internal track.
+
+## 3. Store Listing Metadata
+
+| Field | Apple App Store | Google Play |
+| :--- | :--- | :--- |
+| **App name** | `Scrimmage` (title suggestion: `Scrimmage: Fitness Leagues`) | `Scrimmage` (same suggestion) |
+| **Subtitle / short description** | `Weekly Watch Fitness Leagues` | `Compete with friends in weekly head-to-head leagues powered by your watch.` |
+| **Category** | Health & Fitness (secondary: Sports) | Health & Fitness |
+| **Privacy policy** | `https://playscrimmage.com/privacy` | `https://playscrimmage.com/privacy` |
 | **Support URL** | `https://playscrimmage.com/support` | `https://playscrimmage.com/support` |
-| **Terms URL** | `https://playscrimmage.com/terms` | `https://playscrimmage.com/terms` |
-| **Support Email** | `support@playscrimmage.com` | `support@playscrimmage.com` |
-| **Account Deletion URL** | In-app (`Settings → Account & Privacy → Delete Account`) | `https://playscrimmage.com/support#delete-account` (links to web self-serve deletion) |
-| **Privacy Manifest / Data Safety** | `PrivacyInfo.xcprivacy`: `NSPrivacyTracking = false`; Health & Fitness, User ID, Name, Email = App Functionality (not tracking) | Encrypted in transit; not shared with third parties; self-serve Health Data Purge + Account Deletion |
-| **Reviewer Notes** | *"Free private friend-league game (no wagering, prizes, or IAP). Requests read-only Apple HealthKit access strictly for capped weekly matchup points (automatic syncs, including HealthKit background delivery, + anytime Sync Now). Never writes to Apple Health. Includes Locker Room Chat Report/Mute controls and in-app Delete Health Data + Delete Account in Settings."* | Complete **Health Connect Console Declaration** for the 5 read scopes (`READ_STEPS`, `READ_SLEEP`, `READ_EXERCISE`, `READ_HEART_RATE`, `READ_RESTING_HEART_RATE`) and `READ_HEALTH_DATA_IN_BACKGROUND` (justification: keeps weekly matchup scores current without opening the app) + attach a short walkthrough video showing Connect Watch → Check Data Pull → Delete Account. |
+| **Terms** | `https://playscrimmage.com/terms` | `https://playscrimmage.com/terms` |
+| **Support email** | `support@playscrimmage.com` | `support@playscrimmage.com` |
+| **Account deletion** | In app: Settings → Account → Delete Account | `https://playscrimmage.com/support#delete-account` (in-app and web self-serve steps, plus email fallback) |
 
-## 3. Local Sync Workflow
+### Age rating
 
-Prerequisites: Node 26+, Bun 1.5+, **Java 21** (Android), and **Xcode 27+** on macOS (iOS).
+There is no chat, messaging or other user-generated content, no ads, no purchases and no real-money or simulated gambling. Other players see only team names, scores and category points. The Terms require users to be **13+**.
+
+- **Apple:** answer the current age-rating questionnaire as above: no messaging or chat, no user-generated content, no advertising, no gambling or contests with prizes; mark health or wellness topics as present (fitness tracking, not medical advice). Then set the age-rating override to **13+** so the rating matches the Terms.
+- **Google Play:** in the IARC questionnaire answer no to user communication and content sharing, no gambling. Under **Target audience**, select 13–15, 16–17 and 18+ only (not designed for children).
+
+### Reviewer notes (App Store)
+
+> Scrimmage is a free fitness game for private leagues of friends: no wagering, prizes, ads or in-app purchases, and no chat or user-generated content. It requests read-only Apple Health access (steps, sleep, workouts, heart rate, resting heart rate) only to score weekly matchups, syncs on app open, with HealthKit background delivery and with Sync Now in Settings, and never writes to Apple Health. Sign in with Google or Sign in with Apple. Settings → Account has Privacy & Data Control (erase health data) and Delete Account, which also revokes the Sign in with Apple token.
+
+Give the reviewer a league invite code that has members and data so Matchup and Standings are not empty.
+
+## 4. Privacy Disclosures
+
+### App Store privacy labels
+
+These match [`PrivacyInfo.xcprivacy`](../apps/mobile/ios/App/App/PrivacyInfo.xcprivacy) (`NSPrivacyTracking = false`, no tracking domains):
+
+| Data type | Linked to user | Tracking | Purpose |
+| :--- | :--- | :--- | :--- |
+| Health & Fitness (Health, Fitness) | Yes | No | App Functionality |
+| Contact Info: Name | Yes | No | App Functionality |
+| Contact Info: Email Address | Yes | No | App Functionality |
+| Identifiers: User ID | Yes | No | App Functionality |
+
+Required-reason API: `NSPrivacyAccessedAPICategoryUserDefaults` with reason `CA92.1`.
+
+Client error reports (`POST /api/client-errors`) carry the error message, stack, page path, app version and platform, with no user id, email or IP (the server redacts emails, tokens and query strings again). `PrivacyInfo.xcprivacy` declares them as **Diagnostics: Crash Data** (not linked to the user, App Functionality); declare the same in the App Store privacy label so the two stay in sync.
+
+### Google Play Data safety
+
+| Category | Data types | Collected | Shared | Purpose | Optional |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Health and fitness | Health info, Fitness info | Yes | No | App functionality | No |
+| Personal info | Name, Email address, User IDs | Yes | No | App functionality, Account management | No |
+| App info and performance | Crash logs, Diagnostics | Yes | No | Analytics (app stability) | No |
+
+- No messages, photos, location, contacts, financial info or advertising IDs are collected.
+- Data is encrypted in transit. Users can request deletion: in app (Settings → Account) and at `https://playscrimmage.com/support#delete-account`.
+- Firebase (Google Cloud) and Cloudflare act as service providers, which Play does not count as sharing.
+
+### Health Connect declaration (Play Console → App content → Health apps)
+
+- Declare the five read permissions with these uses: steps, sleep, workouts (exercise), heart rate (Zone 2 minutes during workouts) and resting heart rate (weekly cardio trend), all to compute weekly league scores.
+- Declare `READ_HEALTH_DATA_IN_BACKGROUND`: keeps weekly matchup scores current without the user opening the app.
+- No write permissions and no medical use. Privacy policy URL: `https://playscrimmage.com/privacy`.
+- Attach a short screen recording: Connect watch → Health Connect permission sheet → Sync Now → Matchup → Delete Account.
+
+## 5. One-Time Setup
+
+### Apple
+
+1. **App ID:** register `club.fantasyfitness.app` with **HealthKit** (with background delivery) and **Sign in with Apple**.
+2. **Firebase iOS app:** register `club.fantasyfitness.app` in Firebase (`dynamic-arcade-d5zxv`), download `GoogleService-Info.plist` (gitignored; CI gets it from `IOS_GOOGLE_SERVICE_INFO_PLIST_B64`) and add its `REVERSED_CLIENT_ID` URL scheme to `Info.plist`.
+3. **Sign in with Apple in Firebase (required before review, because Delete Account revokes the Apple token):**
+   1. Apple Developer → Identifiers → **Services IDs**: create one (for example `club.fantasyfitness.app.signin`), enable Sign in with Apple, set the primary App ID to `club.fantasyfitness.app`, and add the return URL `https://<firebase-auth-domain>/__/auth/handler`.
+   2. Apple Developer → **Keys**: create a key with Sign in with Apple enabled for that App ID, download the `.p8` and note the Key ID.
+   3. Firebase Console → Authentication → Sign-in method → **Apple**: enable it and fill in the Services ID, Apple Team ID, Key ID and private key.
+4. **Signing for CI:** create an Apple Distribution certificate, an App Store provisioning profile for the App ID, and an App Store Connect API key (App Manager), then store them as the secrets in section 2.
+
+### Google Play
+
+1. **Upload keystore:** generate it and keep it out of git (`*.jks`, `*.keystore`, `keystore.properties` are ignored). Locally, `apps/mobile/android/app/build.gradle` reads `apps/mobile/android/keystore.properties` or `ANDROID_KEYSTORE_FILE` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`.
+2. **Firebase Android app:** register `club.fantasyfitness.app`, add the upload and Play App Signing SHA-1/SHA-256 fingerprints, and download `google-services.json` (gitignored).
+3. **Play service account:** create one in Google Cloud, invite it in Play Console with release permissions for the app, and store its JSON as `PLAY_SERVICE_ACCOUNT_JSON`.
+4. Set `ANDROID_SHA256_CERT_FINGERPRINTS` (Play App Signing key) and `APPLE_TEAM_ID` on the Cloud Run services so App Links / Universal Links verify.
+
+## 6. Local Builds
+
+Prerequisites: Node 26+, Bun, **Java 21** (Android), **Xcode 27+** (iOS).
 
 ```bash
-# 1. Build the shared workspace and web bundle
 bun install --frozen-lockfile
-bun run build
+bun run build            # builds apps/web/dist, which Capacitor bundles
 
-# 2. Install isolated mobile dependencies and sync native shells
 cd apps/mobile
 npm ci
 npx cap sync
 ```
 
-## 4. iOS App Store Connect & TestFlight Setup (One-Time)
+Then open `apps/mobile/ios/App/App.xcodeproj` in Xcode, or run `./gradlew bundleRelease` (or `assembleDebug`) in `apps/mobile/android`.
 
-1. **Apple Developer Portal:** Register App ID `club.fantasyfitness.app`, enable **HealthKit** (read-only, with **Background Delivery**; `App.entitlements` sets `com.apple.developer.healthkit.background-delivery`) and **Sign in with Apple**.
-2. **Firebase iOS App:** Register `club.fantasyfitness.app` in Firebase Console (`dynamic-arcade-d5zxv`), download `GoogleService-Info.plist` into `apps/mobile/ios/App/App/` (gitignored), add its `REVERSED_CLIENT_ID` URL scheme to `Info.plist`, and enable **Apple** Sign-In.
-3. **Build & Upload:** Open `apps/mobile/ios/App/App.xcodeproj` in **Xcode 27+**, select your Team under Signing & Capabilities, archive (`Product > Archive`), and upload to **TestFlight**.
+## 7. End-User Watch Setup
 
-## 5. Google Play Closed Testing & Health Connect Setup (One-Time)
+- **Apple Watch (iPhone):** choose Apple Watch → Connect → allow read-only Apple Health access.
+- **Garmin (iOS or Android):** in Garmin Connect, turn on sharing to Apple Health or Health Connect, then Connect.
+- **Pixel Watch (Android):** make sure the Pixel Watch app syncs to Health Connect, then Connect.
+- **WHOOP (iOS or Android):** turn on sharing to Apple Health or Health Connect (keep Steps on for step scoring), then Connect.
 
-1. **Signing Keystore:** Generate an upload keystore (never commit `*.keystore` / `*.jks` / `keystore.properties`). `apps/mobile/android/app/build.gradle` automatically reads `apps/mobile/android/keystore.properties` or `ANDROID_KEYSTORE_FILE` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`.
-2. **Firebase Android App:** Register `club.fantasyfitness.app` in Firebase Console (`dynamic-arcade-d5zxv`), add upload + Play App Signing SHA-1/SHA-256 fingerprints, and download `google-services.json` into `apps/mobile/android/app/` (gitignored).
-3. **Build Signed AAB:** Run `./gradlew bundleRelease` in `apps/mobile/android` and upload to **Closed Testing**.
+## 8. Open Follow-Ups
 
-## 6. End-User 4-Watch Setup Flow
-
-- **Apple Watch (iPhone):** Select Apple Watch → Connect → allow read-only Apple Health access.
-- **Garmin (iOS or Android):** Open Garmin Connect once → enable sharing to Apple Health or Health Connect → tap Connect Garmin.
-- **Pixel Watch (Android):** Ensure the Pixel Watch companion app syncs to Health Connect → tap Connect Pixel Watch.
-- **WHOOP (iOS or Android):** Open WHOOP → enable sharing to Apple Health or Health Connect (keep Steps enabled if you want step scoring) → tap Connect WHOOP.
-- Syncs automatically through the day (app opens plus background sync), plus anytime **Sync Now** in Settings → Watch and data, which shows what came in.
-
-## 7. Known Pre-GA Security & Compatibility Follow-Ups
-
-Before promoting from beta/TestFlight/Closed Testing to public GA, address these tracked items:
-
-1. **Mandatory Pre-GA — `@capgo/capacitor-health@9.0.1` Manual-Entry Metadata Gap:**
-   - On Android, `HealthManager.kt` does not emit `recordingMethod` or `wasUserEntered` on samples, aggregates, or workouts.
-   - On iOS, `Health.swift` does not emit `metadata`/`HKWasUserEntered` on samples, aggregates, or workouts (`workoutToPayload` included), so `apps/web/src/lib/native-health.ts` never sees a manual-entry flag today.
-   - **Action before GA:** Patch or wrap the plugin to emit Android `metadata.recordingMethod` and iOS `HKMetadataKeyWasUserEntered` across all read types, and switch `steps` to un-aggregated reads when filtering manual records before summing.
-2. **Native Bearer Sync Token Storage Hardening:**
-   - `apps/web/src/lib/native-platform.ts` currently stores the UID-scoped ingest sync token in `@capacitor/preferences` (excluded from Android cloud backup via `android:allowBackup="false"`).
-   - **Action before GA:** Migrate bearer token storage to iOS Keychain / Android EncryptedSharedPreferences.
-3. **iOS `dayResetHour > 0` Step Buckets:**
-   - `HKStatisticsCollectionQuery` snaps daily step buckets to local device midnight; leagues with non-midnight `dayResetHour` should switch iOS step reads to raw sample aggregation when `dayResetHour !== 0`.
-4. **Optional Android Release Minification:**
-   - `apps/mobile/android/app/build.gradle` leaves `minifyEnabled false` for simpler Closed Testing debugging; evaluate enabling R8/ProGuard rules before public GA.
-5. **Optional Sign-Out Server Revocation:**
-   - `handleSignOut` clears all 6 local native prefs immediately; consider optionally revoking the device's remote ingest token on explicit sign-out for shared devices.
+- **Sign-out token revocation:** signing out clears the device's local sync token but does not revoke it on the server (disconnecting the watch does). Consider revoking on sign-out for shared devices.

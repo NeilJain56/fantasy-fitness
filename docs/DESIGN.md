@@ -1,4 +1,4 @@
-# Fantasy Fitness — Official Broadcast Design System (`docs/DESIGN.md`)
+# Scrimmage — Official Broadcast Design System (`docs/DESIGN.md`)
 
 **Owners:** Design Team (`designer-lead`) & Read-Only Design Critic (`designer-critic` / `reviewer-design`)  
 **Scope:** All frontend surfaces under `apps/web/` and `apps/marketing/` (desktop, tablet, and mobile viewports)
@@ -7,7 +7,7 @@
 
 ## 1. Visual Identity & Reference Standard
 
-Fantasy Fitness draws directly from **ESPN Fantasy Football** and **NFL.com Fantasy** broadcast editorial craft: crisp tabular precision, light high-contrast stadium surfaces anchored by obsidian broadcast bars, dense box-score alignment, and zero ornamental fluff.
+Scrimmage draws directly from **ESPN Fantasy Football** and **NFL.com Fantasy** broadcast editorial craft: crisp tabular precision, light high-contrast stadium surfaces anchored by obsidian broadcast bars, dense box-score alignment, and zero ornamental fluff.
 
 Every view must feel like an **official league broadcast command center**, never an AI-generated dark-slate SaaS template.
 
@@ -74,7 +74,7 @@ All colors below are canonical tokens implemented and maintained in [`apps/web/s
 - **Display / Broadcast Numerals & Headers (`--font-display`):** **Barlow Condensed** (`600, 700, 800`) — used strictly for scoreboard point totals, team names, dark section header bars, and fixed-width position slot tags. *(When bundled font files or CSP rules allow, prefer self-hosted webfont files over third-party CDNs.)*
 - **UI Body & Dense Tables (`--font-sans`):** **Inter** (`400, 600, 700`) — used for box-score cells, standings tables, Ally Flex controls, forms, and league rules.
 - **Tabular Figures Rule:** **Every** number, score, date, W-L-T record, seed, percentage, step count, and timer MUST carry `font-variant-numeric: tabular-nums` so numbers align vertically down every column.
-- **Heading Discipline:** Exactly **one `<h1>`** per page (the page title in the `apps/web/` top bar, prefixed with a visually hidden "Fantasy Fitness ·"; on `apps/marketing/`, the topbar wordmark uses `<a>`/`<span>` and the sole `<h1>` sits on the hero editorial headline for hierarchy and SEO). Card titles use semantic `<h2>` and `<h3>`.
+- **Heading Discipline:** Exactly **one `<h1>`** per page (the page title in the `apps/web/` top bar, prefixed with a visually hidden "Scrimmage ·"; on `apps/marketing/`, the topbar wordmark uses `<a>`/`<span>` and the sole `<h1>` sits on the hero editorial headline for hierarchy and SEO). Card titles use semantic `<h2>` and `<h3>`.
 
 ---
 
@@ -90,11 +90,11 @@ All colors below are canonical tokens implemented and maintained in [`apps/web/s
 
 ## 5. Mandatory Fantasy Football Broadcast Patterns
 
-All views in Fantasy Fitness MUST enforce these architectural UI patterns:
+All views in Scrimmage MUST enforce these architectural UI patterns:
 
 1. **Obsidian Top Broadcast Bar & Flat Tabs:**
    - Top `#121316` header topped with a continuous `3px` Broadcast Red `#CC0000` stripe.
-   - Left athletic league shield + Barlow Condensed `FANTASY FITNESS` title + league subtitle.
+   - Left Scrimmage shield crest (or a back chevron on a league page) + the page title as the single `<h1>`.
    - Center navigation uses flat bottom-underlined tabs (`3px solid #CC0000` active indicator) — **never pill buttons**.
 2. **League Page Header + Sub-Tabs (`LeagueDetailView`)** *(replaces the old scoreboard ticker strip and season schedule strip)*:
    - Opening a league from the Leagues list puts the league name in the top bar title with a back chevron (the Leagues tab or a left-edge right swipe also returns). The role is announced in a visually hidden `<h2>`.
@@ -114,22 +114,21 @@ All views in Fantasy Fitness MUST enforce these architectural UI patterns:
 6. **Dense Editorial Tables & Playoff Bracket Tree:**
    - Uppercase `11px` letter-spaced column headers (`#F1F3F6` fill), right-aligned tabular numeric columns, `3px` Turf Green `#157347` left border stripe on playoff-qualifying rows, explicit `PLAYOFF CUTOFF` horizontal divider row, and side-by-side **Championship Bracket** + **Redemption Cup (Consolation Bracket)** tournament tree cards with seed tags and `FIRST-ROUND BYE` stamps.
 7. **Sample-Data Marker (staging only):**
-   - The public demo sandbox and its DEMO strip were removed in favor of staging ([`specs/remove-demo.md`](./specs/remove-demo.md)). Staging's browser preview marks sample data with a single compact `APP PREVIEW · SAMPLE DATA` header stamp — never a loud gradient banner.
+   - The public demo sandbox and its DEMO strip were removed in favor of staging ([`specs/remove-demo.md`](./specs/remove-demo.md)). Staging's sample-data preview shows a single compact `Preview` header chip (tooltip "App preview with sample data"), and the browser scoreboard shows a `Web viewer` chip — never a loud gradient banner.
 8. **Two Tabs: Leagues · Settings (`LeaguesView` + league page):**
    - The bottom bar and desktop nav show exactly two tabs in every mode. App open always lands on the Leagues list. There is no app footer on any page.
    - The Leagues list holds exactly three things: **Your Leagues**, **Join a League**, and **Create a League**. It has no league tools, no `ACTIVE` marker, and no sync status (that lives in Settings → Watch and data). Join and Create are never gated on a verified sync.
-   - **League stat card** (`.league-card`, one per league on a `--bg-zebra` module body): a single `>= 44px` button whose accessible name starts with `Open <league name>`. A `5px` left accent bar (`--league-accent-commissioner`, Broadcast Red, for leagues you run; `--league-accent-member`, Navy, otherwise), `TeamShield`, the league name in the display font, a `COMMISSIONER`/`MANAGER`/`DEMO` stamp, and a chevron. Below, three stat tiles: **Managers** (`8/12`), **Week** (`Wk 3 · of 16`; before kickoff the kickoff date over `Kickoff`; after the season `Final`), and **Your rank** (`#2`, or `—` before kickoff or when unknown). Ranks load lazily from each league's standings (signed-in, non-demo leagues, 2 at a time, cached per session).
+   - **League stat card** (`.league-card`, one per league on a `--bg-zebra` module body): a single `>= 44px` button whose accessible name starts with `Open <league name>`. A `5px` left accent bar (`--league-accent-commissioner`, Broadcast Red, for leagues you run; `--league-accent-member`, Navy, otherwise), `TeamShield`, the league name in the display font, a `COMMISSIONER`/`MANAGER` stamp, and a chevron. Below, three stat tiles: **Managers** (`8/12`), **Week** (`Wk 3 · of 16`; before kickoff the kickoff date over `Kickoff`; after the season `Final`), and **Your rank** (`#2`, or `—` before kickoff or when unknown). Ranks load lazily from each league's standings (2 at a time, cached per session).
    - League tools live in the league page: the commissioner's **Manage** sub-tab (Invites, League settings + Lock Season Schedule, Scoring rules, Roster, Delete) and, for everyone else, a collapsed **League Info** module at the bottom of Standings (roster, scoring rules, Leave League). Personal settings (team name, time zone, day reset) and your last 7 days of watch totals live in Settings, never in a league.
 9. **Collapsible Sections (native `<details>/<summary>`):**
    - `details.module.module-disclosure > summary.module-bar`: a whole module that collapses; dark bar summary with a CSS chevron (rotates when open), `>= 44px` tall, white `:focus-visible` outline.
    - `details.disclosure-group > summary.disclosure-summary` (+ `.disclosure-title`, `.disclosure-meta`, `.disclosure-body`): flat, full-bleed row groups stacked inside a module with `1px` hairlines (never card-in-card). `>= 48px` summary rows, uppercase `0.8rem` labels, `--bg-col-header` fill when open. `.is-danger` turns the label Broadcast Red; `.is-inset` is the single bordered variant used inside a padded module body (e.g. Create → Advanced options).
    - Sections are collapsed by default unless the section is the obvious next step (e.g. Join/Create with zero leagues).
-10. **Settings — six collapsible sections:**
-   - Every section is a `ModuleDisclosure`; the first one shown starts open, the rest are collapsed. Order: **Profile** (team name, time zone with "Use league default", day reset hour; one Save; applies to all leagues) · **Watch and data** (watch picker + Connect button with a one-line brand tip in the app, or read-only active source in the web viewer; then, in the same card under Sync Now, the sync status, fixes for missing data, big stat tiles for the latest day, a small card per earlier day and a collapsed "What your watch sent"; opens on arrival from the Matchup nudge) · **Notifications** · **Appearance** · **Help and support** · **Account**.
-   - **Notifications:** three `role="switch"` toggles (Ally pick reminder, Weekly result, Sync problem) saved immediately to the account profile (optimistic; reverts with an error banner on failure), plus "Notifications are delivered to the Fantasy Fitness phone app." The web viewer shows "Manage notifications in the Fantasy Fitness phone app." with the mobile-app callout instead; the demo host hides the section.
+10. **Settings — five collapsible sections:**
+   - Every section is a `ModuleDisclosure`; the first one shown starts open, the rest are collapsed. Order: **Profile** (team name, time zone with "Use league default", day reset hour; one Save; applies to all leagues) · **Watch and data** (watch picker + Connect button with a one-line brand tip in the app, or read-only active source in the web viewer; then, in the same card under Sync Now, the sync status, fixes for missing data, big stat tiles for the latest day, a small card per earlier day and a collapsed "What your watch sent"; opens on arrival from the Matchup nudge) · **Appearance** · **Help and support** · **Account**.
    - **Appearance:** a radio group of Automatic · Classic · Dark · Cute with fixed-color swatches (see §8).
    - **Help and support:** `.settings-row` rows (`>= 48px`): How scoring works and Help center (support site, system browser in the native app), Contact support and Report a problem (`mailto:`; the report carries only app version and platform), and App version.
-   - **Account:** name, Sign Out (the only one in the signed-in app; pre-app screens keep their own), Muted managers (only when non-empty), then `.settings-legal` (Privacy & Data Control, Privacy Policy, Terms of Service, Support) directly above Delete Account.
+   - **Account:** name, Sign Out (the only one in the signed-in app; pre-app screens keep their own), then `.settings-legal` (Privacy & Data Control, Privacy Policy, Terms of Service, Support) directly above Delete Account.
 
 ---
 
