@@ -2,6 +2,7 @@
   "name": "@fantasy-fitness/scoring-engine",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "exports": {
     ".": {
