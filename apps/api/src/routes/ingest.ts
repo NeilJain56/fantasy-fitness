@@ -26,6 +26,7 @@ import {
   isValidTimeZone,
   scoreUserWeek,
 } from "@fantasy-fitness/scoring-engine";
+import { createDeletedUserTombstone } from "../account-tombstone.js";
 import {
   type AuthVerifier,
   assertUserSession,
@@ -35,7 +36,7 @@ import {
 } from "../auth.js";
 import { HttpError, readJsonBody, sendJson } from "../http.js";
 import { MAX_NATIVE_RAW_BODY_BYTES, parseNativeRawUpload } from "../native-raw.js";
-import type { AppStore } from "../store.js";
+import type { AppStore, DeleteUserAccountResult } from "../store.js";
 import { computeUserSyncVerification } from "../sync-verification.js";
 
 const MAX_CLEAR_WORKOUT_DATES = 14;
@@ -562,7 +563,13 @@ export async function handleIngestRoutes(
       leaguesExited += 1;
     }
 
-    const socialDeleted = await deps.store.deleteUserSocialData(auth.uid);
+    // Leftover chat/report/block records are deleted; league history other members still see
+    // keeps a random stand-in id and a generic name instead of this account's uid and team name.
+    const accountRecords = await deps.store.purgeUserAccountRecords({
+      userId: auth.uid,
+      tombstoneUid: createDeletedUserTombstone(),
+      knownLeagueIds: leagues.map((l) => l.leagueId),
+    });
     await deps.store.deleteUserProfile(auth.uid);
     const dataDeleted = await deps.store.deleteAllUserData(auth.uid);
 
@@ -570,17 +577,13 @@ export async function handleIngestRoutes(
       await deps.authVerifier.deleteUser(auth.uid);
     }
 
-    sendJson(res, 200, {
-      ok: true,
-      deletedAt: nowIso,
-      result: {
-        dataDeleted,
-        leaguesDeleted,
-        leaguesExited,
-        messagesDeleted: socialDeleted.messagesDeleted,
-        blocksDeleted: socialDeleted.blocksDeleted,
-      },
-    });
+    const result: DeleteUserAccountResult = {
+      dataDeleted,
+      leaguesDeleted,
+      leaguesExited,
+      accountRecords,
+    };
+    sendJson(res, 200, { ok: true, deletedAt: nowIso, result });
     return true;
   }
 

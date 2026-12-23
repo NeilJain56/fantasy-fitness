@@ -1,5 +1,5 @@
 import type { Provenance } from "@fantasy-fitness/scoring-engine";
-import type { AppStore, OAuthProvider } from "./store.js";
+import type { AppStore } from "./store.js";
 
 export type SyncVerificationMethod = "oauth" | "watch_token" | "snapshot";
 export type WatchSyncSource = "apple_healthkit" | "health_connect";
@@ -29,7 +29,8 @@ export interface SyncVerificationStatus {
   latestPull: SyncLatestPull | null;
   // Backwards-compatible summary fields
   methods: SyncVerificationMethod[];
-  connectedProviders: OAuthProvider[];
+  /** Always empty: the Strava/Fitbit connectors are retired. Kept for older clients. */
+  connectedProviders: string[];
   verifiedTokenCount: number;
   realSnapshotCount: number;
   latestSnapshotDate: string | null;

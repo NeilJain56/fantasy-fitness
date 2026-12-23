@@ -251,7 +251,6 @@ describe("Settings → Watch and data finishes setup for anyone who skipped", ()
     const html = renderSettings({
       isNativeOverride: false,
       platformOverride: "web",
-      notificationsVariant: "web-viewer",
     });
     const text = stripTags(html);
     expect(text).not.toContain("Connect Apple Health");

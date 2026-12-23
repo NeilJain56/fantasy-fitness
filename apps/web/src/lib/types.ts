@@ -40,18 +40,14 @@ export interface SyncVerificationStatus {
   latestPull: SyncLatestPull | null;
   // Backwards-compatible summary fields
   methods: SyncVerificationMethod[];
-  connectedProviders: OAuthProvider[];
+  /** Always empty (retired Strava/Fitbit connectors). */
+  connectedProviders: string[];
   verifiedTokenCount: number;
   realSnapshotCount: number;
   latestSnapshotDate: string | null;
   latestProvenance: string | null;
   verifiedAt: string | null;
 }
-
-export type OAuthProvider = "strava" | "fitbit";
-
-export const ALLOWED_MESSAGE_REACTIONS = ["🔥", "💪", "😴", "🏆", "👀", "👏"] as const;
-export type AllowedMessageReaction = (typeof ALLOWED_MESSAGE_REACTIONS)[number];
 
 export interface PublicFirebaseConfig {
   projectId: string;
@@ -77,12 +73,6 @@ export interface PublicServerConfig {
     appleShortcutUrl?: string | null | undefined;
     /** Staging/local only: server allows mock watch data (ENABLE_MOCK_WATCH). */
     mockWatch?: boolean | undefined;
-    oauth?:
-      | {
-          strava: boolean;
-          fitbit: boolean;
-        }
-      | undefined;
     mobileApps?:
       | {
           iosAppUrl: string | null;
@@ -230,23 +220,14 @@ export interface UserProfileRecord {
   teamName: string | null;
   timeZone: string | null;
   dayResetHour: number | null;
-  /** Phone-app notification switches (absent from older API responses: treat as all on). */
-  notifications?: NotificationPrefs | undefined;
   /** ISO timestamp, or "" when the profile has never been saved. */
   updatedAt: string;
-}
-
-export interface NotificationPrefs {
-  allyReminder: boolean;
-  weeklyResult: boolean;
-  syncProblem: boolean;
 }
 
 export interface UserProfilePatch {
   teamName?: string | undefined;
   timeZone?: string | null | undefined;
   dayResetHour?: number | null | undefined;
-  notifications?: Partial<NotificationPrefs> | undefined;
 }
 
 export interface UpdateUserProfileResponse {
@@ -254,12 +235,6 @@ export interface UpdateUserProfileResponse {
   leaguesUpdated: number;
   /** Leagues whose season already started; time zone / reset hour were not applied there. */
   lockedLeagueIds: string[];
-}
-
-export interface MemberPreferencesPatch {
-  displayName?: string | undefined;
-  timeZone?: string | null | undefined;
-  dayResetHour?: number | null | undefined;
 }
 
 export interface MatchupsResponse {
@@ -299,34 +274,6 @@ export interface IngestTokenSummary {
   createdAt: string;
   lastUsedAt?: string | null | undefined;
   revokedAt?: string | null | undefined;
-}
-
-export interface OAuthConnectionSummary {
-  provider: OAuthProvider;
-  connectedAt: string;
-  lastSyncedAt: string | null;
-  lastSyncStatus: string | null;
-  scopes: string[];
-  externalAthleteId: string;
-}
-
-export interface OAuthConnectionsResponse {
-  available: {
-    strava: boolean;
-    fitbit: boolean;
-  };
-  connections: OAuthConnectionSummary[];
-}
-
-export interface LeagueMessageRecord {
-  messageId: string;
-  leagueId: string;
-  authorUid: string;
-  authorName: string;
-  weekNumber?: number | undefined;
-  body: string;
-  reactions: Record<string, string[]>;
-  createdAt: string;
 }
 
 export interface IrPreviewResponse {
@@ -379,9 +326,3 @@ export interface PersonalMetricsResponse {
 
 export type SideScore = MatchupSideScore;
 export type { SyncTrustSummary };
-
-export interface BlockedUserRecord {
-  blockedUid: string;
-  displayName: string;
-  blockedAt: string;
-}

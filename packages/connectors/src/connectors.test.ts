@@ -189,7 +189,10 @@ describe("wearable connectors validation & anti-forgery", () => {
     // Metric bounds across all fields
     for (const badDay of [
       { localDate: "2026-04-06", steps: 300_000 },
+      { localDate: "2026-04-06", steps: 100_001 },
       { localDate: "2026-04-06", sleepMinutes: 1500 },
+      { localDate: "2026-04-06", sleepMinutes: 1081 },
+      { localDate: "2026-04-06", workoutCount: 31 },
       { localDate: "2026-04-06", zone2Minutes: -1 },
       { localDate: "2026-04-06", activeMinutes: 1441 },
       { localDate: "2026-04-06", workoutCount: 1.5 },
@@ -199,6 +202,13 @@ describe("wearable connectors validation & anti-forgery", () => {
     ]) {
       expect(() => watch.normalize(badDay, ctx)).toThrow(ConnectorValidationError);
     }
+    // The caps themselves are accepted (a marathon-plus day, 18h of sleep, a busy training day)
+    expect(
+      watch.normalize(
+        { localDate: "2026-04-06", steps: 100_000, sleepMinutes: 1080, workoutCount: 30 },
+        ctx,
+      ).snapshots[0],
+    ).toMatchObject({ steps: 100_000, sleepMinutes: 1080, workoutCount: 30 });
 
     // Invalid workout bounds & missing timezone offset
     expect(() =>

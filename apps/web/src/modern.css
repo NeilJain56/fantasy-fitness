@@ -880,3 +880,38 @@ textarea,
     display: none;
   }
 }
+
+/* ---------- Root error fallback ---------- */
+.error-fallback {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+  background: var(--bg-canvas);
+}
+
+.error-fallback-card {
+  width: min(100%, 380px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 24px;
+  text-align: center;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.error-fallback-title {
+  margin: 0;
+  font-size: 1.25rem;
+  color: var(--ink-primary);
+}
+
+.error-fallback-body {
+  margin: 0 0 4px;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}

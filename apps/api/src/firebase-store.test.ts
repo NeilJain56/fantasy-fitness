@@ -4,11 +4,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const appState = {
   apps: [] as { name: string; options: { projectId?: string } }[],
-  verifyIdToken: vi.fn(async (token: string, checkRevoked?: boolean) => ({
+  verifyIdToken: vi.fn(async (token: string, _checkRevoked?: boolean) => ({
     uid: `verified-${token}`,
     email: "user@example.com",
-    name: checkRevoked ? "Checked User" : "Unchecked User",
+    name: "Signed In User",
+    // Signed in 2025-01-01, after tokensValidAfterTime below.
+    auth_time: 1_735_689_600,
   })),
+  getUser: vi.fn(async (uid: string) => ({
+    uid,
+    disabled: false,
+    tokensValidAfterTime: "Mon, 01 Jan 2024 00:00:00 GMT",
+  })),
+  deleteUser: vi.fn(async (_uid: string) => undefined),
   getFirestoreArgs: [] as { appName: string; databaseId: string }[],
 };
 
@@ -24,6 +32,8 @@ vi.mock("firebase-admin/app", () => ({
 vi.mock("firebase-admin/auth", () => ({
   getAuth: vi.fn(() => ({
     verifyIdToken: appState.verifyIdToken,
+    getUser: appState.getUser,
+    deleteUser: appState.deleteUser,
   })),
 }));
 
@@ -275,23 +285,69 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
 
     const user = await verifier.verifyUserToken("tok-123");
     expect(appState.verifyIdToken).toHaveBeenCalledWith("tok-123", false);
+    expect(appState.getUser).not.toHaveBeenCalled();
     expect(user).toEqual({
       uid: "verified-tok-123",
       email: "user@example.com",
-      displayName: "Unchecked User",
+      displayName: "Signed In User",
     });
-
-    const strictVerifier = new FirebaseAuthVerifier({
-      projectId: "proj-alpha",
-      checkRevoked: true,
-    });
-    const strictUser = await strictVerifier.verifyUserToken("tok-456");
-    expect(appState.verifyIdToken).toHaveBeenCalledWith("tok-456", true);
-    expect(strictUser?.displayName).toBe("Checked User");
 
     const store = new FirestoreAppStore({ projectId: "proj-alpha", firestoreDatabaseId: "ff-db" });
     expect(store).toBeDefined();
     expect(appState.getFirestoreArgs).toEqual([{ appName: "proj-alpha", databaseId: "ff-db" }]);
+  });
+
+  it("checks revocation with a per-uid cache, and rejects deleted, disabled, and signed-out users", async () => {
+    let nowMs = Date.parse("2026-04-01T00:00:00.000Z");
+    const verifier = new FirebaseAuthVerifier({
+      projectId: "proj-alpha",
+      checkRevoked: true,
+      nowMs: () => nowMs,
+    });
+
+    // First request looks the user up; requests within 5 minutes reuse it.
+    expect((await verifier.verifyUserToken("tok-a"))?.uid).toBe("verified-tok-a");
+    expect(await verifier.verifyUserToken("tok-a")).not.toBeNull();
+    expect(appState.getUser).toHaveBeenCalledTimes(1);
+    nowMs += 4 * 60_000;
+    await verifier.verifyUserToken("tok-a");
+    expect(appState.getUser).toHaveBeenCalledTimes(1);
+
+    // After the TTL the lookup runs again and sees tokens revoked after this sign-in.
+    nowMs += 2 * 60_000;
+    appState.getUser.mockResolvedValueOnce({
+      uid: "verified-tok-a",
+      disabled: false,
+      tokensValidAfterTime: "Wed, 01 Apr 2026 00:00:00 GMT",
+    });
+    await expect(verifier.verifyUserToken("tok-a")).rejects.toMatchObject({
+      code: "auth/id-token-revoked",
+    });
+    expect(appState.getUser).toHaveBeenCalledTimes(2);
+
+    // Deleted (user-not-found) and disabled accounts are rejected.
+    appState.getUser.mockRejectedValueOnce(
+      Object.assign(new Error("gone"), { code: "auth/user-not-found" }),
+    );
+    await expect(verifier.verifyUserToken("tok-deleted")).rejects.toMatchObject({
+      code: "auth/user-disabled",
+    });
+    appState.getUser.mockResolvedValueOnce({
+      uid: "verified-tok-off",
+      disabled: true,
+      tokensValidAfterTime: undefined as unknown as string,
+    });
+    await expect(verifier.verifyUserToken("tok-off")).rejects.toMatchObject({
+      code: "auth/user-disabled",
+    });
+
+    // Deleting the account blocks its still-valid token immediately, even with a warm cache.
+    expect(await verifier.verifyUserToken("tok-b")).not.toBeNull();
+    await verifier.deleteUser("verified-tok-b");
+    expect(appState.deleteUser).toHaveBeenCalledWith("verified-tok-b");
+    await expect(verifier.verifyUserToken("tok-b")).rejects.toMatchObject({
+      code: "auth/user-disabled",
+    });
   });
 
   it("uses tx.create atomically for out-of-order ruleset versions without overwriting prior versions", async () => {
@@ -892,7 +948,7 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
     expect(fake.collections.get("leagueInvites")?.get("hash-lock")?.usedCount).toBe(0);
   });
 
-  it("enforces manual vs correcting lock separation, atomic OAuth nonce consumption, encrypted OAuth CRUD, and chunked deleteAllUserData", async () => {
+  it("enforces manual vs correcting lock separation and chunked deleteAllUserData that also purges retired OAuth records", async () => {
     const fake = createFakeFirestore();
     const store = new FirestoreAppStore(
       { projectId: "test-project", firestoreDatabaseId: "ff-db" },
@@ -967,101 +1023,21 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       ),
     ).toBe("FINALIZED_WEEK_LOCKED");
 
-    // OAuth nonces: not_found, user mismatch, provider mismatch, expired, atomic single-use
-    expect(
-      await store.consumeOAuthStateNonce(
-        "missing-nonce",
-        "u-alice",
-        "strava",
-        "2026-04-08T00:05:00.000Z",
-      ),
-    ).toBe("not_found");
-    await store.createOAuthStateNonce({
-      nonce: "nonce-abc",
-      userId: "u-alice",
-      provider: "strava",
-      redirectUri: "https://fantasy-fitness.cloud.run/oauth/callback",
-      createdAt: "2026-04-08T00:00:00.000Z",
-      expiresAt: "2026-04-08T00:10:00.000Z",
-    });
-    expect(
-      await store.consumeOAuthStateNonce(
-        "nonce-abc",
-        "u-bob",
-        "strava",
-        "2026-04-08T00:05:00.000Z",
-      ),
-    ).toBe("mismatch");
-    expect(
-      await store.consumeOAuthStateNonce(
-        "nonce-abc",
-        "u-alice",
-        "fitbit",
-        "2026-04-08T00:05:00.000Z",
-      ),
-    ).toBe("mismatch");
-    expect(
-      await store.consumeOAuthStateNonce(
-        "nonce-abc",
-        "u-alice",
-        "strava",
-        "2026-04-08T00:10:00.000Z",
-      ),
-    ).toBe("expired");
-    expect(
-      await store.consumeOAuthStateNonce(
-        "nonce-abc",
-        "u-alice",
-        "strava",
-        "2026-04-08T00:05:00.000Z",
-      ),
-    ).toBe("ok");
-    expect(
-      await store.consumeOAuthStateNonce(
-        "nonce-abc",
-        "u-alice",
-        "strava",
-        "2026-04-08T00:06:00.000Z",
-      ),
-    ).toBe("used");
-
-    // Seed OAuth connections, workouts, tokens, and >450 snapshots for u-alice PLUS full u-bob isolation records
-    await store.upsertOAuthConnection({
-      connectionId: "u-alice_strava",
-      userId: "u-alice",
-      provider: "strava",
-      externalAthleteId: "ath-1",
-      accessTokenEnc: "v1:enc",
-      refreshTokenEnc: "v1:ref",
-      expiresAtUtc: "2026-04-10T00:00:00.000Z",
-      scopes: ["activity:read_all"],
-      connectedAt: "2026-04-08T00:00:00.000Z",
-    });
-    expect(await store.getOAuthConnection("u-alice", "strava")).toMatchObject({
-      externalAthleteId: "ath-1",
-    });
-    expect(await store.getOAuthConnection("u-bob", "strava")).toBeNull();
-    expect(await store.deleteOAuthConnection("u-bob", "strava")).toBe(false);
-
-    await store.upsertOAuthConnection({
-      connectionId: "u-bob_strava",
-      userId: "u-bob",
-      provider: "strava",
-      externalAthleteId: "ath-bob",
-      accessTokenEnc: "v1:enc-bob",
-      refreshTokenEnc: "v1:ref-bob",
-      expiresAtUtc: "2026-04-10T00:00:00.000Z",
-      scopes: ["activity:read_all"],
-      connectedAt: "2026-04-08T00:00:00.000Z",
-    });
-    await store.createOAuthStateNonce({
-      nonce: "nonce-bob",
-      userId: "u-bob",
-      provider: "strava",
-      redirectUri: "https://fantasy-fitness.cloud.run/oauth/callback",
-      createdAt: "2026-04-08T00:00:00.000Z",
-      expiresAt: "2026-04-08T00:10:00.000Z",
-    });
+    // Documents left by the retired Strava/Fitbit connectors (nothing writes these any more)
+    fake.collections.set(
+      "oauthConnections",
+      new Map([
+        ["u-alice_strava", { userId: "u-alice", provider: "strava" }],
+        ["u-bob_strava", { userId: "u-bob", provider: "strava" }],
+      ]),
+    );
+    fake.collections.set(
+      "oauthStateNonces",
+      new Map([
+        ["nonce-abc", { userId: "u-alice", provider: "strava" }],
+        ["nonce-bob", { userId: "u-bob", provider: "strava" }],
+      ]),
+    );
     await store.createIngestToken({
       tokenId: "tok-1",
       tokenHash: "a".repeat(64),
@@ -1128,20 +1104,26 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       snapshotsDeleted: 460,
       workoutsDeleted: 1,
       tokensDeleted: 1,
-      oauthConnectionsDeleted: 1,
-      oauthNoncesDeleted: 1,
+      legacyOAuthRecordsDeleted: 2,
     });
     expect(await store.listUserSnapshots("u-alice")).toHaveLength(0);
     expect(await store.listUserWorkouts("u-alice")).toHaveLength(0);
     expect(await store.listIngestTokens("u-alice")).toHaveLength(0);
-    expect(await store.listOAuthConnections("u-alice")).toHaveLength(0);
+    expect([...(fake.collections.get("oauthConnections")?.keys() ?? [])]).toEqual(["u-bob_strava"]);
+    expect([...(fake.collections.get("oauthStateNonces")?.keys() ?? [])]).toEqual(["nonce-bob"]);
     expect(await store.listUserSnapshots("u-bob")).toHaveLength(1);
     expect(await store.listUserWorkouts("u-bob")).toHaveLength(1);
     expect(await store.listIngestTokens("u-bob")).toHaveLength(1);
-    expect(await store.listOAuthConnections("u-bob")).toHaveLength(1);
     expect(fake.committedBatches.length).toBeGreaterThanOrEqual(2);
 
-    // leagueMessages ACL cleanup on join, removeMemberFromLeague, and deleteLeague
+    // Retired league chat: leftover messages and reports are deleted with the league
+    fake.collections.set(
+      "messageReports",
+      new Map([
+        ["rep-1", { reportId: "rep-1", leagueId: "lg-lock-check", messageId: "msg-1" }],
+        ["rep-other", { reportId: "rep-other", leagueId: "lg-other", messageId: "msg-9" }],
+      ]),
+    );
     fake.collections.set(
       "leagueMessages",
       new Map([
@@ -1174,19 +1156,14 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       nowUtcIso: "2026-04-02T00:00:00.000Z",
     });
     expect(joinMsgOutcome.ok).toBe(true);
-    expect(fake.collections.get("leagueMessages")?.get("msg-1")?.memberUids).toEqual([
-      "u-alice",
-      "u-bob",
-    ]);
-
     await store.removeMemberFromLeague("lg-lock-check", "u-bob", "2026-04-03T00:00:00.000Z");
-    expect(fake.collections.get("leagueMessages")?.get("msg-1")?.memberUids).toEqual(["u-alice"]);
 
     await store.deleteLeague("lg-lock-check");
     expect(fake.collections.get("leagueMessages")?.has("msg-1")).toBe(false);
+    expect([...(fake.collections.get("messageReports")?.keys() ?? [])]).toEqual(["rep-other"]);
   });
 
-  it("supports range-bounded single-field queries, member preferences, mid-season drops preserving past allyPicks, matchup queries, and leagueMessages CRUD/reactions", async () => {
+  it("supports range-bounded single-field queries, member preferences, mid-season drops preserving past allyPicks, matchup queries, and account-deletion pseudonymization", async () => {
     const fake = createFakeFirestore();
     const queryFilterCounts: number[] = [];
     const rawCollection = (
@@ -1387,26 +1364,30 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       },
     ]);
 
-    const msgCreated = await store.createLeagueMessage({
-      messageId: "msg-s3-1",
-      leagueId: "lg-s3",
-      memberUids: ["u-alice", "u-bob", "u-carol"],
-      authorUid: "u-carol",
-      authorName: "Carol",
-      weekNumber: 1,
-      body: "Strong start",
-      reactions: {},
-      createdAt: "2026-04-07T00:00:00.000Z",
-    });
-    expect(msgCreated?.messageId).toBe("msg-s3-1");
-
-    const toggledOn = await store.toggleLeagueMessageReaction({
-      leagueId: "lg-s3",
-      messageId: "msg-s3-1",
-      userId: "u-alice",
-      emoji: "🔥",
-    });
-    expect(toggledOn?.reactions["🔥"]).toEqual(["u-alice"]);
+    // Leftovers from retired chat and mute/block that involve u-bob (plus unrelated ones)
+    fake.collections.set(
+      "leagueMessages",
+      new Map([
+        ["msg-bob", { messageId: "msg-bob", leagueId: "lg-s3", authorUid: "u-bob" }],
+        ["msg-carol", { messageId: "msg-carol", leagueId: "lg-s3", authorUid: "u-carol" }],
+      ]),
+    );
+    fake.collections.set(
+      "messageReports",
+      new Map([
+        ["rep-by-bob", { leagueId: "lg-s3", reporterUid: "u-bob", authorUid: "u-carol" }],
+        ["rep-of-bob", { leagueId: "lg-s3", reporterUid: "u-carol", authorUid: "u-bob" }],
+        ["rep-other", { leagueId: "lg-s3", reporterUid: "u-carol", authorUid: "u-alice" }],
+      ]),
+    );
+    fake.collections.set(
+      "userBlocks",
+      new Map([
+        ["blk-1", { blockerUid: "u-bob", blockedUid: "u-alice" }],
+        ["blk-2", { blockerUid: "u-alice", blockedUid: "u-bob" }],
+        ["blk-3", { blockerUid: "u-alice", blockedUid: "u-carol" }],
+      ]),
+    );
 
     const dropped = await store.dropMemberMidSeason({
       leagueId: "lg-s3",
@@ -1435,12 +1416,55 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       "u-carol",
     ]);
     expect(fake.collections.get("allyPicks")?.has("lg-s3_w2_u-bob")).toBe(false);
-    expect(fake.collections.get("leagueMessages")?.get("msg-s3-1")?.memberUids).toEqual([
-      "u-alice",
-      "u-carol",
-    ]);
 
-    // Cross-league toggleLeagueMessageReaction is denied even if caller belongs to another league
+    // Account deletion: u-bob's leftovers are deleted and league history keeps a tombstone id
+    await store.createLeagueInvite({
+      inviteId: "inv-bob",
+      tokenHash: "hash-bob",
+      leagueId: "lg-s3",
+      createdByUid: "u-bob",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      expiresAt: "2026-04-20T00:00:00.000Z",
+      maxUses: 5,
+      usedCount: 0,
+    });
+    const purged = await store.purgeUserAccountRecords({
+      userId: "u-bob",
+      tombstoneUid: "deleted-user-test",
+      knownLeagueIds: [],
+    });
+    expect(purged.socialRecordsDeleted).toBe(5);
+    expect([...(fake.collections.get("leagueMessages")?.keys() ?? [])]).toEqual(["msg-carol"]);
+    expect([...(fake.collections.get("messageReports")?.keys() ?? [])]).toEqual(["rep-other"]);
+    expect([...(fake.collections.get("userBlocks")?.keys() ?? [])]).toEqual(["blk-3"]);
+    const scrubbed = await store.getLeagueById("lg-s3");
+    expect(scrubbed?.departedMembers?.["u-bob"]).toBeUndefined();
+    expect(scrubbed?.departedMembers?.["deleted-user-test"]).toEqual({
+      uid: "deleted-user-test",
+      displayName: "Former Manager",
+      departedAt: "2026-04-14T01:00:00.000Z",
+      departedFromWeek: 2,
+    });
+    expect(scrubbed?.irUsageByUser["deleted-user-test"]).toEqual([1]);
+    expect(JSON.stringify(scrubbed)).not.toContain("u-bob");
+    expect(JSON.stringify(scrubbed)).not.toContain('"Bob"');
+    const matchupsAfter = await store.listWeeklyMatchupsForLeague("lg-s3");
+    expect(matchupsAfter[0]).toMatchObject({
+      awayUserId: "deleted-user-test",
+      finalWinnerId: "deleted-user-test",
+    });
+    expect(fake.collections.get("allyPicks")?.get("lg-s3_w1_u-carol")?.targetUserId).toBe(
+      "deleted-user-test",
+    );
+    expect(fake.collections.get("leagueInvites")?.get("hash-bob")?.createdByUid).toBe(
+      "deleted-user-test",
+    );
+    for (const col of ["allyPicks", "weeklyMatchups", "leagueInvites", "leagues"]) {
+      expect(JSON.stringify([...(fake.collections.get(col)?.values() ?? [])])).not.toContain(
+        "u-bob",
+      );
+    }
+
     await store.createLeagueWithRuleset(
       {
         leagueId: "lg-other-msg",
@@ -1475,15 +1499,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
         createdAt: "2026-04-01T00:00:00.000Z",
       },
     );
-    expect(
-      await store.toggleLeagueMessageReaction({
-        leagueId: "lg-other-msg",
-        messageId: "msg-s3-1",
-        userId: "u-alice",
-        emoji: "🔥",
-      }),
-    ).toBeNull();
-
     // createNextLeagueRuleset with scoringPreset switches both ruleset & league.scoringPreset
     const presetOutcome = await store.createNextLeagueRuleset({
       leagueId: "lg-other-msg",
@@ -1500,32 +1515,7 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
     }
     expect((await store.getLeagueById("lg-other-msg"))?.scoringPreset).toBe("endurance");
 
-    // Dropped member cannot create, list, react to, or delete league messages, and listWeeklyMatchups returns stored rows
     expect(await store.listWeeklyMatchupsForLeague("lg-s3")).toHaveLength(1);
-    expect(
-      await store.toggleLeagueMessageReaction({
-        leagueId: "lg-s3",
-        messageId: "msg-s3-1",
-        userId: "u-bob",
-        emoji: "👀",
-      }),
-    ).toBeNull();
-    expect(
-      await store.deleteLeagueMessage({
-        leagueId: "lg-s3",
-        messageId: "msg-s3-1",
-        actorUid: "u-bob",
-      }),
-    ).toBe("forbidden");
-    expect(
-      await store.deleteLeagueMessage({
-        leagueId: "lg-s3",
-        messageId: "msg-s3-1",
-        actorUid: "u-carol",
-      }),
-    ).toBe("deleted");
-    expect(await store.listLeagueMessages("lg-s3")).toHaveLength(0);
-
     // East-timezone member (New York) in a West-timezone league (Los Angeles, statCorrectionHours: 0)
     // can ingest a Monday 1:00 AM EDT (05:00Z) Week 2 workout once Week 1 LA rawWindow is final (07:00Z)
     await store.createLeagueWithRuleset(
@@ -1592,7 +1582,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       teamName: "Alice Aces",
       timeZone: "America/Chicago",
       dayResetHour: 4,
-      notifications: { allyReminder: true, weeklyResult: false, syncProblem: true },
       updatedAt: "2026-04-04T12:00:00.000Z",
     };
     await store.upsertUserProfile(profile);
@@ -1607,8 +1596,8 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       dayResetHour: null,
     });
 
-    // Malformed stored data normalizes to nulls / empty updatedAt; missing notification switches
-    // (profiles saved before notifications existed) default to on.
+    // Malformed stored data normalizes to nulls / empty updatedAt; the retired notification
+    // switches on older profiles are ignored.
     fake.collections.get("userProfiles")?.set("u-bob", {
       teamName: 7,
       dayResetHour: "5",
@@ -1619,7 +1608,6 @@ describe("FirestoreAppStore & FirebaseAuthVerifier", () => {
       teamName: null,
       timeZone: null,
       dayResetHour: null,
-      notifications: { allyReminder: true, weeklyResult: false, syncProblem: true },
       updatedAt: "",
     });
 

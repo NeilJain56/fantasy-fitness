@@ -45,13 +45,6 @@ export const WEB_VIEWER_TABS: readonly NavTab[] = [
   { id: "settings", label: "Watch & Account", mobileLabel: "Account" },
 ];
 
-/** Legacy top-level tabs that now live inside the league page. */
-export const LEGACY_LEAGUE_TABS: ReadonlySet<AppTab> = new Set<AppTab>([
-  "matchup",
-  "standings",
-  "ally-sync",
-]);
-
 export function computeVisibleTabs(input: NavInput): readonly NavTab[] {
   return input.mode === "web-viewer" ? WEB_VIEWER_TABS : APP_TABS;
 }
@@ -63,14 +56,6 @@ export function computeVisibleTabs(input: NavInput): readonly NavTab[] {
 export function coerceTab(tab: AppTab, input: NavInput): AppTab {
   const visible = computeVisibleTabs(input);
   return visible.some((t) => t.id === tab) ? tab : "leagues";
-}
-
-/**
- * Where to land on app open: always the Leagues list (never auto-open a league, even with exactly
- * one), unless the URL explicitly asks for Settings.
- */
-export function landingTab(urlTab: AppTab | null | undefined, input: NavInput): AppTab {
-  return urlTab ? coerceTab(urlTab, input) : "leagues";
 }
 
 /** Sub-tabs inside a league page: Matchup · Standings · Ally · Metrics, then Manage (commissioner only). */

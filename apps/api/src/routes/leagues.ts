@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { hashSecretToken } from "@fantasy-fitness/connectors";
 import {
@@ -46,13 +46,11 @@ import { formatShareCode, generateShareCode, hashInviteInput } from "../invite-c
 import {
   type AllyPickRecord,
   type AppStore,
-  DEFAULT_NOTIFICATION_PREFS,
   type LeagueInviteRecord,
   type LeagueMemberProfile,
   type LeagueRecord,
   type LeagueRulesetRecord,
   type LeagueSettingsPatch,
-  NOTIFICATION_PREF_KEYS,
   resolveRulesetForWeek,
   type StoredMatchupRecord,
   type UserProfileRecord,
@@ -822,33 +820,18 @@ function emptyProfile(uid: string): UserProfileRecord {
     teamName: null,
     timeZone: null,
     dayResetHour: null,
-    notifications: { ...DEFAULT_NOTIFICATION_PREFS },
     updatedAt: "",
   };
 }
 
-/** Strictly validates a partial `notifications` patch: known keys only, boolean values. */
-function parseNotificationsPatch(raw: unknown): Partial<UserProfileRecord["notifications"]> {
-  if (!isPlainRecord(raw)) {
-    throw new HttpError(400, "INVALID_PAYLOAD", "notifications must be an object of booleans.");
-  }
-  const allowed: readonly string[] = NOTIFICATION_PREF_KEYS;
-  const out: Partial<UserProfileRecord["notifications"]> = {};
-  const entries = Object.entries(raw);
-  if (entries.length === 0) {
-    throw new HttpError(400, "INVALID_PAYLOAD", "notifications must set at least one switch.");
-  }
-  for (const [key, value] of entries) {
-    if (!allowed.includes(key) || typeof value !== "boolean") {
-      throw new HttpError(
-        400,
-        "INVALID_PAYLOAD",
-        `notifications accepts only boolean ${NOTIFICATION_PREF_KEYS.join(", ")}.`,
-      );
-    }
-    out[key as keyof UserProfileRecord["notifications"]] = value;
-  }
-  return out;
+/**
+ * Team name used when someone creates or joins a league without choosing one and has no saved
+ * team name. League members only ever see team names, so this is never the Google/Apple sign-in
+ * name. Stable per account ("Team 4821") so the same person reads the same across leagues.
+ */
+export function defaultTeamNameForUid(uid: string): string {
+  const n = createHash("sha256").update(uid).digest().readUInt32BE(0) % 9000;
+  return `Team ${1000 + n}`;
 }
 
 export interface LeagueRouteDeps {
@@ -995,7 +978,7 @@ export async function handleLeagueRoutes(
     const useLeagueMedian = body.useLeagueMedian !== false;
     const creatorProfile = await deps.store.getUserProfile(auth.uid);
     const rawDisplayName = sanitizeDisplayName(body.displayName, {
-      fallback: creatorProfile?.teamName ?? auth.displayName ?? "Commissioner",
+      fallback: creatorProfile?.teamName ?? defaultTeamNameForUid(auth.uid),
     });
 
     const scoringPreset: ScoringPresetId =
@@ -1204,7 +1187,7 @@ export async function handleLeagueRoutes(
     }
     const joinerProfile = await deps.store.getUserProfile(auth.uid);
     const displayName = sanitizeDisplayName(body.displayName, {
-      fallback: joinerProfile?.teamName ?? auth.displayName ?? "Manager",
+      fallback: joinerProfile?.teamName ?? defaultTeamNameForUid(auth.uid),
     });
 
     const tokenHash = hashInviteInput(body.inviteCode);
@@ -1283,7 +1266,6 @@ export async function handleLeagueRoutes(
     const next: UserProfileRecord = { ...(stored ?? emptyProfile(auth.uid)) };
     let teamNameChanged = false;
     let prefsChanged = false;
-    let notificationsChanged = false;
 
     if (body.teamName !== undefined) {
       next.teamName = sanitizeDisplayName(body.teamName, { required: true });
@@ -1322,18 +1304,11 @@ export async function handleLeagueRoutes(
       }
       prefsChanged = true;
     }
-    if (body.notifications !== undefined) {
-      next.notifications = {
-        ...next.notifications,
-        ...parseNotificationsPatch(body.notifications),
-      };
-      notificationsChanged = true;
-    }
-    if (!teamNameChanged && !prefsChanged && !notificationsChanged) {
+    if (!teamNameChanged && !prefsChanged) {
       throw new HttpError(
         400,
         "INVALID_PAYLOAD",
-        "Provide teamName, timeZone, dayResetHour, or notifications to update.",
+        "Provide teamName, timeZone, or dayResetHour to update.",
       );
     }
 
@@ -1341,9 +1316,7 @@ export async function handleLeagueRoutes(
     next.updatedAt = nowUtcIso;
     await deps.store.upsertUserProfile(next);
 
-    // Notification switches are account-only: they never touch league member records.
-    const leagues =
-      teamNameChanged || prefsChanged ? await deps.store.listLeaguesForUser(auth.uid) : [];
+    const leagues = await deps.store.listLeaguesForUser(auth.uid);
     const lockedLeagueIds: string[] = [];
     for (const league of leagues) {
       const patch: {

@@ -28,6 +28,19 @@ const ISO_TIMESTAMP_WITH_OFFSET_REGEX =
 export const MAX_DAYS_PER_PAYLOAD = 14;
 export const MAX_WORKOUTS_PER_PAYLOAD = 100;
 
+/**
+ * Largest believable per-day totals. Anything above is a sensor glitch, a double-counted source,
+ * or a forged payload; the phone clamps to these before upload (see native-health.ts).
+ */
+export const DAILY_METRIC_CAPS = {
+  steps: 100_000,
+  /** 18 hours. */
+  sleepMinutes: 1080,
+  zone2Minutes: 1440,
+  activeMinutes: 1440,
+  workoutCount: 30,
+} as const;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
@@ -145,23 +158,44 @@ function normalizeDayInput(
   const steps =
     rawDay.steps === undefined
       ? 0
-      : assertFiniteRange(rawDay.steps, `${indexPath}.steps`, 0, 250_000);
+      : assertFiniteRange(rawDay.steps, `${indexPath}.steps`, 0, DAILY_METRIC_CAPS.steps);
   const sleepMinutes =
     rawDay.sleepMinutes === undefined
       ? 0
-      : assertFiniteRange(rawDay.sleepMinutes, `${indexPath}.sleepMinutes`, 0, 1440);
+      : assertFiniteRange(
+          rawDay.sleepMinutes,
+          `${indexPath}.sleepMinutes`,
+          0,
+          DAILY_METRIC_CAPS.sleepMinutes,
+        );
   const zone2Minutes =
     rawDay.zone2Minutes === undefined
       ? 0
-      : assertFiniteRange(rawDay.zone2Minutes, `${indexPath}.zone2Minutes`, 0, 1440);
+      : assertFiniteRange(
+          rawDay.zone2Minutes,
+          `${indexPath}.zone2Minutes`,
+          0,
+          DAILY_METRIC_CAPS.zone2Minutes,
+        );
   const activeMinutes =
     rawDay.activeMinutes === undefined
       ? 0
-      : assertFiniteRange(rawDay.activeMinutes, `${indexPath}.activeMinutes`, 0, 1440);
+      : assertFiniteRange(
+          rawDay.activeMinutes,
+          `${indexPath}.activeMinutes`,
+          0,
+          DAILY_METRIC_CAPS.activeMinutes,
+        );
   const workoutCount =
     rawDay.workoutCount === undefined
       ? 0
-      : assertFiniteRange(rawDay.workoutCount, `${indexPath}.workoutCount`, 0, 50, true);
+      : assertFiniteRange(
+          rawDay.workoutCount,
+          `${indexPath}.workoutCount`,
+          0,
+          DAILY_METRIC_CAPS.workoutCount,
+          true,
+        );
 
   const vo2Max = assertOptionalFiniteRange(rawDay.vo2Max, `${indexPath}.vo2Max`, 10, 100);
   const restingHr = assertOptionalFiniteRange(rawDay.restingHr, `${indexPath}.restingHr`, 25, 220);

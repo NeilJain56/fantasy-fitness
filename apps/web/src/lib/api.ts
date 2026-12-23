@@ -5,21 +5,15 @@ import type {
 } from "@fantasy-fitness/scoring-engine";
 import { getApiBaseUrl } from "./native-platform.js";
 import type {
-  AllowedMessageReaction,
   AllyPickRecord,
-  BlockedUserRecord,
   CreateLeagueResponse,
   IngestTokenSummary,
   InvitePreviewResponse,
   IrPreviewResponse,
   LeagueDetailResponse,
-  LeagueMessageRecord,
   LeagueRecord,
   LeagueRulesetRecord,
   MatchupsResponse,
-  MemberPreferencesPatch,
-  MemberPreferencesRecord,
-  MemberProfile,
   PersonalMetricsResponse,
   PublicServerConfig,
   ShareInvite,
@@ -241,30 +235,6 @@ export function previewLeagueInvite(inviteCode: string): Promise<InvitePreviewRe
   });
 }
 
-export function updateMemberSelfPreferences(
-  token: string,
-  leagueId: string,
-  body: MemberPreferencesPatch,
-): Promise<{
-  league: LeagueRecord;
-  profile: MemberProfile;
-  preferences: MemberPreferencesRecord | null;
-}> {
-  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/members/me`, {
-    method: "PATCH",
-    token,
-    body,
-  });
-}
-
-export function updateMyTeamName(
-  token: string,
-  leagueId: string,
-  displayName: string,
-): Promise<{ league: LeagueRecord; profile: MemberProfile }> {
-  return updateMemberSelfPreferences(token, leagueId, { displayName });
-}
-
 export function updateLeagueSettings(
   token: string,
   leagueId: string,
@@ -336,67 +306,6 @@ export function deleteLeague(
   });
 }
 
-export function listLeagueMessages(
-  token: string,
-  leagueId: string,
-  options: { weekNumber?: number | undefined; limit?: number | undefined } = {},
-): Promise<{
-  leagueId: string;
-  weekNumber: number | null;
-  allowedReactions: AllowedMessageReaction[];
-  messages: LeagueMessageRecord[];
-}> {
-  const query = new URLSearchParams();
-  if (options.weekNumber !== undefined) query.set("week", String(options.weekNumber));
-  if (options.limit !== undefined) query.set("limit", String(options.limit));
-  const suffix = query.toString() ? `?${query.toString()}` : "";
-  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/messages${suffix}`, {
-    token,
-  });
-}
-
-export function postLeagueMessage(
-  token: string,
-  leagueId: string,
-  body: { body: string; weekNumber?: number | undefined },
-): Promise<{ message: LeagueMessageRecord }> {
-  return requestJson(`/api/leagues/${encodeURIComponent(leagueId)}/messages`, {
-    method: "POST",
-    token,
-    body,
-  });
-}
-
-export function toggleLeagueMessageReaction(
-  token: string,
-  leagueId: string,
-  messageId: string,
-  emoji: AllowedMessageReaction,
-): Promise<{ message: LeagueMessageRecord }> {
-  return requestJson(
-    `/api/leagues/${encodeURIComponent(leagueId)}/messages/${encodeURIComponent(messageId)}/reactions`,
-    {
-      method: "POST",
-      token,
-      body: { emoji },
-    },
-  );
-}
-
-export function deleteLeagueMessage(
-  token: string,
-  leagueId: string,
-  messageId: string,
-): Promise<{ ok: boolean; deleted: boolean; messageId: string }> {
-  return requestJson(
-    `/api/leagues/${encodeURIComponent(leagueId)}/messages/${encodeURIComponent(messageId)}`,
-    {
-      method: "DELETE",
-      token,
-    },
-  );
-}
-
 export function purgeAllMyHealthData(
   token: string,
 ): Promise<{ ok: boolean; deletedAt: string; deleted: Record<string, number> }> {
@@ -457,55 +366,11 @@ export function deleteMyAccount(token: string): Promise<{
   result: {
     leaguesDeleted: number;
     leaguesExited: number;
-    messagesDeleted: number;
-    blocksDeleted: number;
   };
 }> {
   return requestJson("/api/me/account", {
     method: "DELETE",
     token,
     body: { confirm: "DELETE_MY_ACCOUNT" },
-  });
-}
-
-export function reportLeagueMessage(
-  token: string,
-  leagueId: string,
-  messageId: string,
-  reason?: string,
-): Promise<{ ok: boolean; reported: boolean; messageId: string }> {
-  return requestJson(
-    `/api/leagues/${encodeURIComponent(leagueId)}/messages/${encodeURIComponent(messageId)}/report`,
-    {
-      method: "POST",
-      token,
-      ...(reason ? { body: { reason } } : {}),
-    },
-  );
-}
-
-export function listBlockedUsers(token: string): Promise<{ blockedUsers: BlockedUserRecord[] }> {
-  return requestJson("/api/me/blocked-users", { token });
-}
-
-export function blockUser(
-  token: string,
-  blockedUid: string,
-  displayName?: string,
-): Promise<{ ok: boolean; blockedUser: BlockedUserRecord }> {
-  return requestJson("/api/me/blocked-users", {
-    method: "POST",
-    token,
-    body: { blockedUid, ...(displayName ? { displayName } : {}) },
-  });
-}
-
-export function unblockUser(
-  token: string,
-  blockedUid: string,
-): Promise<{ ok: boolean; unblocked: boolean; blockedUid: string }> {
-  return requestJson(`/api/me/blocked-users/${encodeURIComponent(blockedUid)}`, {
-    method: "DELETE",
-    token,
   });
 }

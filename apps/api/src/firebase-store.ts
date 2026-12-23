@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   buildMemberWeekWindow,
   buildSeasonWeeks,
@@ -19,14 +18,19 @@ import {
 import { type App, getApps, initializeApp } from "firebase-admin/app";
 import { type Auth, getAuth } from "firebase-admin/auth";
 import { FieldValue, type Firestore, getFirestore } from "firebase-admin/firestore";
+import {
+  pseudonymizeAllyPick,
+  pseudonymizeInvite,
+  pseudonymizeLeagueFields,
+  pseudonymizeMatchup,
+  pseudonymizeRuleset,
+} from "./account-tombstone.js";
 import type { AuthenticatedUser, AuthVerifier } from "./auth.js";
 import type { FirebaseAppConfig } from "./firebase-config.js";
 import {
-  type AllowedMessageReaction,
   type AllyPickRecord,
   type ApplyIrOutcome,
   type AppStore,
-  type BlockedUserRecord,
   type CreateNextRulesetParams,
   type CreateRulesetOutcome,
   type DeleteUserDataResult,
@@ -37,16 +41,11 @@ import {
   type JoinInviteOutcome,
   type LeagueInviteRecord,
   type LeagueMemberPreferences,
-  type LeagueMessageRecord,
   type LeagueRecord,
   type LeagueRulesetRecord,
   type LeagueSettingsPatch,
   type MemberPreferencesPatch,
-  type MessageReportRecord,
-  normalizeNotificationPrefs,
-  type OAuthConnectionRecord,
-  type OAuthProvider,
-  type OAuthStateNonceRecord,
+  type PurgeUserAccountRecordsResult,
   resolveRulesetForWeek,
   type SnapshotQueryRange,
   type StoredMatchupRecord,
@@ -74,23 +73,51 @@ function getOrInitAdminApp(projectId: string): App {
   return initializeApp({ projectId }, projectId);
 }
 
+/** How long a successful revocation check for a uid is reused before asking Firebase Auth again. */
+export const REVOCATION_CHECK_TTL_MS = 5 * 60_000;
+
+type RevocationState =
+  { kind: "active"; checkedAt: number; validSinceMs: number } | { kind: "gone"; checkedAt: number };
+
+function errorCode(err: unknown): string {
+  return typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    typeof (err as { code: unknown }).code === "string"
+    ? (err as { code: string }).code
+    : "";
+}
+
 export class FirebaseAuthVerifier implements AuthVerifier {
   private readonly auth: Auth;
   private readonly checkRevoked: boolean;
+  private readonly nowMs: () => number;
+  private readonly revocation = new Map<string, RevocationState>();
 
-  constructor(config: Pick<FirebaseAppConfig, "projectId"> & { checkRevoked?: boolean }) {
+  constructor(
+    config: Pick<FirebaseAppConfig, "projectId"> & {
+      checkRevoked?: boolean;
+      nowMs?: () => number;
+    },
+  ) {
     if (!config.projectId) {
       throw new Error("Firebase projectId is required for FirebaseAuthVerifier.");
     }
     const app = getOrInitAdminApp(config.projectId);
     this.auth = getAuth(app);
     this.checkRevoked = config.checkRevoked === true;
+    this.nowMs = config.nowMs ?? (() => Date.now());
   }
 
   async verifyUserToken(idToken: string): Promise<AuthenticatedUser | null> {
-    const decoded = await this.auth.verifyIdToken(idToken, this.checkRevoked);
+    // Signature/expiry are always checked locally; revocation (deleted, disabled, or signed out
+    // everywhere) needs an Auth lookup, cached per uid so it is not on every request.
+    const decoded = await this.auth.verifyIdToken(idToken, false);
     if (!decoded.uid) {
       return null;
+    }
+    if (this.checkRevoked) {
+      await this.assertNotRevoked(decoded.uid, decoded.auth_time);
     }
     return {
       uid: decoded.uid,
@@ -99,18 +126,56 @@ export class FirebaseAuthVerifier implements AuthVerifier {
     };
   }
 
+  private async assertNotRevoked(uid: string, authTimeSeconds: number): Promise<void> {
+    const now = this.nowMs();
+    let state = this.revocation.get(uid);
+    if (!state || now - state.checkedAt >= REVOCATION_CHECK_TTL_MS) {
+      state = await this.lookupRevocation(uid, now);
+      this.revocation.set(uid, state);
+      if (this.revocation.size > 50_000) {
+        const oldest = this.revocation.keys().next().value;
+        if (oldest !== undefined) this.revocation.delete(oldest);
+      }
+    }
+    if (state.kind === "gone") {
+      throw Object.assign(new Error("User account no longer exists or is disabled."), {
+        code: "auth/user-disabled",
+      });
+    }
+    if (authTimeSeconds * 1000 < state.validSinceMs) {
+      throw Object.assign(new Error("ID token has been revoked."), {
+        code: "auth/id-token-revoked",
+      });
+    }
+  }
+
+  private async lookupRevocation(uid: string, now: number): Promise<RevocationState> {
+    try {
+      const user = await this.auth.getUser(uid);
+      if (user.disabled) {
+        return { kind: "gone", checkedAt: now };
+      }
+      const validSince = user.tokensValidAfterTime ? Date.parse(user.tokensValidAfterTime) : 0;
+      return {
+        kind: "active",
+        checkedAt: now,
+        validSinceMs: Number.isFinite(validSince) ? Math.floor(validSince / 1000) * 1000 : 0,
+      };
+    } catch (err: unknown) {
+      if (errorCode(err) === "auth/user-not-found") {
+        return { kind: "gone", checkedAt: now };
+      }
+      throw err;
+    }
+  }
+
   async deleteUser(uid: string): Promise<void> {
+    // Whatever happens below, this instance stops accepting the uid's still-unexpired tokens.
+    this.revocation.set(uid, { kind: "gone", checkedAt: this.nowMs() });
     try {
       await this.auth.deleteUser(uid);
     } catch (err: unknown) {
-      const code =
-        typeof err === "object" &&
-        err !== null &&
-        "code" in err &&
-        typeof (err as { code: unknown }).code === "string"
-          ? (err as { code: string }).code
-          : "";
-      if (code === "auth/user-not-found") {
+      if (errorCode(err) === "auth/user-not-found") {
         return;
       }
       throw err;
@@ -541,7 +606,7 @@ export class FirestoreAppStore implements AppStore {
     options?: { minAllyWeekToDelete?: number },
   ): Promise<void> {
     const ops: { ref: FirebaseFirestore.DocumentReference; kind: "arrayRemove" | "delete" }[] = [];
-    for (const colName of ["rulesets", "weeklyMatchups", "leagueMessages"] as const) {
+    for (const colName of ["rulesets", "weeklyMatchups"] as const) {
       const docs = await this.db.collection(colName).where("leagueId", "==", leagueId).get();
       for (const doc of docs.docs) {
         ops.push({ ref: doc.ref, kind: "arrayRemove" });
@@ -727,7 +792,9 @@ export class FirestoreAppStore implements AppStore {
       "rulesets",
       "allyPicks",
       "weeklyMatchups",
+      // Retired league chat: purge any messages and reports older deployments left behind.
       "leagueMessages",
+      "messageReports",
     ] as const) {
       const docs = await this.db.collection(colName).where("leagueId", "==", leagueId).get();
       for (const doc of docs.docs) {
@@ -803,7 +870,7 @@ export class FirestoreAppStore implements AppStore {
 
   private async syncMemberAcrossLeagueCollections(leagueId: string, userId: string): Promise<void> {
     const refsToUpdate: FirebaseFirestore.DocumentReference[] = [];
-    for (const colName of ["rulesets", "allyPicks", "weeklyMatchups", "leagueMessages"] as const) {
+    for (const colName of ["rulesets", "allyPicks", "weeklyMatchups"] as const) {
       const docs = await this.db.collection(colName).where("leagueId", "==", leagueId).get();
       for (const doc of docs.docs) {
         refsToUpdate.push(doc.ref);
@@ -1080,214 +1147,27 @@ export class FirestoreAppStore implements AppStore {
       .sort((a, b) => a.weekNumber - b.weekNumber || a.matchupId.localeCompare(b.matchupId));
   }
 
-  async createLeagueMessage(message: LeagueMessageRecord): Promise<LeagueMessageRecord | null> {
-    const leagueRef = this.db.collection("leagues").doc(message.leagueId);
-    const msgRef = this.db.collection("leagueMessages").doc(message.messageId);
-    return this.db.runTransaction<LeagueMessageRecord | null>(async (tx) => {
-      const leagueSnap = await tx.get(leagueRef);
-      if (!leagueSnap.exists) {
-        return null;
-      }
-      const league = leagueSnap.data() as LeagueRecord;
-      if (!league.memberUids.includes(message.authorUid)) {
-        return null;
-      }
-      const saved: LeagueMessageRecord = {
-        ...message,
-        memberUids: [...league.memberUids],
-        reactions: { ...message.reactions },
-      };
-      tx.create(msgRef, stripUndefined({ ...saved }));
-      return saved;
-    });
-  }
-
-  async listLeagueMessages(
-    leagueId: string,
-    options?: { weekNumber?: number | undefined; limit?: number | undefined },
-  ): Promise<LeagueMessageRecord[]> {
-    const limit = Math.max(1, Math.min(100, options?.limit ?? 50));
-    // Single-field query only: sort and filter in memory to avoid Firestore composite indexes.
-    const snap = await this.db.collection("leagueMessages").where("leagueId", "==", leagueId).get();
-    const out = snap.docs
-      .map((d) => d.data() as LeagueMessageRecord)
-      .filter((msg) => options?.weekNumber === undefined || msg.weekNumber === options.weekNumber)
-      .sort(
-        (a, b) => b.createdAt.localeCompare(a.createdAt) || b.messageId.localeCompare(a.messageId),
-      )
-      .slice(0, limit)
-      .reverse();
-    return out;
-  }
-
-  async toggleLeagueMessageReaction(params: {
-    leagueId: string;
-    messageId: string;
-    userId: string;
-    emoji: AllowedMessageReaction;
-  }): Promise<LeagueMessageRecord | null> {
-    const leagueRef = this.db.collection("leagues").doc(params.leagueId);
-    const msgRef = this.db.collection("leagueMessages").doc(params.messageId);
-    return this.db.runTransaction<LeagueMessageRecord | null>(async (tx) => {
-      const [leagueSnap, msgSnap] = await Promise.all([tx.get(leagueRef), tx.get(msgRef)]);
-      if (!leagueSnap.exists || !msgSnap.exists) {
-        return null;
-      }
-      const league = leagueSnap.data() as LeagueRecord;
-      const msg = msgSnap.data() as LeagueMessageRecord;
-      if (msg.leagueId !== params.leagueId || !league.memberUids.includes(params.userId)) {
-        return null;
-      }
-
-      const nextReactions: Record<string, string[]> = {};
-      for (const [k, uids] of Object.entries(msg.reactions ?? {})) {
-        if (Array.isArray(uids)) {
-          nextReactions[k] = [...uids];
-        }
-      }
-      const current = nextReactions[params.emoji] ?? [];
-      const updated = current.includes(params.userId)
-        ? current.filter((uid) => uid !== params.userId)
-        : [...current, params.userId];
-      if (updated.length === 0) {
-        delete nextReactions[params.emoji];
-      } else {
-        nextReactions[params.emoji] = updated;
-      }
-
-      tx.update(msgRef, { reactions: nextReactions });
-      return {
-        ...msg,
-        reactions: nextReactions,
-      };
-    });
-  }
-
-  async deleteLeagueMessage(params: {
-    leagueId: string;
-    messageId: string;
-    actorUid: string;
-  }): Promise<"deleted" | "not_found" | "forbidden"> {
-    const leagueRef = this.db.collection("leagues").doc(params.leagueId);
-    const msgRef = this.db.collection("leagueMessages").doc(params.messageId);
-    return this.db.runTransaction<"deleted" | "not_found" | "forbidden">(async (tx) => {
-      const [leagueSnap, msgSnap] = await Promise.all([tx.get(leagueRef), tx.get(msgRef)]);
-      if (!leagueSnap.exists || !msgSnap.exists) {
-        return "not_found";
-      }
-      const league = leagueSnap.data() as LeagueRecord;
-      const msg = msgSnap.data() as LeagueMessageRecord;
-      if (msg.leagueId !== params.leagueId) {
-        return "not_found";
-      }
-      if (!league.memberUids.includes(params.actorUid)) {
-        return "forbidden";
-      }
-      if (msg.authorUid !== params.actorUid && league.commissionerUid !== params.actorUid) {
-        return "forbidden";
-      }
-      tx.delete(msgRef);
-      return "deleted";
-    });
-  }
-
-  async createOAuthStateNonce(record: OAuthStateNonceRecord): Promise<void> {
-    await this.db
-      .collection("oauthStateNonces")
-      .doc(record.nonce)
-      .set(stripUndefined({ ...record }));
-  }
-
-  async consumeOAuthStateNonce(
-    nonce: string,
-    userId: string,
-    provider: OAuthProvider,
-    nowUtcIso: string,
-  ): Promise<"ok" | "not_found" | "used" | "expired" | "mismatch"> {
-    const ref = this.db.collection("oauthStateNonces").doc(nonce);
-    return this.db.runTransaction<"ok" | "not_found" | "used" | "expired" | "mismatch">(
-      async (tx) => {
-        const snap = await tx.get(ref);
-        if (!snap.exists) {
-          return "not_found";
-        }
-        const existing = snap.data() as OAuthStateNonceRecord;
-        if (existing.userId !== userId || existing.provider !== provider) {
-          return "mismatch";
-        }
-        if (existing.usedAt !== undefined) {
-          return "used";
-        }
-        if (Date.parse(nowUtcIso) >= Date.parse(existing.expiresAt)) {
-          return "expired";
-        }
-        tx.update(ref, { usedAt: nowUtcIso });
-        return "ok";
-      },
-    );
-  }
-
-  async upsertOAuthConnection(record: OAuthConnectionRecord): Promise<void> {
-    await this.db
-      .collection("oauthConnections")
-      .doc(record.connectionId)
-      .set(stripUndefined({ ...record, scopes: [...record.scopes] }));
-  }
-
-  async getOAuthConnection(
-    userId: string,
-    provider: OAuthProvider,
-  ): Promise<OAuthConnectionRecord | null> {
-    const snap = await this.db.collection("oauthConnections").doc(`${userId}_${provider}`).get();
-    if (!snap.exists) {
-      return null;
-    }
-    const rec = snap.data() as OAuthConnectionRecord;
-    return rec.userId === userId ? rec : null;
-  }
-
-  async listOAuthConnections(userId: string): Promise<OAuthConnectionRecord[]> {
-    const snap = await this.db.collection("oauthConnections").where("userId", "==", userId).get();
-    return snap.docs
-      .map((d) => d.data() as OAuthConnectionRecord)
-      .sort((a, b) => a.provider.localeCompare(b.provider));
-  }
-
-  async deleteOAuthConnection(userId: string, provider: OAuthProvider): Promise<boolean> {
-    const ref = this.db.collection("oauthConnections").doc(`${userId}_${provider}`);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      return false;
-    }
-    const data = snap.data() as OAuthConnectionRecord;
-    if (data.userId !== userId) {
-      return false;
-    }
-    await ref.delete();
-    return true;
-  }
-
   async deleteAllUserData(userId: string): Promise<DeleteUserDataResult> {
     const collections = [
       ["dailySnapshots", "snapshotsDeleted"],
       ["workouts", "workoutsDeleted"],
       ["ingestTokens", "tokensDeleted"],
-      ["oauthConnections", "oauthConnectionsDeleted"],
-      ["oauthStateNonces", "oauthNoncesDeleted"],
+      // Retired Strava/Fitbit connectors: nothing writes these any more.
+      ["oauthConnections", "legacyOAuthRecordsDeleted"],
+      ["oauthStateNonces", "legacyOAuthRecordsDeleted"],
     ] as const;
 
     const result: DeleteUserDataResult = {
       snapshotsDeleted: 0,
       workoutsDeleted: 0,
       tokensDeleted: 0,
-      oauthConnectionsDeleted: 0,
-      oauthNoncesDeleted: 0,
+      legacyOAuthRecordsDeleted: 0,
     };
 
     const refsToDelete: FirebaseFirestore.DocumentReference[] = [];
     for (const [colName, countKey] of collections) {
       const snap = await this.db.collection(colName).where("userId", "==", userId).get();
-      result[countKey] = snap.docs.length;
+      result[countKey] += snap.docs.length;
       for (const doc of snap.docs) {
         refsToDelete.push(doc.ref);
       }
@@ -1303,18 +1183,6 @@ export class FirestoreAppStore implements AppStore {
     }
 
     return result;
-  }
-
-  async getLeagueMessageById(
-    leagueId: string,
-    messageId: string,
-  ): Promise<LeagueMessageRecord | null> {
-    const snap = await this.db.collection("leagueMessages").doc(messageId).get();
-    if (!snap.exists) {
-      return null;
-    }
-    const data = snap.data() as LeagueMessageRecord;
-    return data.leagueId === leagueId ? data : null;
   }
 
   async transferLeagueCommissioner(
@@ -1344,96 +1212,119 @@ export class FirestoreAppStore implements AppStore {
     });
   }
 
-  async deleteUserSocialData(
-    userId: string,
-  ): Promise<{ messagesDeleted: number; blocksDeleted: number }> {
-    const [msgSnap, blockerSnap, blockedSnap] = await Promise.all([
-      this.db.collection("leagueMessages").where("authorUid", "==", userId).get(),
-      this.db.collection("userBlocks").where("blockerUid", "==", userId).get(),
-      this.db.collection("userBlocks").where("blockedUid", "==", userId).get(),
-    ]);
-    const uniqueRefs = new Map<string, FirebaseFirestore.DocumentReference>();
-    for (const doc of msgSnap.docs) {
-      uniqueRefs.set(doc.ref.path, doc.ref);
-    }
-    const blockRefs = new Map<string, FirebaseFirestore.DocumentReference>();
-    for (const doc of [...blockerSnap.docs, ...blockedSnap.docs]) {
-      blockRefs.set(doc.ref.path, doc.ref);
-      uniqueRefs.set(doc.ref.path, doc.ref);
-    }
-    const refsToDelete = [...uniqueRefs.values()];
-    for (let i = 0; i < refsToDelete.length; i += FIRESTORE_BATCH_SAFE_LIMIT) {
-      const chunk = refsToDelete.slice(i, i + FIRESTORE_BATCH_SAFE_LIMIT);
+  private async commitDeletes(refs: readonly FirebaseFirestore.DocumentReference[]): Promise<void> {
+    for (let i = 0; i < refs.length; i += FIRESTORE_BATCH_SAFE_LIMIT) {
       const batch = this.db.batch();
-      for (const ref of chunk) {
+      for (const ref of refs.slice(i, i + FIRESTORE_BATCH_SAFE_LIMIT)) {
         batch.delete(ref);
       }
       await batch.commit();
     }
-    return {
-      messagesDeleted: msgSnap.docs.length,
-      blocksDeleted: blockRefs.size,
-    };
   }
 
-  async createMessageReport(report: MessageReportRecord): Promise<void> {
-    await this.db
-      .collection("messageReports")
-      .doc(report.reportId)
-      .set(stripUndefined({ ...report }));
-  }
-
-  private userBlockDocId(blockerUid: string, blockedUid: string): string {
-    return createHash("sha256").update(`${blockerUid}\0${blockedUid}`).digest("hex");
-  }
-
-  async blockUser(params: {
-    blockerUid: string;
-    blockedUid: string;
-    displayName: string;
-    blockedAt: string;
-  }): Promise<BlockedUserRecord> {
-    const docId = this.userBlockDocId(params.blockerUid, params.blockedUid);
-    await this.db.collection("userBlocks").doc(docId).set({
-      blockerUid: params.blockerUid,
-      blockedUid: params.blockedUid,
-      displayName: params.displayName,
-      blockedAt: params.blockedAt,
-    });
-    return {
-      blockedUid: params.blockedUid,
-      displayName: params.displayName,
-      blockedAt: params.blockedAt,
-    };
-  }
-
-  async unblockUser(blockerUid: string, blockedUid: string): Promise<boolean> {
-    const docId = this.userBlockDocId(blockerUid, blockedUid);
-    const ref = this.db.collection("userBlocks").doc(docId);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      return false;
+  private async commitSets(
+    writes: readonly { ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> }[],
+  ): Promise<void> {
+    for (let i = 0; i < writes.length; i += FIRESTORE_BATCH_SAFE_LIMIT) {
+      const batch = this.db.batch();
+      for (const w of writes.slice(i, i + FIRESTORE_BATCH_SAFE_LIMIT)) {
+        batch.set(w.ref, w.data);
+      }
+      await batch.commit();
     }
-    await ref.delete();
-    return true;
   }
 
-  async listBlockedUsers(blockerUid: string): Promise<BlockedUserRecord[]> {
-    const snap = await this.db.collection("userBlocks").where("blockerUid", "==", blockerUid).get();
-    return snap.docs
-      .map((doc) => {
-        const d = doc.data() as {
-          blockedUid: string;
-          displayName: string;
-          blockedAt: string;
-        };
-        return {
-          blockedUid: d.blockedUid,
-          displayName: d.displayName,
-          blockedAt: d.blockedAt,
-        };
-      })
-      .sort((a, b) => b.blockedAt.localeCompare(a.blockedAt));
+  async purgeUserAccountRecords(params: {
+    userId: string;
+    tombstoneUid: string;
+    knownLeagueIds: readonly string[];
+  }): Promise<PurgeUserAccountRecordsResult> {
+    const { userId, tombstoneUid } = params;
+    const byField = (col: string, field: string) =>
+      this.db.collection(col).where(field, "==", userId).get();
+
+    // Retired chat and mute/block: delete whatever older deployments left behind.
+    const socialSnaps = await Promise.all([
+      byField("leagueMessages", "authorUid"),
+      byField("messageReports", "reporterUid"),
+      byField("messageReports", "authorUid"),
+      byField("userBlocks", "blockerUid"),
+      byField("userBlocks", "blockedUid"),
+    ]);
+    const socialRefs = new Map<string, FirebaseFirestore.DocumentReference>();
+    for (const snap of socialSnaps) {
+      for (const doc of snap.docs) socialRefs.set(doc.ref.path, doc.ref);
+    }
+    await this.commitDeletes([...socialRefs.values()]);
+
+    // League history other members still see: find every league that references the user
+    // (single-field queries only, so no composite indexes are needed).
+    const [pickerSnap, targetSnap, homeSnap, awaySnap, inviteSnap, rulesetSnap] = await Promise.all(
+      [
+        byField("allyPicks", "pickerId"),
+        byField("allyPicks", "targetUserId"),
+        byField("weeklyMatchups", "homeUserId"),
+        byField("weeklyMatchups", "awayUserId"),
+        byField("leagueInvites", "createdByUid"),
+        byField("rulesets", "createdByUid"),
+      ],
+    );
+    const leagueIds = new Set(params.knownLeagueIds);
+    for (const snap of [pickerSnap, targetSnap, homeSnap, awaySnap]) {
+      for (const doc of snap.docs) {
+        const leagueId = (doc.data() as { leagueId?: unknown }).leagueId;
+        if (typeof leagueId === "string") leagueIds.add(leagueId);
+      }
+    }
+
+    const writes = new Map<
+      string,
+      { ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> }
+    >();
+    const queue = (ref: FirebaseFirestore.DocumentReference, data: object | null) => {
+      if (data) writes.set(ref.path, { ref, data: stripUndefined({ ...data }) });
+    };
+    for (const leagueId of leagueIds) {
+      const [picks, matchups] = await Promise.all([
+        this.db.collection("allyPicks").where("leagueId", "==", leagueId).get(),
+        this.db.collection("weeklyMatchups").where("leagueId", "==", leagueId).get(),
+      ]);
+      for (const doc of picks.docs) {
+        queue(doc.ref, pseudonymizeAllyPick(doc.data() as AllyPickRecord, userId, tombstoneUid));
+      }
+      for (const doc of matchups.docs) {
+        queue(
+          doc.ref,
+          pseudonymizeMatchup(doc.data() as StoredMatchupRecord, userId, tombstoneUid),
+        );
+      }
+    }
+    for (const doc of inviteSnap.docs) {
+      queue(doc.ref, pseudonymizeInvite(doc.data() as LeagueInviteRecord, userId, tombstoneUid));
+    }
+    for (const doc of rulesetSnap.docs) {
+      queue(doc.ref, pseudonymizeRuleset(doc.data() as LeagueRulesetRecord, userId, tombstoneUid));
+    }
+    await this.commitSets([...writes.values()]);
+
+    let leaguesUpdated = 0;
+    for (const leagueId of leagueIds) {
+      const leagueRef = this.db.collection("leagues").doc(leagueId);
+      const updated = await this.db.runTransaction<boolean>(async (tx) => {
+        const snap = await tx.get(leagueRef);
+        if (!snap.exists) return false;
+        const fields = pseudonymizeLeagueFields(snap.data() as LeagueRecord, userId, tombstoneUid);
+        if (!fields) return false;
+        tx.update(leagueRef, stripUndefined({ ...fields }));
+        return true;
+      });
+      if (updated) leaguesUpdated += 1;
+    }
+
+    return {
+      socialRecordsDeleted: socialRefs.size,
+      recordsPseudonymized: writes.size + leaguesUpdated,
+    };
   }
 
   async getUserProfile(uid: string): Promise<UserProfileRecord | null> {
@@ -1447,7 +1338,6 @@ export class FirestoreAppStore implements AppStore {
       teamName: typeof d.teamName === "string" ? d.teamName : null,
       timeZone: typeof d.timeZone === "string" ? d.timeZone : null,
       dayResetHour: typeof d.dayResetHour === "number" ? d.dayResetHour : null,
-      notifications: normalizeNotificationPrefs(d.notifications),
       updatedAt: typeof d.updatedAt === "string" ? d.updatedAt : "",
     };
   }
@@ -1456,7 +1346,7 @@ export class FirestoreAppStore implements AppStore {
     await this.db
       .collection("userProfiles")
       .doc(profile.uid)
-      .set({ ...profile, notifications: { ...profile.notifications } });
+      .set({ ...profile });
   }
 
   async deleteUserProfile(uid: string): Promise<boolean> {

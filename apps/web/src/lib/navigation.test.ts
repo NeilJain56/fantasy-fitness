@@ -5,7 +5,6 @@ import {
   coerceTab,
   computeVisibleTabs,
   type LeagueSubTab,
-  landingTab,
   leagueSubTabs,
   type NavInput,
 } from "./navigation.js";
@@ -69,7 +68,7 @@ describe("computeVisibleTabs: exactly two tabs everywhere", () => {
   });
 
   it("no longer exports the old five-tab arrays", () => {
-    for (const name of ["PROD_TABS"]) {
+    for (const name of ["PROD_TABS", "LEGACY_LEAGUE_TABS", "landingTab"]) {
       expect(name in navigation, name).toBe(false);
     }
     expect("shouldShowLeagueSwitcher" in navigation).toBe(false);
@@ -98,23 +97,6 @@ describe("coerceTab: old deep links land on the Leagues list", () => {
         expect(computeVisibleTabs(i).some((t) => t.id === once)).toBe(true);
       }
     }
-  });
-});
-
-describe("landingTab: always the Leagues list", () => {
-  it("lands on Leagues with zero, one, or many leagues in every mode", () => {
-    for (const i of allInputs()) {
-      expect(landingTab(null, i)).toBe("leagues");
-      expect(landingTab(undefined, i)).toBe("leagues");
-    }
-    expect(landingTab(null, input({ leagueCount: 1 }))).toBe("leagues");
-  });
-
-  it("honors ?tab=settings and coerces legacy league tabs to Leagues", () => {
-    expect(landingTab("settings", input({ leagueCount: 1 }))).toBe("settings");
-    expect(landingTab("matchup", input({ leagueCount: 1 }))).toBe("leagues");
-    expect(landingTab("standings", input({ mode: "web-viewer", leagueCount: 2 }))).toBe("leagues");
-    expect(landingTab("ally-sync", input({ mode: "web-viewer", isNative: false }))).toBe("leagues");
   });
 });
 

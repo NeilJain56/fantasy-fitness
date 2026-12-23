@@ -2,6 +2,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AuthVerifier } from "./auth.js";
 import { InMemoryAppStore } from "./memory-store.js";
+import { defaultTeamNameForUid } from "./routes/leagues.js";
 import { createAppServer } from "./server.js";
 
 const fakeVerifier: AuthVerifier = {
@@ -246,7 +247,8 @@ describe("Frontend-to-API Payload & DTO Contracts", () => {
       valid: true,
       status: "VALID",
       leagueName: "Slice 3 League",
-      commissionerName: "Alice",
+      // Never the Google/Apple sign-in name: a generated team name until one is chosen.
+      commissionerName: defaultTeamNameForUid("u-alice"),
       memberCount: 1,
       maxMembers: 12,
       seasonStartDate: "2026-12-21",

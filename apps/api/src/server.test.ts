@@ -67,6 +67,7 @@ describe("createAppServer", () => {
       ok: true,
       service: "fantasy-fitness-api",
       rulesetVersion: 1,
+      store: "memory",
     });
   });
 
@@ -221,7 +222,6 @@ describe("createAppServer", () => {
     for (const allowedOrigin of [
       "capacitor://localhost",
       "https://localhost",
-      "http://localhost",
       "https://custom-app.fantasy-fitness.example",
       "https://staging.fantasy-fitness.example",
     ]) {
@@ -242,6 +242,8 @@ describe("createAppServer", () => {
     // Disallowed origins, wildcard/scheme injections, prod http: origins, and Vite localhost on Cloud Run receive 403 without ACAO
     for (const blockedOrigin of [
       "https://evil.example",
+      "http://localhost",
+      "https://fantasy-fitness.cloud.run",
       "http://localhost:5173",
       "http://insecure.example",
       "*",
@@ -616,11 +618,7 @@ describe("createAppServer", () => {
     expect(appConfig.features).not.toHaveProperty("demoMode");
 
     // Strict exact-origin CORS allows canonical HTTPS origins (without PUBLIC_BASE_URL set) and blocks lookalikes/subdomains/http
-    for (const okOrigin of [
-      "https://playscrimmage.com",
-      "https://app.playscrimmage.com",
-      "https://fantasy-fitness.cloud.run",
-    ]) {
+    for (const okOrigin of ["https://playscrimmage.com", "https://app.playscrimmage.com"]) {
       const pre = await rawRequest(
         "/api/config/public",
         { origin: okOrigin, "x-forwarded-host": "api.playscrimmage.com" },
@@ -637,6 +635,8 @@ describe("createAppServer", () => {
       "http://app.playscrimmage.com",
       "https://demo.playscrimmage.com",
       "https://try-fantasy-fitness.cloud.run",
+      "https://fantasy-fitness.cloud.run",
+      "http://localhost",
     ]) {
       const blocked = await rawRequest(
         "/api/config/public",

@@ -3,6 +3,7 @@ import {
   isValidLocalDate,
   isValidTimeZone,
 } from "@fantasy-fitness/scoring-engine";
+import { DAILY_METRIC_CAPS } from "./validation.js";
 
 export type NativeHealthSource = "apple_healthkit" | "health_connect";
 
@@ -698,17 +699,17 @@ export function normalizeNativeHealthSamples(
     if (fromLocalDate !== undefined && localDate < fromLocalDate) continue;
     const acc = dayMap.get(localDate);
     if (!acc) continue;
-    const steps = clamp(Math.round(acc.steps), 0, 250_000);
-    const sleepMinutes = clamp(Math.round(acc.sleepMinutes), 0, 1440);
+    const steps = clamp(Math.round(acc.steps), 0, DAILY_METRIC_CAPS.steps);
+    const sleepMinutes = clamp(Math.round(acc.sleepMinutes), 0, DAILY_METRIC_CAPS.sleepMinutes);
     const workoutMinutes = totalIntervalMinutes(acc.workoutIntervals);
     // Active minutes are recorded workout minutes (the same on every watch), not Apple's Exercise ring.
-    const activeMinutes = clamp(Math.round(workoutMinutes), 0, 1440);
+    const activeMinutes = clamp(Math.round(workoutMinutes), 0, DAILY_METRIC_CAPS.activeMinutes);
     const zone2Minutes = clamp(
       Math.round(acc.hrZone2Sec / 60 + acc.explicitZone2FallbackMin),
       0,
-      1440,
+      DAILY_METRIC_CAPS.zone2Minutes,
     );
-    const workoutCount = clamp(acc.workoutCount, 0, 50);
+    const workoutCount = clamp(acc.workoutCount, 0, DAILY_METRIC_CAPS.workoutCount);
     const vo2Max =
       acc.vo2Values.length > 0
         ? clamp(

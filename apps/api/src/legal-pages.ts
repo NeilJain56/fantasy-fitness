@@ -77,7 +77,7 @@ export function renderTermsHtml(hosts: CanonicalHosts): string {
       <ul>
         <li>Leagues are private. Commissioners set league rules and may remove members from their league.</li>
         <li>Don't enter fake activity, tamper with synced data, or use scripts or other tools to inflate scores.</li>
-        <li>Be respectful in league chat. No harassment, hate speech, threats, or sharing someone else's personal information.</li>
+        <li>Be respectful. Team and league names must not contain harassment, hate speech, threats, or someone else's personal information, and commissioners may remove members who break this rule.</li>
         <li>Don't try to break, overload, reverse engineer, or get unauthorized access to the service.</li>
       </ul>
 
@@ -85,7 +85,7 @@ export function renderTermsHtml(hosts: CanonicalHosts): string {
       <p>Scrimmage does not offer cash prizes and does not support betting. Any side bets between league members are entirely between those members and are not run, held, or guaranteed by Scrimmage.</p>
 
       <h2>6. Your data and content</h2>
-      <p>You own your health data and anything you post, such as team names and chat messages. You give us permission to store, process, and display that content only as needed to run the service, for example showing your category scores to your league. How we handle health data is explained in our <a href="${hosts.siteOrigin}/privacy">Privacy Policy</a>. You can delete your synced data at any time in Settings.</p>
+      <p>You own your health data and anything you create, such as team and league names. You give us permission to store, process, and display that content only as needed to run the service, for example showing your category scores to your league. How we handle health data is explained in our <a href="${hosts.siteOrigin}/privacy">Privacy Policy</a>. You can delete your synced data at any time in Settings.</p>
 
       <h2>7. Connected apps and devices</h2>
       <p>Syncing relies on Apple Health (iOS) and Google Health Connect (Android) to read data from Apple Watch, Garmin, Pixel Watch, and WHOOP. Their own terms apply to your use of them, and we aren't responsible for their availability or accuracy.</p>
@@ -188,15 +188,15 @@ export function renderSupportHtml(hosts: CanonicalHosts): string {
         <p style="margin: 0 0 8px;"><strong>Delete your account anytime (no email required):</strong></p>
         <ol style="margin: 0; padding-left: 20px;">
           <li>Open the Scrimmage mobile app (or sign in on the web at <a href="${hosts.appOrigin}/?tab=settings">${hosts.app}/?tab=settings</a>).</li>
-          <li>Go to <strong>Settings &rarr; Account &amp; Privacy</strong>.</li>
-          <li>To erase only synced health metrics, tap <strong>Privacy &amp; Data Control &rarr; Delete All My Health Data</strong> (calls <code>DELETE /api/me/data</code>).</li>
-          <li>To permanently delete your account, leagues, messages, tokens, health data, and sign-in record, select <strong>Delete Account</strong>, type <code>DELETE ACCOUNT</code>, and confirm (calls <code>DELETE /api/me/account</code>).</li>
+          <li>Go to <strong>Settings &rarr; Account</strong>.</li>
+          <li>To erase only synced health metrics, tap <strong>Privacy &amp; Data Control &rarr; Erase All Personal Health Data</strong> (calls <code>DELETE /api/me/data</code>).</li>
+          <li>To permanently delete your account, leagues, tokens, health data, and sign-in record, select <strong>Delete Account</strong>, type <code>DELETE ACCOUNT</code>, and confirm (calls <code>DELETE /api/me/account</code>). Past results in leagues that keep going are relabeled &ldquo;Former Manager&rdquo; and no longer linked to you.</li>
         </ol>
       </div>
       <p>If you cannot access your account, email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> from your sign-in address and we will complete permanent deletion within 7 days.</p>
 
-      <h2>4. League Chat Moderation &amp; Safety</h2>
-      <p>You can <strong>Report</strong> an inappropriate message or <strong>Mute</strong> any manager directly inside Locker Room Chat. Manage or unmute blocked managers anytime under <strong>Settings &rarr; Account &amp; Privacy</strong>.</p>
+      <h2>4. Reporting a Problem in a League</h2>
+      <p>Commissioners can remove a member from their league at any time. To report an offensive team or league name, or anything else that worries you, email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> and we will review it within 48 hours.</p>
 
       <h2>Links</h2>
       <p><a href="${hosts.appOrigin}">Open Web Scoreboard &rarr;</a> &middot; <a href="${hosts.siteOrigin}/privacy">Privacy Policy</a> &middot; <a href="${hosts.siteOrigin}/terms">Terms of Service</a> &middot; <a href="${hosts.siteOrigin}">${hosts.site}</a></p>

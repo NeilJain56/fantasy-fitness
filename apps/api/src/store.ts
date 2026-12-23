@@ -9,8 +9,6 @@ import type {
   WorkoutEvent,
 } from "@fantasy-fitness/scoring-engine";
 
-export type OAuthProvider = "strava" | "fitbit";
-
 export type IngestLockReason = "FINALIZED_WEEK_LOCKED" | "MANUAL_WINDOW_CLOSED";
 
 export interface SnapshotQueryRange {
@@ -23,36 +21,12 @@ export interface WorkoutQueryRange {
   maxStartedAtIso?: string | undefined;
 }
 
-export interface OAuthConnectionRecord {
-  connectionId: string;
-  userId: string;
-  provider: OAuthProvider;
-  externalAthleteId: string;
-  accessTokenEnc: string;
-  refreshTokenEnc: string;
-  expiresAtUtc: string;
-  scopes: string[];
-  connectedAt: string;
-  lastSyncedAt?: string | undefined;
-  lastSyncStatus?: string | undefined;
-}
-
-export interface OAuthStateNonceRecord {
-  nonce: string;
-  userId: string;
-  provider: OAuthProvider;
-  redirectUri: string;
-  expiresAt: string;
-  createdAt: string;
-  usedAt?: string | undefined;
-}
-
 export interface DeleteUserDataResult {
   snapshotsDeleted: number;
   workoutsDeleted: number;
   tokensDeleted: number;
-  oauthConnectionsDeleted: number;
-  oauthNoncesDeleted: number;
+  /** Records left by the retired Strava/Fitbit connectors, purged with everything else. */
+  legacyOAuthRecordsDeleted: number;
 }
 
 export interface IngestTokenRecord {
@@ -197,22 +171,6 @@ export interface StoredMatchupRecord {
   updatedAt: string;
 }
 
-export const ALLOWED_MESSAGE_REACTIONS = ["🔥", "💪", "😴", "🏆", "👀", "👏"] as const;
-
-export type AllowedMessageReaction = (typeof ALLOWED_MESSAGE_REACTIONS)[number];
-
-export interface LeagueMessageRecord {
-  messageId: string;
-  leagueId: string;
-  memberUids: string[];
-  authorUid: string;
-  authorName: string;
-  weekNumber?: number | undefined;
-  body: string;
-  reactions: Record<string, string[]>;
-  createdAt: string;
-}
-
 export type JoinInviteOutcome =
   | { ok: true; alreadyMember: boolean; league: LeagueRecord }
   | {
@@ -260,22 +218,6 @@ export function resolveRulesetForWeek(
   return ordered.find((rec) => rec.effectiveFromWeek <= weekNumber) ?? ordered[ordered.length - 1];
 }
 
-export interface MessageReportRecord {
-  reportId: string;
-  leagueId: string;
-  messageId: string;
-  authorUid: string;
-  reporterUid: string;
-  reason: string | null;
-  createdAt: string;
-}
-
-export interface BlockedUserRecord {
-  blockedUid: string;
-  displayName: string;
-  blockedAt: string;
-}
-
 /**
  * Account-wide manager profile. Set once in Settings and applied to every league the user is in
  * (team name always; timezone/day reset only where the season has not started yet).
@@ -285,42 +227,34 @@ export interface UserProfileRecord {
   teamName: string | null;
   timeZone: string | null;
   dayResetHour: number | null;
-  /** Phone-app notification switches (Settings → Notifications). All default on. */
-  notifications: UserNotificationPrefs;
   updatedAt: string;
 }
 
-/** Which push notifications the phone app may send this user. Sending is not implemented yet. */
-export interface UserNotificationPrefs {
-  allyReminder: boolean;
-  weeklyResult: boolean;
-  syncProblem: boolean;
+/**
+ * Id written in place of a deleted user's uid in league history that other members still see
+ * (past matchups, Ally picks, schedule, departed-member entry). One random id per deletion, so
+ * the history renders consistently without pointing back at the account.
+ */
+export const DELETED_USER_ID_PREFIX = "deleted-user-";
+export const DELETED_USER_DISPLAY_NAME = "Former Manager";
+
+export function isDeletedUserTombstone(uid: string): boolean {
+  return uid.startsWith(DELETED_USER_ID_PREFIX);
 }
 
-export const NOTIFICATION_PREF_KEYS = ["allyReminder", "weeklyResult", "syncProblem"] as const;
-
-export const DEFAULT_NOTIFICATION_PREFS: Readonly<UserNotificationPrefs> = Object.freeze({
-  allyReminder: true,
-  weeklyResult: true,
-  syncProblem: true,
-});
-
-/** Fills missing or malformed switches with the default (on). */
-export function normalizeNotificationPrefs(raw: unknown): UserNotificationPrefs {
-  const rec = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const out: UserNotificationPrefs = { ...DEFAULT_NOTIFICATION_PREFS };
-  for (const key of NOTIFICATION_PREF_KEYS) {
-    if (typeof rec[key] === "boolean") out[key] = rec[key];
-  }
-  return out;
+/** What `purgeUserAccountRecords` removed or rewrote. */
+export interface PurgeUserAccountRecordsResult {
+  /** Chat messages, message reports and mute/block records (chat itself is retired). */
+  socialRecordsDeleted: number;
+  /** League documents (history, invites, rulesets) where the uid was replaced by the tombstone. */
+  recordsPseudonymized: number;
 }
 
 export interface DeleteUserAccountResult {
   dataDeleted: DeleteUserDataResult;
   leaguesDeleted: number;
   leaguesExited: number;
-  messagesDeleted: number;
-  blocksDeleted: number;
+  accountRecords: PurgeUserAccountRecordsResult;
 }
 
 export interface AppStore {
@@ -352,21 +286,7 @@ export interface AppStore {
   touchIngestToken(tokenId: string, usedAtIso: string): Promise<void>;
   revokeIngestToken(tokenId: string, userId: string, revokedAtIso: string): Promise<boolean>;
 
-  createOAuthStateNonce(record: OAuthStateNonceRecord): Promise<void>;
-  consumeOAuthStateNonce(
-    nonce: string,
-    userId: string,
-    provider: OAuthProvider,
-    nowUtcIso: string,
-  ): Promise<"ok" | "not_found" | "used" | "expired" | "mismatch">;
-  upsertOAuthConnection(record: OAuthConnectionRecord): Promise<void>;
-  getOAuthConnection(
-    userId: string,
-    provider: OAuthProvider,
-  ): Promise<OAuthConnectionRecord | null>;
-  listOAuthConnections(userId: string): Promise<OAuthConnectionRecord[]>;
-  deleteOAuthConnection(userId: string, provider: OAuthProvider): Promise<boolean>;
-
+  /** Health data, sync tokens and legacy connector records. Used by both data and account deletion. */
   deleteAllUserData(userId: string): Promise<DeleteUserDataResult>;
 
   createLeagueWithRuleset(league: LeagueRecord, initialRuleset: LeagueRulesetRecord): Promise<void>;
@@ -434,38 +354,23 @@ export interface AppStore {
   upsertWeeklyMatchups(records: readonly StoredMatchupRecord[]): Promise<void>;
   listWeeklyMatchupsForLeague(leagueId: string): Promise<StoredMatchupRecord[]>;
 
-  createLeagueMessage(message: LeagueMessageRecord): Promise<LeagueMessageRecord | null>;
-  listLeagueMessages(
-    leagueId: string,
-    options?: { weekNumber?: number | undefined; limit?: number | undefined },
-  ): Promise<LeagueMessageRecord[]>;
-  toggleLeagueMessageReaction(params: {
-    leagueId: string;
-    messageId: string;
-    userId: string;
-    emoji: AllowedMessageReaction;
-  }): Promise<LeagueMessageRecord | null>;
-  deleteLeagueMessage(params: {
-    leagueId: string;
-    messageId: string;
-    actorUid: string;
-  }): Promise<"deleted" | "not_found" | "forbidden">;
-  getLeagueMessageById(leagueId: string, messageId: string): Promise<LeagueMessageRecord | null>;
   transferLeagueCommissioner(
     leagueId: string,
     nextCommissionerUid: string,
     updatedAtIso: string,
   ): Promise<LeagueRecord | null>;
-  deleteUserSocialData(userId: string): Promise<{ messagesDeleted: number; blocksDeleted: number }>;
-  createMessageReport(report: MessageReportRecord): Promise<void>;
-  blockUser(params: {
-    blockerUid: string;
-    blockedUid: string;
-    displayName: string;
-    blockedAt: string;
-  }): Promise<BlockedUserRecord>;
-  unblockUser(blockerUid: string, blockedUid: string): Promise<boolean>;
-  listBlockedUsers(blockerUid: string): Promise<BlockedUserRecord[]>;
+  /**
+   * Account deletion, after the user has left every league: deletes leftover chat messages,
+   * message reports and block records involving the user, and replaces the uid with
+   * `tombstoneUid` (and their names with a generic label) everywhere other members' league
+   * history still references it. `knownLeagueIds` are the leagues the user was in; stores that
+   * cannot scan every league also look up leagues through the user's picks and matchups.
+   */
+  purgeUserAccountRecords(params: {
+    userId: string;
+    tombstoneUid: string;
+    knownLeagueIds: readonly string[];
+  }): Promise<PurgeUserAccountRecordsResult>;
   getUserProfile(uid: string): Promise<UserProfileRecord | null>;
   upsertUserProfile(profile: UserProfileRecord): Promise<void>;
   deleteUserProfile(uid: string): Promise<boolean>;
