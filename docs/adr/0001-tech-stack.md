@@ -1,5 +1,7 @@
 # ADR-0001: TypeScript Monorepo, Pure Scoring Core, Firebase + Cloud Run, and Apple Watch Shortcuts Beta
 
+> **Update (2026-12-22):** The product is now called **Scrimmage**. The ingestion choices here (Apple Shortcuts beta, simulator, manual logging, Strava/Fitbit) are superseded by [ADR-0005](./0005-universal-native-health-hub-watch-only.md): only Apple Health and Health Connect remain.
+>
 > **Update (2026-12-20):** The public demo (demo host, demo leagues, client demo engine) was removed in favor of staging; see [`remove-demo.md`](../specs/remove-demo.md). Demo references below are historical.
 
 - **Date:** 2026-12-17

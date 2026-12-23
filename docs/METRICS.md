@@ -1,4 +1,4 @@
-# Fantasy Fitness — Flow Metrics & Workflow Evolution Log
+# Scrimmage — Flow Metrics & Workflow Evolution Log
 
 Maintained by the **Metrics & Workflow Retro Team** ([`metrics-analyst`](../.agents/plugins/dev-lifecycle/agents/metrics-analyst.md) via [`workflow-retro`](../.agents/plugins/dev-lifecycle/skills/workflow-retro/SKILL.md)).
 

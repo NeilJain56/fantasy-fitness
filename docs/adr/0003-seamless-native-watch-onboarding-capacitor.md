@@ -1,5 +1,7 @@
 # ADR-0003: Seamless Native Watch Onboarding via Capacitor 8 Companion Apps
 
+> **Update (2026-12-22):** The shell now runs Capacitor 9. The fallback rails kept here (Strava/Fitbit OAuth, Shortcuts, manual entry, simulator) were retired by [ADR-0005](./0005-universal-native-health-hub-watch-only.md).
+
 - **Status:** Accepted
 - **Date:** 2026-12-18
 - **Supersedes / Extends:** [ADR-0002](0002-web-pwa-canonical-and-native-companion-blueprint.md) (activates Phase 2 Capacitor shell for Apple Watch, Garmin, and Pixel Watch)

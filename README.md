@@ -1,31 +1,68 @@
 # Scrimmage
 
-A weekly-matchup fantasy sports league scored by real workouts. Prod lives at [playscrimmage.com](https://playscrimmage.com) (app at `app.playscrimmage.com`); internal staging runs on `fantasyfitness.club`. The product was formerly called Fantasy Fitness, which survives only in internal identifiers (`club.fantasyfitness.app`, `@fantasy-fitness/*`, Cloud Run services, Firestore databases).
+Scrimmage is a private fantasy league for fitness. Friends play weekly head-to-head matchups scored from what their watches record (steps, sleep, Zone 2 minutes during workouts, workout minutes, resting heart rate), plus a weekly "Ally Flex" pick that borrows half of one category from a randomly drawn leaguemate.
 
-This repository is organized in two parts:
-1. **Prompt-First Antigravity Dev Lifecycle** ([`.agents/plugins/dev-lifecycle/`](./.agents/plugins/dev-lifecycle/plugin.json)): Native Antigravity rules, skills, and specialized AI teams (`product-architect`, `design-director`, `dev-engineer`, `qa-tester`, `code-reviewer`, `metrics-analyst`) that take ideas through Think Tank deliberation, Broadcast Design blueprints/audits, Stacked PRs, fail-if-broken tests, 3/4-lens review, native CI, and automatic merge.
-2. **Application Codebase** *(Milestone 7 & Milestone 9 complete — Milestone 8 domain migration in progress — see [`docs/specs/marketing-frontsite.md`](./docs/specs/marketing-frontsite.md) & [`docs/DESIGN.md`](./docs/DESIGN.md))*:
-   - [`packages/scoring-engine`](./packages/scoring-engine/package.json): Pure TypeScript scoring rules, Ally Flex anti-manipulation invariants, and weekly schedule math
-   - [`packages/connectors`](./packages/connectors/package.json): Wearable ingestion adapter contracts (Apple Watch, Garmin, Pixel Watch, Strava, Fitbit, Shortcuts beta, Manual, Simulator)
-   - [`apps/api`](./apps/api/package.json): Cloud Run Node 26 HTTP API
-   - [`apps/web`](./apps/web/package.json): ESPN-inspired mobile-first PWA
-   - [`apps/mobile`](./apps/mobile/package.json): Capacitor 9 iOS & Android companion shell (beta)
-   - [`apps/marketing`](./apps/marketing/package.json): Zero-runtime-dependency broadcast marketing front-site (live on Cloud Run as `fantasy-fitness-site` at [`https://get-fantasy-fitness.cloud.run`](https://get-fantasy-fitness.cloud.run), pointing to `https://fantasy-fitness.cloud.run`; `join-fantasy-fitness.cloud.run` was rejected because `join` is prohibited in `.cloud.run` subdomains; switchable via `APP_BASE_URL` with zero rebuild; defaults to `https://app.playscrimmage.com`)
+- **Production:** [playscrimmage.com](https://playscrimmage.com) (marketing and legal pages), `app.playscrimmage.com` (web app), `api.playscrimmage.com` (API).
+- **Staging (internal only):** `fantasyfitness.club`, with the same `app.` / `api.` layout.
+- The product used to be called Fantasy Fitness. That name survives only in internal identifiers: the bundle id `club.fantasyfitness.app`, the `fantasyfitness://` scheme, the `@fantasy-fitness/*` packages, the Cloud Run services (`fantasy-fitness`, `fantasy-fitness-staging`) and the Firestore databases.
 
-## Living Documentation
+## Data sources
 
-- [Product Requirements (`docs/PRD.md`)](./docs/PRD.md)
-- [Broadcast Design System (`docs/DESIGN.md`)](./docs/DESIGN.md)
-- [Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md)
-- [ADRs Index (`docs/adr/README.md`)](./docs/adr/README.md)
-- [ADR-0001: Tech Stack (`docs/adr/0001-tech-stack.md`)](./docs/adr/0001-tech-stack.md)
-- [ADR-0002: Web PWA Canonical Strategy & Native Companion Blueprint (`docs/adr/0002-web-pwa-canonical-and-native-companion-blueprint.md`)](./docs/adr/0002-web-pwa-canonical-and-native-companion-blueprint.md)
-- [ADR-0003: Seamless Native Watch Onboarding via Capacitor (`docs/adr/0003-seamless-native-watch-onboarding-capacitor.md`)](./docs/adr/0003-seamless-native-watch-onboarding-capacitor.md)
-- [ADR-0004: Standalone Broadcast Marketing Site Architecture (`docs/adr/0004-standalone-marketing-site-architecture.md`)](./docs/adr/0004-standalone-marketing-site-architecture.md)
-- [Specs Index (`docs/specs/README.md`)](./docs/specs/README.md)
-- [Broadcast Marketing Front-Site Spec (`docs/specs/marketing-frontsite.md`)](./docs/specs/marketing-frontsite.md)
-- [Seamless 3-Watch Onboarding Spec (`docs/specs/seamless-watch-onboarding.md`)](./docs/specs/seamless-watch-onboarding.md)
-- [Beta-Ready PMF v2 Spec & 4-PR Stack (`docs/specs/beta-pmf-v2.md`)](./docs/specs/beta-pmf-v2.md)
-- [MVP Feature Spec & 5-PR Stack (`docs/specs/fantasy-fitness-mvp.md`)](./docs/specs/fantasy-fitness-mvp.md)
-- [Milestones & Focus (`docs/MILESTONES.md`)](./docs/MILESTONES.md)
-- [Flow Metrics & Workflow Evolution (`docs/METRICS.md`)](./docs/METRICS.md)
+Health data comes only from **Apple Health** (iOS) and **Health Connect** (Android), read on the phone by the mobile app. Supported watches are Apple Watch, Garmin, Pixel Watch and WHOOP, all through those two hubs. Strava and Fitbit OAuth, Apple Shortcuts / Health Auto Export webhooks, file imports, manual entry and the simulator connector are retired ([ADR-0005](./docs/adr/0005-universal-native-health-hub-watch-only.md)); their old API routes answer `410` or `403`. Manually entered Apple Health / Health Connect records are filtered out on the phone and do not score.
+
+## Repository layout
+
+| Path | What it is |
+| :--- | :--- |
+| [`packages/scoring-engine`](./packages/scoring-engine) | Pure TypeScript scoring rules, Ally Flex invariants, schedules and playoffs |
+| [`packages/connectors`](./packages/connectors) | Normalizers and validation for Apple HealthKit and Health Connect payloads; mock-week generator used only by staging sample data |
+| [`apps/api`](./apps/api) | Node 26 HTTP server on Cloud Run. Serves the API, the built web app and marketing site (by host), legal pages and `/.well-known` files |
+| [`apps/web`](./apps/web) | React + Vite client. Full experience inside the mobile app; read-only scoreboard in a browser |
+| [`apps/mobile`](./apps/mobile) | Capacitor 9 iOS and Android shell around `apps/web/dist` (not a Bun workspace; uses `npm ci`) |
+| [`apps/marketing`](./apps/marketing) | Zero-runtime-dependency marketing site, built to `apps/marketing/dist` and served by `apps/api` on the apex host |
+| [`infra/cloudflare/edge-router`](./infra/cloudflare/edge-router) | Cloudflare Worker that fronts both domains and proxies to Cloud Run |
+| [`firestore.rules`](./firestore.rules), [`firebase.json`](./firebase.json), [`tests/firestore-rules`](./tests/firestore-rules) | Firestore rules for both databases and their emulator tests |
+| [`scripts`](./scripts) | `build-deploy-dir.sh` (stages the Cloud Run source), `smoke-check.sh` (post-deploy checks), mobile asset generator |
+| [`.agents/plugins/dev-lifecycle`](./.agents/plugins/dev-lifecycle) | Prompt files for AI coding agents (personas such as `dev-engineer` and `code-reviewer`, and workflow skills). They are instructions only: nothing in this folder runs in CI or merges anything |
+
+## Local setup
+
+Requires **Node 26+** and **Bun**.
+
+```bash
+bun install
+bun run lint        # Biome
+bun run typecheck   # tsc for all workspaces and scripts
+bun run test        # Vitest
+bun run build       # packages, API, web app and marketing site
+bun run test:rules  # Firestore rules tests in the emulator (needs Java 21)
+```
+
+`bun run start` serves the built app from `apps/api/dist/server.js`. Without Firebase configuration the API uses an in-memory store locally; on Cloud Run it refuses to start without `FIREBASE_PROJECT_ID`.
+
+For the mobile shell (Xcode 27+ for iOS, Java 21 for Android) see [`docs/MOBILE_RELEASE_GUIDE.md`](./docs/MOBILE_RELEASE_GUIDE.md).
+
+## Deploys and releases
+
+- **CI** ([`ci.yml`](./.github/workflows/ci.yml)) runs lint, typecheck, unit tests, build and the Firestore rules tests on every PR. The only automated merge in the repo is its Dependabot job, which merges patch-level dev-dependency updates.
+- **Backend deploy** ([`deploy.yml`](./.github/workflows/deploy.yml)) runs on a `v*` tag or by hand. It builds once, deploys `fantasy-fitness-staging`, smoke-tests it, then waits for approval on the `production` environment before deploying the same artifact to `fantasy-fitness`. It authenticates to Google Cloud with Workload Identity Federation (no stored keys).
+- **Mobile release** ([`mobile-release.yml`](./.github/workflows/mobile-release.yml)) runs on the same `v*` tags or by hand. It uploads iOS builds to TestFlight and Android bundles to the Play internal track as a draft. Store submission stays manual.
+- **Mobile build** ([`mobile-build.yml`](./.github/workflows/mobile-build.yml)) builds an Android debug APK and an unsigned iOS Simulator app on PRs and pushes that touch the mobile shell, the web app or the packages.
+
+Details, including the manual `gcloud` fallback, are in [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md#6-deploys).
+
+## Documentation
+
+- [Architecture](./docs/ARCHITECTURE.md)
+- [Mobile release guide](./docs/MOBILE_RELEASE_GUIDE.md)
+- [Product requirements](./docs/PRD.md)
+- [Design system](./docs/DESIGN.md)
+- [Balance simulation](./docs/BALANCE_SIM.md)
+- [Milestones](./docs/MILESTONES.md) and [flow metrics](./docs/METRICS.md) (historical logs)
+- [Feature specs](./docs/specs/README.md)
+- [ADRs](./docs/adr/README.md):
+  - [ADR-0001: Tech stack](./docs/adr/0001-tech-stack.md)
+  - [ADR-0002: Web PWA canonical strategy and native companion blueprint](./docs/adr/0002-web-pwa-canonical-and-native-companion-blueprint.md)
+  - [ADR-0003: Native watch onboarding via Capacitor](./docs/adr/0003-seamless-native-watch-onboarding-capacitor.md)
+  - [ADR-0004: Standalone marketing site](./docs/adr/0004-standalone-marketing-site-architecture.md)
+  - [ADR-0005: Native health hub and watch-only ingestion](./docs/adr/0005-universal-native-health-hub-watch-only.md)

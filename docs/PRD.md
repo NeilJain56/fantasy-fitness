@@ -1,4 +1,6 @@
-# Fantasy Fitness — Product Requirements Document (PRD)
+# Scrimmage — Product Requirements Document (PRD)
+
+> Scrimmage was formerly called Fantasy Fitness.
 
 - **Status:** `Accepted (v1 MVP)`
 - **Inspiration:** ESPN Fantasy Football (head-to-head weekly matchups, live scoreboard & projections, standings, playoff brackets, weekly start/sit & waiver-style excitement)
@@ -52,12 +54,14 @@ All scoring uses only metrics that every supported watch (Apple Watch, Garmin, P
 
 ## 5. Platform, Four-Watch Health Hub & Web Scoreboard Flow
 
-- **Frontsite (`fantasyfitness.club` / `apps/marketing`):** Guides new players to download the iOS or Android mobile app (via runtime `/app-config.js` App Store / Google Play links with a zero-404 beta fallback when unset), preserves invite code handoff (`?join=<code>`), and links existing members to **Open Web Scoreboard**.
-- **Mobile App (`apps/mobile`, Capacitor 9):** Full read/write experience — Sign in, 2x2 four-watch onboarding (**Apple Watch**, **Garmin**, **Pixel Watch**, **WHOOP**) via **Apple Health** (iOS) or **Health Connect** (Android), automatic syncs (on every app open, throttled to 15 minutes, plus background sync via HealthKit background delivery on iOS and WorkManager on Android) + anytime **Check Data Pull**, create/join leagues, Ally Flex picks, IR Pass, Locker Room chat, Commissioner tools, and live viewing.
-- **Web Scoreboard (`app.fantasyfitness.club`, read-only viewer):** Lets existing players view live Matchups, Standings, their last 7 days of watch totals with a server **Refresh**, read-only Locker Room chat, roster/rules history, `Privacy & Data Control` (`DELETE /api/me/data`), and Sign Out. Unverified or 0-league web users see a `Finish Setup in the Mobile App` handoff screen.
+- **Frontsite (`playscrimmage.com` / `apps/marketing`):** Guides new players to download the iOS or Android mobile app (via runtime `/app-config.js` App Store / Google Play links with a zero-404 beta fallback when unset), preserves invite code handoff (`?join=<code>`), and links existing members to **Open Web Scoreboard**.
+- **Mobile App (`apps/mobile`, Capacitor 9):** Full read/write experience — Sign in, 2x2 four-watch onboarding (**Apple Watch**, **Garmin**, **Pixel Watch**, **WHOOP**) via **Apple Health** (iOS) or **Health Connect** (Android), automatic syncs (on every app open, throttled to 15 minutes, plus background sync via HealthKit background delivery on iOS and WorkManager on Android) + anytime **Sync Now**, create/join leagues, Ally Flex picks, IR Pass, Commissioner tools, and live viewing.
+- **Web Scoreboard (`app.playscrimmage.com`, read-only viewer):** Lets existing players view live Matchups, Standings, their last 7 days of watch totals with a server **Refresh**, roster/rules history, `Privacy & Data Control` (`DELETE /api/me/data`), Delete Account, and Sign Out. Unverified or 0-league web users see a `Finish Setup in the Mobile App` handoff screen.
 
 ## 6. v1 Non-Goals
 
 - Multi-person friend drafting, trades, or waiver-wire bidding
 - Direct Fitbit or Strava OAuth connectors, CSV/file imports, webhooks, or manual activity logging (`ADR-0005`)
-- Enterprise-gated APIs (Garmin Health partner approval) or social media / chat media uploads
+- League chat, messaging, or any other user-generated content (league chat was removed before launch)
+- Push notifications
+- Enterprise-gated APIs (Garmin Health partner approval)

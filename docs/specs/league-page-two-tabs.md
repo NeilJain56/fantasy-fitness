@@ -1,5 +1,7 @@
 # Feature Spec: Two Tabs + League Page
 
+> **Update (2026-12-22):** Before launch, the league chat API, muted managers and the Notifications settings section (with the profile `notifications` field) were removed entirely (PR #66). Settings now has five sections: Profile · Watch and data · Appearance · Help and support · Account. References to them below are historical.
+
 - **Slug:** `league-page-two-tabs`
 - **Status:** `Implemented`
 - **Branch:** `feat/league-page-two-tabs`
