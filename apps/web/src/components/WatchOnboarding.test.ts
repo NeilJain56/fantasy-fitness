@@ -105,8 +105,9 @@ describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", 
         platformOverride: "ios",
       }),
     );
-    expect(iosHtml.match(/is-coming-soon/g)).toHaveLength(1);
-    expect(stripTags(iosHtml)).toContain("Pixel Watch Coming soon");
+    expect(iosHtml).not.toContain("is-coming-soon");
+    expect(stripTags(iosHtml)).not.toContain("Pixel Watch");
+    expect(stripTags(iosHtml)).not.toContain("Health Connect");
     for (const banned of BANNED_COPY) {
       expect(text.toLowerCase()).not.toContain(banned.toLowerCase());
     }
@@ -198,6 +199,10 @@ describe("4-watch onboarding, WatchSyncDetails & Web Scoreboard SSR contracts", 
     );
     expect(stripTags(nativeHtml)).not.toContain("WEB SCOREBOARD");
     expect(stripTags(nativeHtml)).toContain("Continue with Apple");
+    // Relative legal links open nothing inside the native app, so they must be absolute.
+    expect(nativeHtml).toContain('href="https://playscrimmage.com/privacy"');
+    expect(nativeHtml).toContain('href="https://playscrimmage.com/terms"');
+    expect(nativeHtml).not.toMatch(/href="\/(privacy|terms)"/);
   });
 
   it("renders native SettingsView with WatchConnectPanel and web SettingsView as read-only Mobile App Watch Connection", () => {

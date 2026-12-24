@@ -261,6 +261,22 @@ export function StandingsView({
           </section>
         </div>
       ) : null}
+
+      <p className="muted small standings-report">
+        See an offensive team or league name?{" "}
+        <a href={reportNameMailto(standingsData.leagueId)}>Report it</a>. The commissioner can also
+        remove a member from Manage.
+      </p>
     </div>
   );
+}
+
+/**
+ * `mailto:` for reporting an objectionable name in this league (App Store guideline 1.2). It
+ * carries only the league id, so support can find the league; the reporter adds the details.
+ */
+export function reportNameMailto(leagueId: string): string {
+  const subject = "Report a name in a Scrimmage league";
+  const body = `League ID: ${leagueId}\nWhich name, and what's wrong with it:\n`;
+  return `mailto:support@playscrimmage.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }

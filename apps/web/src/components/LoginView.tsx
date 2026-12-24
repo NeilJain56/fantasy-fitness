@@ -1,7 +1,12 @@
 import { Check, Copy, Ticket } from "lucide-react";
-import { useState } from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import { formatCalendarDate, isInAppWebView } from "../lib/mvp-helpers.js";
-import { getNativePlatform, isNativeApp, type NativePlatformName } from "../lib/native-platform.js";
+import {
+  getNativePlatform,
+  isNativeApp,
+  type NativePlatformName,
+  openExternalUrl,
+} from "../lib/native-platform.js";
 import type { InvitePreviewResponse } from "../lib/types.js";
 import { MobileAppCallout } from "./MobileAppCallout.js";
 
@@ -286,13 +291,13 @@ export function LoginView({
             {native
               ? "New to Scrimmage? Continuing creates your account. By continuing, you agree to our "
               : "By continuing, you agree to our "}
-            <a href="/terms" target="_blank" rel="noopener noreferrer">
+            <LegalLink href={TERMS_URL} native={native}>
               Terms
-            </a>{" "}
+            </LegalLink>{" "}
             and{" "}
-            <a href="/privacy" target="_blank" rel="noopener noreferrer">
+            <LegalLink href={PRIVACY_URL} native={native}>
               Privacy Policy
-            </a>
+            </LegalLink>
             .
           </p>
         </div>
@@ -301,14 +306,49 @@ export function LoginView({
           <button type="button" className="auth-footer-link" onClick={onOpenPrivacyModal}>
             Privacy &amp; Data
           </button>
-          <a href="/privacy" className="auth-footer-link" target="_blank" rel="noopener noreferrer">
+          <LegalLink href={PRIVACY_URL} native={native} className="auth-footer-link">
             Privacy Policy
-          </a>
-          <a href="/terms" className="auth-footer-link" target="_blank" rel="noopener noreferrer">
+          </LegalLink>
+          <LegalLink href={TERMS_URL} native={native} className="auth-footer-link">
             Terms
-          </a>
+          </LegalLink>
         </footer>
       </main>
     </div>
+  );
+}
+
+const TERMS_URL = "https://playscrimmage.com/terms";
+const PRIVACY_URL = "https://playscrimmage.com/privacy";
+
+/**
+ * A link to a legal page. It must be absolute: in the native app a relative href resolves inside
+ * the app's own bundle and opens nothing, so there it is handed to the system browser instead.
+ */
+function LegalLink({
+  href,
+  native,
+  className,
+  children,
+}: {
+  href: string;
+  native: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      className={className}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e: MouseEvent<HTMLAnchorElement>) => {
+        if (!native) return;
+        e.preventDefault();
+        void openExternalUrl(href).catch(() => undefined);
+      }}
+    >
+      {children}
+    </a>
   );
 }

@@ -43,6 +43,7 @@ import {
 import { type AuthVerifier, assertUserSession, resolveRequestAuth } from "../auth.js";
 import { HttpError, readJsonBody, sendJson } from "../http.js";
 import { formatShareCode, generateShareCode, hashInviteInput } from "../invite-codes.js";
+import { isObjectionableName } from "../name-filter.js";
 import {
   type AllyPickRecord,
   type AppStore,
@@ -119,6 +120,7 @@ function sanitizeConsolationBracketName(raw: unknown): string {
       "consolationBracketName must be a clean string between 2 and 48 characters.",
     );
   }
+  rejectObjectionableName(normalized);
   return normalized;
 }
 
@@ -161,6 +163,12 @@ function containsControlChars(input: string): boolean {
   return false;
 }
 
+function rejectObjectionableName(name: string): void {
+  if (isObjectionableName(name)) {
+    throw new HttpError(400, "INAPPROPRIATE_NAME", "Please choose a different name.");
+  }
+}
+
 function isReservedDisplayName(name: string): boolean {
   const canonical = name.toLowerCase().replace(/[^a-z0-9]/g, "");
   return RESERVED_DISPLAY_NAMES.has(canonical);
@@ -174,7 +182,8 @@ function sanitizeDisplayName(
   const safeFallback =
     fallbackRaw.length >= 2 &&
     !containsControlChars(fallbackRaw) &&
-    !isReservedDisplayName(fallbackRaw)
+    !isReservedDisplayName(fallbackRaw) &&
+    !isObjectionableName(fallbackRaw)
       ? fallbackRaw.slice(0, 40)
       : "Manager";
 
@@ -210,6 +219,7 @@ function sanitizeDisplayName(
   if (isReservedDisplayName(normalized)) {
     throw new HttpError(400, "INVALID_DISPLAY_NAME", `"${normalized}" is a reserved league name.`);
   }
+  rejectObjectionableName(normalized);
   return normalized;
 }
 
@@ -881,6 +891,7 @@ export async function handleLeagueRoutes(
         "League name must be a clean string between 2 and 64 characters.",
       );
     }
+    rejectObjectionableName(rawName);
 
     if (body.timezone !== undefined && typeof body.timezone !== "string") {
       throw new HttpError(400, "INVALID_TIMEZONE", "timezone must be an IANA timezone string.");
@@ -1753,6 +1764,7 @@ export async function handleLeagueRoutes(
           "League name must be a clean string between 2 and 64 characters.",
         );
       }
+      rejectObjectionableName(body.name);
       patch.name = body.name.trim();
     }
 

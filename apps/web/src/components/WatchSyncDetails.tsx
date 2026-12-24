@@ -5,8 +5,9 @@ import type {
   NativeHealthReadReportEntry,
   NativeHealthReadType,
 } from "../lib/native-health.js";
-import type { WatchBrandId } from "../lib/native-platform.js";
+import { getNativePlatform, type WatchBrandId } from "../lib/native-platform.js";
 import type { SyncVerificationStatus } from "../lib/types.js";
+import { healthHubName } from "../lib/watch-brands.js";
 import { formatSleepDuration } from "./TeamShield.js";
 
 export interface WatchSyncDetailsProps {
@@ -74,7 +75,10 @@ function formatLatest(iso: string | undefined, timezone: string): string {
   return ` · newest ${formatLocalDateTime(iso, timezone)}`;
 }
 
-function getZeroDataTroubleshooting(brand: WatchBrandId): { step1: string; step2: string } {
+function getZeroDataTroubleshooting(
+  brand: WatchBrandId,
+  hub: string,
+): { step1: string; step2: string } {
   switch (brand) {
     case "apple_watch":
       return {
@@ -85,8 +89,7 @@ function getZeroDataTroubleshooting(brand: WatchBrandId): { step1: string; step2
     case "garmin":
       return {
         step1: "Open Garmin Connect → More → Settings → Connected Apps.",
-        step2:
-          "Verify Apple Health (or Health Connect) sharing is turned on, sync your watch, then check again.",
+        step2: `Verify ${hub} sharing is turned on, sync your watch, then check again.`,
       };
     case "pixel_watch":
       return {
@@ -96,7 +99,7 @@ function getZeroDataTroubleshooting(brand: WatchBrandId): { step1: string; step2
       };
     case "whoop":
       return {
-        step1: "Open WHOOP → More → App Settings → Integrations → Apple Health / Health Connect.",
+        step1: `Open WHOOP → More → App Settings → Integrations → ${hub}.`,
         step2:
           "Confirm data sharing is active (keep Steps on so daily steps count too), then check again.",
       };
@@ -144,7 +147,10 @@ export function WatchSyncDetails({
         ? { cls: "stamp stamp-turf", label: "DATA COMING IN" }
         : null;
 
-  const troubleshooting = getZeroDataTroubleshooting(selectedBrand);
+  const troubleshooting = getZeroDataTroubleshooting(
+    selectedBrand,
+    healthHubName(getNativePlatform()),
+  );
   const latestPull = syncStatus?.latestPull ?? null;
   const deviceLabel =
     syncStatus?.activeDeviceLabel ??

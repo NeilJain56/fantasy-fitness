@@ -103,8 +103,8 @@ describe("Setup walkthrough: steps", () => {
     expect(text).not.toContain("STEP 2 OF 3");
   });
 
-  it("watch: four big tiles as a radio group with the selection checked", () => {
-    const html = renderStep("watch", { selectedBrand: "whoop" });
+  it("watch: big tiles as a radio group with the selection checked", () => {
+    const html = renderStep("watch", { selectedBrand: "whoop", platform: "android" });
     const text = stripTags(html);
     expect(text).toContain("Which watch do you use?");
     expect(html.match(/class="walkthrough-tile[ "]/g)).toHaveLength(4);
@@ -115,12 +115,11 @@ describe("Setup walkthrough: steps", () => {
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
   });
 
-  it("watch: Pixel Watch is Coming soon and not pickable on iPhone, pickable on Android", () => {
+  it("watch: Pixel Watch isn't listed on iPhone (App Review), pickable on Android", () => {
     const ios = renderStep("watch", { selectedBrand: "apple_watch", platform: "ios" });
-    expect(ios.match(/is-coming-soon/g)).toHaveLength(1);
-    expect(ios).toMatch(
-      /disabled=""[^>]*>.*?Pixel Watch<\/span><span class="brand-coming-soon">Coming soon/,
-    );
+    expect(ios.match(/class="walkthrough-tile[ "]/g)).toHaveLength(3);
+    expect(ios).not.toContain("Pixel Watch");
+    expect(ios).not.toContain("Coming soon");
     const android = renderStep("watch", { selectedBrand: "garmin", platform: "android" });
     expect(android).not.toContain("Coming soon");
   });
@@ -242,7 +241,7 @@ describe("Settings → Watch and data finishes setup for anyone who skipped", ()
   it("app: watch choice and Connect button, with sync results in the same card", () => {
     const html = renderSettings();
     const text = stripTags(html);
-    expect(html.match(/watch-brand-card/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(html.match(/watch-brand-card/g)?.length).toBeGreaterThanOrEqual(3);
     expect(text).toContain("Connect Apple Health");
     expect(text).toContain("Turn on Apple Health sharing in Garmin Connect.");
     expect(text).not.toContain("Check Data Pull");

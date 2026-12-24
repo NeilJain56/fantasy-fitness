@@ -930,3 +930,9 @@ textarea,
   text-transform: uppercase;
   color: var(--ink-secondary);
 }
+
+/* Report link under a league's standings (App Store guideline 1.2). */
+.standings-report {
+  margin: 16px 4px 4px;
+  text-align: center;
+}
