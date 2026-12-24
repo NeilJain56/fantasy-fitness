@@ -2,11 +2,12 @@ name: Retry iOS Runner
 
 # The iOS job needs the `xcode-27` hosted image, which has limited capacity: GitHub sometimes
 # gives up with "The job was not acquired by Runner of type hosted even after multiple attempts"
-# before the job runs a single step. When that is the only reason Mobile Build failed, re-run the
-# failed jobs (up to two retries). Real build failures, which ran steps, are left alone.
+# before the job runs a single step. When that is the only reason Mobile Build or Mobile Release
+# failed, re-run the failed jobs (up to two retries). Real build failures, which ran steps, are left
+# alone. If GitHub still has no runner, release from a Mac with scripts/release-ios-local.sh.
 on:
   workflow_run:
-    workflows: ["Mobile Build"]
+    workflows: ["Mobile Build", "Mobile Release"]
     types: [completed]
 
 permissions:
@@ -29,7 +30,7 @@ jobs:
           jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs")
           # Failed jobs that ran steps are real failures; only jobs that never started are retried.
           real_failures=$(echo "$jobs" | jq '[.jobs[] | select(.conclusion == "failure" and (.steps | length) > 0)] | length')
-          unacquired=$(echo "$jobs" | jq '[.jobs[] | select(.name == "iOS Simulator Build" and (.conclusion == "failure" or .conclusion == "cancelled") and (.steps | length) == 0)] | length')
+          unacquired=$(echo "$jobs" | jq '[.jobs[] | select((.name == "iOS Simulator Build" or .name == "iOS -> TestFlight") and (.conclusion == "failure" or .conclusion == "cancelled") and (.steps | length) == 0)] | length')
           echo "real failures: $real_failures, iOS never started: $unacquired"
           if [ "$real_failures" = "0" ] && [ "$unacquired" != "0" ]; then
             gh run rerun "$RUN_ID" --repo "$REPO" --failed

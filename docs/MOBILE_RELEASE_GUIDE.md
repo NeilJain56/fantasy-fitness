@@ -44,6 +44,14 @@ Scrimmage packages its web app (`apps/web/dist`) inside a **Capacitor 9** shell 
 | Android secret | `ANDROID_UPLOAD_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Play upload keystore and its credentials |
 | Android secret | `PLAY_SERVICE_ACCOUNT_JSON` | Play Console service account JSON with release permissions on `com.playscrimmage.app` |
 
+**When GitHub has no Mac free:** the iOS job runs on GitHub's `xcode-27` image, which has little capacity. If no runner picks the job up, GitHub cancels it with "The job was not acquired by Runner of type hosted" before any step runs, and [`retry-ios-runner.yml`](../.github/workflows/retry-ios-runner.yml) re-runs it up to twice. If that still fails, release from a Mac with Xcode 27 instead:
+
+```bash
+scripts/release-ios-local.sh 1.0.0
+```
+
+It runs the same steps as the CI job on a clean worktree of `origin/main`, reading the signing material from `~/.scrimmage-signing` (`dist.p12`, `p12.password`, `profile.mobileprovision`, `AuthKey_<id>.p8`, `issuer_id`) and the gitignored `GoogleService-Info.plist` from the checkout. It signs with a temporary keychain and deletes it afterwards. With no build number given, it takes the number the next CI run would use and raises `BUILD_NUMBER_OFFSET` by one so CI never repeats it. The iOS build check is not a required PR check, so a missing runner never blocks merging or the backend deploy.
+
 Submitting for review stays manual: pick the TestFlight build in App Store Connect, and promote the Play draft from the internal track.
 
 ## 3. Store Listing Metadata
