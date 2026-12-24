@@ -149,6 +149,71 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(afterRevoke.status).toBe(401);
   });
 
+  it("keeps one sync token per app install: deviceId scopes label replacement and old installs age out at the limit", async () => {
+    const { baseUrl } = await startTestServer();
+    const mint = async (body: Record<string, unknown>) => {
+      const res = await fetch(`${baseUrl}/api/tokens/ingest`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-alice", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, data: (await res.json()) as Record<string, unknown> };
+    };
+    const useToken = async (token: unknown) =>
+      (
+        await fetch(`${baseUrl}/api/ingest/metrics`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${String(token)}`, "content-type": "application/json" },
+          body: JSON.stringify({ source: "apple_healthkit", localDate: "2026-04-08", steps: 10 }),
+        })
+      ).status;
+    const label = "iOS HealthKit Watch Sync";
+
+    for (const deviceId of ["short", "has spaces in it", "x".repeat(65), 42]) {
+      expect((await mint({ label, replaceExistingWithLabel: true, deviceId })).status).toBe(400);
+    }
+
+    const phone = await mint({
+      label,
+      replaceExistingWithLabel: true,
+      deviceId: "phone-install-1",
+    });
+    const ipad = await mint({ label, replaceExistingWithLabel: true, deviceId: "ipad-install-1" });
+    expect(phone.status).toBe(201);
+    expect(ipad.status).toBe(201);
+    expect(ipad.data.rotatedTokenIds).toBeUndefined();
+    // The iPad minting its token must not break the phone's background sync.
+    expect(await useToken(phone.data.token)).toBe(200);
+
+    const phoneAgain = await mint({
+      label,
+      replaceExistingWithLabel: true,
+      deviceId: "phone-install-1",
+    });
+    expect(phoneAgain.data.rotatedTokenIds).toEqual([phone.data.tokenId]);
+    expect(await useToken(phone.data.token)).toBe(401);
+    expect(await useToken(phoneAgain.data.token)).toBe(200);
+    expect(await useToken(ipad.data.token)).toBe(200);
+
+    // Reinstalls create new deviceIds; at the limit the least recently used app token is retired.
+    for (let i = 0; i < 8; i++) {
+      expect((await mint({ label: `Shortcut ${i}` })).status).toBe(201);
+    }
+    const reinstall = await mint({
+      label,
+      replaceExistingWithLabel: true,
+      deviceId: "phone-install-2",
+    });
+    expect(reinstall.status).toBe(201);
+    expect(reinstall.data.rotatedTokenIds).toHaveLength(1);
+    expect(await useToken(reinstall.data.token)).toBe(200);
+
+    // Older builds send no deviceId and still replace every token with the label.
+    const legacy = await mint({ label, replaceExistingWithLabel: true });
+    expect(legacy.status).toBe(201);
+    expect(await useToken(reinstall.data.token)).toBe(401);
+  });
+
   it("supports idempotent upsert updates, watch > historical manual precedence, and lastUsedAt updates", async () => {
     const { store, baseUrl } = await startTestServer("2026-04-08T14:00:00.000Z");
 

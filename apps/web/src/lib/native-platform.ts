@@ -340,9 +340,30 @@ export function getNativeDeviceSyncLabel(platform: NativePlatformName): string {
   return "Web Watch Sync";
 }
 
+const PREF_SYNC_DEVICE_ID_KEY = "ff_sync_device_id";
+
+/**
+ * A random id for this install of the app, sent when minting a sync token so the server only
+ * replaces this install's token. Without it a second phone, an iPad, or an older build left on the
+ * same phone would revoke this install's token whenever it minted its own, breaking background sync.
+ * Not tied to the user and not derived from any hardware identifier.
+ */
+export async function getSyncDeviceId(): Promise<string> {
+  try {
+    const { value } = await Preferences.get({ key: PREF_SYNC_DEVICE_ID_KEY });
+    if (value && /^[A-Za-z0-9_-]{8,64}$/.test(value)) return value;
+    const fresh = crypto.randomUUID();
+    await Preferences.set({ key: PREF_SYNC_DEVICE_ID_KEY, value: fresh });
+    return fresh;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
 export interface EnsureSyncTokenDeps {
   getStoredToken: (expectedUid?: string) => Promise<string | null>;
   saveToken: (token: string, uid?: string) => Promise<void>;
+  getDeviceId: () => Promise<string>;
   fetchFn: typeof fetch;
   apiBaseUrl: string;
 }
@@ -350,18 +371,44 @@ export interface EnsureSyncTokenDeps {
 const DEFAULT_ENSURE_TOKEN_DEPS: EnsureSyncTokenDeps = {
   getStoredToken: getStoredSyncToken,
   saveToken: saveStoredSyncToken,
+  getDeviceId: getSyncDeviceId,
   fetchFn: (...args) => fetch(...args),
   apiBaseUrl: "",
 };
 
+interface EnsureSyncTokenOptions {
+  forceRotate?: boolean | undefined;
+  /** The token the server just rejected. A different stored token is a newer one: reuse it. */
+  rejectedToken?: string | undefined;
+  userId?: string | undefined;
+  deps?: Partial<EnsureSyncTokenDeps> | undefined;
+}
+
+// The app can start several syncs at once (app open, Sync Now, Connect). They share one token
+// request so two of them never mint back to back and revoke each other's token.
+let tokenRequestInFlight: Promise<string> | null = null;
+
 export async function ensureNativeSyncToken(
   getFirebaseIdToken: () => Promise<string>,
   platform: NativePlatformName,
-  options?: {
-    forceRotate?: boolean | undefined;
-    userId?: string | undefined;
-    deps?: Partial<EnsureSyncTokenDeps> | undefined;
-  },
+  options?: EnsureSyncTokenOptions,
+): Promise<string> {
+  while (tokenRequestInFlight) {
+    await tokenRequestInFlight.catch(() => undefined);
+  }
+  const request = resolveSyncToken(getFirebaseIdToken, platform, options);
+  tokenRequestInFlight = request;
+  try {
+    return await request;
+  } finally {
+    if (tokenRequestInFlight === request) tokenRequestInFlight = null;
+  }
+}
+
+async function resolveSyncToken(
+  getFirebaseIdToken: () => Promise<string>,
+  platform: NativePlatformName,
+  options: EnsureSyncTokenOptions | undefined,
 ): Promise<string> {
   const deps: EnsureSyncTokenDeps = {
     ...DEFAULT_ENSURE_TOKEN_DEPS,
@@ -369,14 +416,14 @@ export async function ensureNativeSyncToken(
     ...options?.deps,
   };
 
-  if (!options?.forceRotate) {
-    const existing = await deps.getStoredToken(options?.userId);
-    if (existing) {
-      return existing;
-    }
+  const existing = await deps.getStoredToken(options?.userId);
+  if (existing) {
+    if (!options?.forceRotate) return existing;
+    if (options.rejectedToken !== undefined && existing !== options.rejectedToken) return existing;
   }
 
   const idToken = await getFirebaseIdToken();
+  const deviceId = await deps.getDeviceId();
   const label = getNativeDeviceSyncLabel(platform);
   const res = await deps.fetchFn(`${deps.apiBaseUrl}/api/tokens/ingest`, {
     method: "POST",
@@ -387,6 +434,7 @@ export async function ensureNativeSyncToken(
     body: JSON.stringify({
       label,
       replaceExistingWithLabel: true,
+      deviceId,
     }),
   });
   const payload = (await res.json().catch(() => ({}))) as {

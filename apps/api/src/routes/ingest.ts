@@ -36,11 +36,12 @@ import {
 } from "../auth.js";
 import { HttpError, readJsonBody, sendJson } from "../http.js";
 import { MAX_NATIVE_RAW_BODY_BYTES, parseNativeRawUpload } from "../native-raw.js";
-import type { AppStore, DeleteUserAccountResult } from "../store.js";
+import type { AppStore, DeleteUserAccountResult, IngestTokenRecord } from "../store.js";
 import { computeUserSyncVerification } from "../sync-verification.js";
 
 const MAX_CLEAR_WORKOUT_DATES = 14;
 const MAX_ACTIVE_INGEST_TOKENS = 10;
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 const appleHealthKitConnector = new AppleHealthKitConnector();
 const healthConnectConnector = new HealthConnectConnector();
@@ -294,6 +295,7 @@ export async function handleIngestRoutes(
     if (method === "POST") {
       let label = "iPhone Apple Watch Shortcut";
       let replaceExistingWithLabel = false;
+      let deviceId: string | undefined;
       const body = await readJsonBody(req, { allowEmpty: true });
       if (body !== undefined) {
         if (!isPlainRecord(body)) {
@@ -323,13 +325,41 @@ export async function handleIngestRoutes(
           }
           replaceExistingWithLabel = body.replaceExistingWithLabel;
         }
+        if (body.deviceId !== undefined) {
+          if (typeof body.deviceId !== "string" || !DEVICE_ID_PATTERN.test(body.deviceId)) {
+            throw new HttpError(
+              400,
+              "INVALID_PAYLOAD",
+              "deviceId must be 8-64 letters, digits, dashes or underscores.",
+            );
+          }
+          deviceId = body.deviceId;
+        }
       }
 
       const existingTokens = await deps.store.listIngestTokens(auth.uid);
       const activeTokens = existingTokens.filter((t) => t.revokedAt === undefined);
+      // Each install of the app keeps its own token, so a second phone, an iPad or a reinstall never
+      // revokes the token another install's background sync still uses. Requests without a deviceId
+      // (older builds) keep the old behaviour and replace every token with the same label.
       const matchingActiveTokens = replaceExistingWithLabel
-        ? activeTokens.filter((t) => t.label === label)
+        ? activeTokens.filter(
+            (t) => t.label === label && (deviceId === undefined || t.deviceId === deviceId),
+          )
         : [];
+      if (replaceExistingWithLabel && deviceId !== undefined) {
+        // Reinstalls mint a new deviceId and abandon the old token. Rather than refuse once the
+        // limit is reached, retire the least recently used tokens this app created itself.
+        const otherAppTokens = activeTokens
+          .filter((t) => t.label === label && !matchingActiveTokens.includes(t))
+          .sort((a, b) => (a.lastUsedAt ?? a.createdAt).localeCompare(b.lastUsedAt ?? b.createdAt));
+        while (
+          activeTokens.length - matchingActiveTokens.length >= MAX_ACTIVE_INGEST_TOKENS &&
+          otherAppTokens.length > 0
+        ) {
+          matchingActiveTokens.push(otherAppTokens.shift() as IngestTokenRecord);
+        }
+      }
       const remainingActiveCount = activeTokens.length - matchingActiveTokens.length;
       if (remainingActiveCount >= MAX_ACTIVE_INGEST_TOKENS) {
         throw new HttpError(
@@ -352,6 +382,7 @@ export async function handleIngestRoutes(
         tokenHash: hashSecretToken(rawToken),
         userId: auth.uid,
         label,
+        ...(deviceId !== undefined ? { deviceId } : {}),
         createdAt,
       });
 

@@ -140,6 +140,28 @@ describe("host routing per CANONICAL_SITE_DOMAIN", () => {
     expect(stagingCors.headers["access-control-allow-origin"]).toBeUndefined();
   });
 
+  it("serves robots.txt (indexable only on the prod site) and security.txt", async () => {
+    const prod = await start({});
+    const site = await prod("/robots.txt", { "x-forwarded-host": "playscrimmage.com" });
+    expect(site.status).toBe(200);
+    expect(site.body).toContain("Allow: /");
+    for (const host of ["app.playscrimmage.com", "api.playscrimmage.com"]) {
+      const res = await prod("/robots.txt", { "x-forwarded-host": host });
+      expect(res.body).toContain("Disallow: /");
+    }
+    const security = await prod("/.well-known/security.txt", {
+      "x-forwarded-host": "playscrimmage.com",
+    });
+    expect(security.status).toBe(200);
+    expect(security.headers["content-type"]).toContain("text/plain");
+    expect(security.body).toContain("Contact: mailto:support@playscrimmage.com");
+    expect(security.body).toMatch(/Expires: \d{4}-\d{2}-\d{2}T/);
+
+    const staging = await start({ CANONICAL_SITE_DOMAIN: "fantasyfitness.club" });
+    const stagingSite = await staging("/robots.txt", { "x-forwarded-host": "fantasyfitness.club" });
+    expect(stagingSite.body).toContain("Disallow: /");
+  });
+
   it("uses fantasyfitness.club for redirects, links, and CORS when configured", async () => {
     const request = await start({ CANONICAL_SITE_DOMAIN: "fantasyfitness.club" });
 

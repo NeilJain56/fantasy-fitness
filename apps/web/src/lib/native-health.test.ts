@@ -62,6 +62,7 @@ import {
   getPublicAppOrigin,
   getSelectedWatchBrand,
   getStoredSyncToken,
+  getSyncDeviceId,
   openExternalUrl,
   resolveNativePublicAppOrigin,
   resolveSafeExternalUrl,
@@ -184,9 +185,10 @@ describe("native platform helpers, UID-scoped prefs & webview bypass", () => {
         }),
       );
 
+    const getDeviceId = async () => "install-abc-123";
     const bobToken = await ensureNativeSyncToken(async () => "bob-jwt", "android", {
       userId: "u-bob",
-      deps: { fetchFn: fetchMock },
+      deps: { fetchFn: fetchMock, getDeviceId },
     });
     expect(bobToken).toBe("ff_sync_bob_new");
     expect(await getStoredSyncToken("u-bob")).toBe("ff_sync_bob_new");
@@ -200,6 +202,7 @@ describe("native platform helpers, UID-scoped prefs & webview bypass", () => {
         body: JSON.stringify({
           label: "Android Health Connect Watch Sync",
           replaceExistingWithLabel: true,
+          deviceId: "install-abc-123",
         }),
       }),
     );
@@ -207,11 +210,49 @@ describe("native platform helpers, UID-scoped prefs & webview bypass", () => {
     const rotated = await ensureNativeSyncToken(async () => "bob-jwt", "android", {
       userId: "u-bob",
       forceRotate: true,
-      deps: { fetchFn: fetchMock },
+      deps: { fetchFn: fetchMock, getDeviceId },
     });
     expect(rotated).toBe("ff_sync_bob_rotated");
     expect(await getStoredSyncToken("u-bob")).toBe("ff_sync_bob_rotated");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a stable per-install device id in Preferences", async () => {
+    const first = await getSyncDeviceId();
+    expect(first).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(await getSyncDeviceId()).toBe(first);
+  });
+
+  it("shares one token request across concurrent syncs and reuses a token another sync already rotated", async () => {
+    let mints = 0;
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      mints += 1;
+      await new Promise((r) => setTimeout(r, 5));
+      return new Response(JSON.stringify({ token: `ff_sync_new_${mints}` }), { status: 201 });
+    });
+    const deps = { fetchFn: fetchMock, getDeviceId: async () => "install-abc-123" };
+
+    // Two syncs start at once with nothing stored: only one token is minted and both get it.
+    const [a, b] = await Promise.all([
+      ensureNativeSyncToken(async () => "jwt", "ios", { userId: "u-1", deps }),
+      ensureNativeSyncToken(async () => "jwt", "ios", { userId: "u-1", deps }),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(a).toBe("ff_sync_new_1");
+    expect(b).toBe("ff_sync_new_1");
+
+    // Both get a 401 for that token: the first rotates, the second reuses the rotated token.
+    const rotate = () =>
+      ensureNativeSyncToken(async () => "jwt", "ios", {
+        userId: "u-1",
+        forceRotate: true,
+        rejectedToken: "ff_sync_new_1",
+        deps,
+      });
+    const [c, d] = await Promise.all([rotate(), rotate()]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(c).toBe("ff_sync_new_2");
+    expect(d).toBe("ff_sync_new_2");
   });
 });
 
@@ -364,7 +405,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       getLastSyncAt: async () => lastSync,
       setLastSyncAt,
       setWatchConnected,
-      clearSyncToken: vi.fn().mockResolvedValue(undefined),
       ensureToken: vi.fn().mockResolvedValue("ff_sync_tok"),
       fetchFn: vi.fn<typeof fetch>(),
       now: () => now,
@@ -463,7 +503,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       getLastSyncAt: async () => null,
       setLastSyncAt: vi.fn().mockResolvedValue(undefined),
       setWatchConnected: vi.fn().mockResolvedValue(undefined),
-      clearSyncToken: vi.fn().mockResolvedValue(undefined),
       ensureToken: vi.fn().mockResolvedValue("ff_sync_ios"),
       fetchFn,
       now: () => now,
@@ -577,7 +616,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
           getLastSyncAt: async () => null,
           setLastSyncAt: vi.fn().mockResolvedValue(undefined),
           setWatchConnected: vi.fn().mockResolvedValue(undefined),
-          clearSyncToken: vi.fn().mockResolvedValue(undefined),
           ensureToken: vi.fn().mockResolvedValue("ff_sync_ios"),
           fetchFn,
           now: () => new Date("2026-04-20T12:00:00.000Z"),
@@ -610,7 +648,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
         getLastSyncAt: async () => null,
         setLastSyncAt: vi.fn().mockResolvedValue(undefined),
         setWatchConnected: vi.fn().mockResolvedValue(undefined),
-        clearSyncToken: vi.fn().mockResolvedValue(undefined),
         ensureToken: vi.fn().mockResolvedValue("ff_sync_android"),
         fetchFn: vi.fn<typeof fetch>(),
         now: () => new Date("2026-04-20T12:00:00.000Z"),
@@ -666,7 +703,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
         getLastSyncAt: async () => null,
         setLastSyncAt: vi.fn().mockResolvedValue(undefined),
         setWatchConnected: vi.fn().mockResolvedValue(undefined),
-        clearSyncToken: vi.fn().mockResolvedValue(undefined),
         ensureToken: vi.fn().mockResolvedValue("ff_sync_ios"),
         fetchFn: fetchMock,
         now: () => now,
@@ -715,7 +751,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
         getLastSyncAt: async () => null,
         setLastSyncAt: vi.fn().mockResolvedValue(undefined),
         setWatchConnected: vi.fn().mockResolvedValue(undefined),
-        clearSyncToken: vi.fn().mockResolvedValue(undefined),
         ensureToken: vi.fn().mockResolvedValue("ff_sync_android"),
         fetchFn: vi.fn<typeof fetch>(),
         now: () => now,
@@ -831,7 +866,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
         getLastSyncAt: async () => null,
         setLastSyncAt: vi.fn().mockResolvedValue(undefined),
         setWatchConnected: vi.fn().mockResolvedValue(undefined),
-        clearSyncToken: vi.fn().mockResolvedValue(undefined),
         ensureToken: vi.fn().mockResolvedValue("ff_sync_tok"),
         fetchFn: fetchMock,
         now: () => now,
@@ -932,7 +966,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
         getLastSyncAt: getLastNativeSyncAt,
         setLastSyncAt,
         setWatchConnected,
-        clearSyncToken: clearStoredSyncToken,
         ensureToken,
         fetchFn: fetchMock,
         now: () => now,
@@ -950,8 +983,14 @@ describe("syncNativeWatchHealth & platform permissions", () => {
       authorization: "Bearer ff_sync_rotated",
     });
     expect(ensureToken).toHaveBeenNthCalledWith(1, expect.any(Function), false, "u-1");
-    expect(ensureToken).toHaveBeenNthCalledWith(2, expect.any(Function), true, "u-1");
-    // Token-only clear during 401 rotation kept watchConnected true
+    expect(ensureToken).toHaveBeenNthCalledWith(
+      2,
+      expect.any(Function),
+      true,
+      "u-1",
+      "ff_sync_expired",
+    );
+    // 401 rotation kept watchConnected true
     expect(await getNativeWatchConnected("u-1")).toBe(true);
 
     const chunk1 = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as {
@@ -1013,7 +1052,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
           getLastSyncAt: async () => null,
           setLastSyncAt,
           setWatchConnected: vi.fn().mockResolvedValue(undefined),
-          clearSyncToken: vi.fn().mockResolvedValue(undefined),
           ensureToken,
           fetchFn: repeated401Fetch,
           now: () => now,
@@ -1048,7 +1086,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
           getLastSyncAt: async () => null,
           setLastSyncAt,
           setWatchConnected: vi.fn().mockResolvedValue(undefined),
-          clearSyncToken: vi.fn().mockResolvedValue(undefined),
           ensureToken: vi.fn().mockResolvedValue("tok"),
           fetchFn: conflictFetch,
           now: () => now,
@@ -1084,7 +1121,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
         getLastSyncAt: async () => null,
         setLastSyncAt,
         setWatchConnected,
-        clearSyncToken: vi.fn().mockResolvedValue(undefined),
         ensureToken: vi.fn(),
         fetchFn: vi.fn<typeof fetch>(),
         now: () => now,
@@ -1115,7 +1151,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
           getLastSyncAt: async () => null,
           setLastSyncAt,
           setWatchConnected,
-          clearSyncToken: vi.fn().mockResolvedValue(undefined),
           ensureToken: vi.fn(),
           fetchFn: vi.fn<typeof fetch>(),
           now: () => now,
@@ -1160,7 +1195,6 @@ describe("syncNativeWatchHealth & platform permissions", () => {
         getLastSyncAt: async () => null,
         setLastSyncAt,
         setWatchConnected,
-        clearSyncToken: vi.fn().mockResolvedValue(undefined),
         ensureToken: vi.fn().mockResolvedValue("ff_sync_tok"),
         fetchFn: fetchMock,
         now: () => now,
@@ -1241,7 +1275,6 @@ describe("syncNativeWatchHealth read report", () => {
         getLastSyncAt: async () => null,
         setLastSyncAt: async () => undefined,
         setWatchConnected: async () => undefined,
-        clearSyncToken: async () => undefined,
         ensureToken: async () => "sync-token",
         now: () => now,
       },
@@ -1358,7 +1391,6 @@ describe("syncNativeWatchHealth read report", () => {
         getLastSyncAt: async () => null,
         setLastSyncAt: async () => undefined,
         setWatchConnected: async () => undefined,
-        clearSyncToken: async () => undefined,
         ensureToken: async () => "sync-token",
         now: () => now,
       },
