@@ -26,9 +26,16 @@ Scrimmage packages its web app (`apps/web/dist`) inside a **Capacitor 9** shell 
 - **iOS:** archive, export and upload to **TestFlight** (`xcrun altool`). The IPA and dSYMs are kept as a workflow artifact.
 - **Android (opt-in, not part of the first launch):** signed release bundle uploaded to the Play **internal** track as a **draft**. The AAB and R8 mapping are kept as a workflow artifact.
 
-**Triggers:** pushing a `vX.Y.Z` tag, or **Run workflow** with a `version` (X.Y.Z) and `platforms` (`ios` by default, or `both` / `android`). Launch is iPhone-first: a tag releases iOS only, and the Android job runs on tags only when the repository variable `ENABLE_ANDROID_RELEASE` is `true`. A `v*` tag also starts the backend [`deploy.yml`](../.github/workflows/deploy.yml), so tag only commits you mean to ship to the API too.
+**The release cycle (no manual steps except the production approval):**
 
-**Version and build numbers:** the marketing version is the tag without the `v` (`v1.2.0` → `1.2.0`; iOS `MARKETING_VERSION`, Android `versionName`). The build number is `github.run_number + vars.BUILD_NUMBER_OFFSET` (iOS `CURRENT_PROJECT_VERSION`, Android `versionCode`). If builds were ever uploaded by hand, set `BUILD_NUMBER_OFFSET` so new numbers are higher than any already in App Store Connect or Play Console.
+1. Merge a PR to `main`. [`deploy.yml`](../.github/workflows/deploy.yml) builds once and deploys to **staging** by itself (docs-only changes skip it).
+2. Approve the waiting **production** deploy in GitHub Actions. That approval is the only click.
+3. When production is live and app code changed since the last TestFlight build, `mobile-release.yml` starts by itself from the same commit. It builds, signs and uploads the iOS app, and tags the commit `ios-build-<n>`.
+4. Its **TestFlight testers** job ([`scripts/testflight-distribute.py`](../scripts/testflight-distribute.py)) waits for Apple's processing. It then fills in "What to Test" from the app's commit messages, adds the build to the external groups in the `TESTFLIGHT_GROUPS` variable (default `Friends`), and submits it for Beta App Review. The internal group gets it through automatic distribution.
+
+**Other triggers:** pushing a `vX.Y.Z` tag, or **Run workflow** with an optional `version` and `platforms` (`ios` by default, or `both` / `android`). Android runs on tags only when the repository variable `ENABLE_ANDROID_RELEASE` is `true`. A `v*` tag also starts the backend deploy.
+
+**Version and build numbers:** the marketing version is the tag without the `v` (`v1.2.0` → `1.2.0`), the `version` input, or else the `version` in `apps/mobile/package.json` (iOS `MARKETING_VERSION`, Android `versionName`). Bump that field to start a new App Store version. The build number is `github.run_number + vars.BUILD_NUMBER_OFFSET` (iOS `CURRENT_PROJECT_VERSION`, Android `versionCode`). If builds were ever uploaded by hand, set `BUILD_NUMBER_OFFSET` so new numbers are higher than any already in App Store Connect or Play Console.
 
 **Required configuration** (each job checks for its values and fails early if one is missing):
 
@@ -36,6 +43,7 @@ Scrimmage packages its web app (`apps/web/dist`) inside a **Capacitor 9** shell 
 | :--- | :--- | :--- |
 | Variable | `APPLE_TEAM_ID` | 10-character Apple Developer team id |
 | Variable (optional) | `BUILD_NUMBER_OFFSET` | Added to the run number |
+| Variable (optional) | `TESTFLIGHT_GROUPS` | Comma-separated TestFlight groups to add each build to (default `Friends`) |
 | iOS secret | `IOS_GOOGLE_SERVICE_INFO_PLIST_B64` | base64 of `GoogleService-Info.plist` (Firebase iOS app) |
 | iOS secret | `IOS_DIST_CERT_P12_B64`, `IOS_DIST_CERT_PASSWORD` | Apple Distribution certificate (.p12) and its password |
 | iOS secret | `IOS_PROVISION_PROFILE_B64` | App Store provisioning profile for `com.playscrimmage.app` with HealthKit and Sign in with Apple |
@@ -44,7 +52,7 @@ Scrimmage packages its web app (`apps/web/dist`) inside a **Capacitor 9** shell 
 | Android secret | `ANDROID_UPLOAD_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Play upload keystore and its credentials |
 | Android secret | `PLAY_SERVICE_ACCOUNT_JSON` | Play Console service account JSON with release permissions on `com.playscrimmage.app` |
 
-**When GitHub has no Mac free:** the iOS job runs on GitHub's `xcode-27` image, which has little capacity. If no runner picks the job up, GitHub cancels it with "The job was not acquired by Runner of type hosted" before any step runs, and [`retry-ios-runner.yml`](../.github/workflows/retry-ios-runner.yml) re-runs it up to twice. If that still fails, release from a Mac with Xcode 27 instead:
+**When GitHub has no Mac free:** the iOS job runs on GitHub's `xcode-27` image, which has little capacity. If no runner picks the job up, GitHub cancels it with "The job was not acquired by Runner of type hosted" before any step runs, and [`retry-ios-runner.yml`](../.github/workflows/retry-ios-runner.yml) re-runs it up to five times. Only if that still fails (about an hour without a free machine), release from a Mac with Xcode 27 instead:
 
 ```bash
 scripts/release-ios-local.sh 1.0.0
