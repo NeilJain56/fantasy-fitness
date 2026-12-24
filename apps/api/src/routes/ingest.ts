@@ -341,11 +341,10 @@ export async function handleIngestRoutes(
       const activeTokens = existingTokens.filter((t) => t.revokedAt === undefined);
       // Each install of the app keeps its own token, so a second phone, an iPad or a reinstall never
       // revokes the token another install's background sync still uses. Requests without a deviceId
-      // (older builds) keep the old behaviour and replace every token with the same label.
+      // (older builds) replace only tokens that also have none, so an old build left on a phone
+      // cannot revoke a newer install's token.
       const matchingActiveTokens = replaceExistingWithLabel
-        ? activeTokens.filter(
-            (t) => t.label === label && (deviceId === undefined || t.deviceId === deviceId),
-          )
+        ? activeTokens.filter((t) => t.label === label && t.deviceId === deviceId)
         : [];
       if (replaceExistingWithLabel && deviceId !== undefined) {
         // Reinstalls mint a new deviceId and abandon the old token. Rather than refuse once the
