@@ -30,7 +30,6 @@ import {
   readNativeManualEntries,
 } from "./background-sync.js";
 import {
-  clearStoredSyncToken,
   ensureNativeSyncToken,
   getApiBaseUrl,
   getLastNativeSyncAt,
@@ -118,11 +117,11 @@ export interface NativeHealthSyncDeps {
   getLastSyncAt: (expectedUid?: string) => Promise<string | null>;
   setLastSyncAt: (iso: string, uid?: string) => Promise<void>;
   setWatchConnected: (connected: boolean, uid?: string) => Promise<void>;
-  clearSyncToken: () => Promise<void>;
   ensureToken: (
     getFirebaseIdToken: () => Promise<string>,
     forceRotate?: boolean,
     userId?: string,
+    rejectedToken?: string,
   ) => Promise<string>;
   now: () => Date;
   /** Hands the native background sync what it needs after a foreground sync. Optional in tests. */
@@ -149,9 +148,12 @@ function getDefaultDeps(): NativeHealthSyncDeps {
     getLastSyncAt: getLastNativeSyncAt,
     setLastSyncAt: setLastNativeSyncAt,
     setWatchConnected: setNativeWatchConnected,
-    clearSyncToken: clearStoredSyncToken,
-    ensureToken: (getFirebaseIdToken, forceRotate, userId) =>
-      ensureNativeSyncToken(getFirebaseIdToken, getNativePlatform(), { forceRotate, userId }),
+    ensureToken: (getFirebaseIdToken, forceRotate, userId, rejectedToken) =>
+      ensureNativeSyncToken(getFirebaseIdToken, getNativePlatform(), {
+        forceRotate,
+        rejectedToken,
+        userId,
+      }),
     now: () => new Date(),
     configureBackgroundSync: configureBackgroundHealthSync,
     readDailySteps: readNativeDailySteps,
@@ -729,9 +731,13 @@ export async function syncNativeWatchHealth(params: {
       if (params.isStale?.()) return cancelledSummary(source);
       if (res.status === 401 && !retriedAuth) {
         retriedAuth = true;
-        await deps.clearSyncToken();
-        if (params.isStale?.()) return cancelledSummary(source);
-        syncToken = await deps.ensureToken(params.getFirebaseIdToken, true, params.userId);
+        // Another sync may already have replaced the token; ensureToken reuses that one if so.
+        syncToken = await deps.ensureToken(
+          params.getFirebaseIdToken,
+          true,
+          params.userId,
+          syncToken,
+        );
         continue;
       }
       const body = (await res.json().catch(() => ({}))) as {

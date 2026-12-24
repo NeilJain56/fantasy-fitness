@@ -253,6 +253,22 @@ function sendHtmlDocument(
   res.end(body);
 }
 
+function sendPlainText(
+  res: ServerResponse,
+  method: string,
+  text: string,
+  cacheControl: string,
+): void {
+  const body = Buffer.from(text, "utf8");
+  res.writeHead(200, {
+    "content-type": "text/plain; charset=utf-8",
+    "content-length": String(body.byteLength),
+    "cache-control": cacheControl,
+    "x-content-type-options": "nosniff",
+  });
+  res.end(method === "HEAD" ? undefined : body);
+}
+
 function tryServeMarketingIndexFile(
   res: ServerResponse,
   method: string,
@@ -745,6 +761,34 @@ export function createAppServer(options: AppServerOptions = {}): Server {
 
       if ((method === "GET" || method === "HEAD") && pathname === "/support") {
         sendHtmlDocument(res, method, supportHtml, "public, max-age=300");
+        return;
+      }
+
+      if ((method === "GET" || method === "HEAD") && pathname === "/robots.txt") {
+        // Only the prod marketing site is meant for search engines; the app, the API and staging are not.
+        const indexable =
+          requestHost === canonicalHosts.site && canonicalHosts.site === "playscrimmage.com";
+        sendPlainText(
+          res,
+          method,
+          indexable ? "User-agent: *\nAllow: /\n" : "User-agent: *\nDisallow: /\n",
+          "public, max-age=3600",
+        );
+        return;
+      }
+
+      if (
+        (method === "GET" || method === "HEAD") &&
+        (pathname === "/.well-known/security.txt" || pathname === "/security.txt")
+      ) {
+        // RFC 9116: Expires is required and should stay under a year away.
+        const expires = new Date(now().getTime() + 180 * 24 * 60 * 60 * 1000).toISOString();
+        sendPlainText(
+          res,
+          method,
+          `Contact: mailto:${SUPPORT_EMAIL}\nExpires: ${expires}\nPreferred-Languages: en\nPolicy: ${canonicalHosts.siteOrigin}/support\n`,
+          "public, max-age=86400",
+        );
         return;
       }
 

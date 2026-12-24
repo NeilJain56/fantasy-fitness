@@ -34,6 +34,8 @@ export interface IngestTokenRecord {
   tokenHash: string;
   userId: string;
   label: string;
+  /** Random per-install id from the mobile app; replacement only revokes this install's tokens. */
+  deviceId?: string | undefined;
   createdAt: string;
   lastUsedAt?: string | undefined;
   revokedAt?: string | undefined;
