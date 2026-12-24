@@ -24,15 +24,17 @@ on:
         description: Git ref (branch, tag or SHA) to deploy
         required: true
         default: main
+  # Every merge to main goes to staging; production still waits for the `production` approval.
   push:
+    branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".github/ISSUE_TEMPLATE/**"
 
 permissions:
   contents: read
-
-concurrency:
-  group: deploy-backend
-  cancel-in-progress: false
 
 env:
   GCP_PROJECT: dynamic-arcade-d5zxv
@@ -42,6 +44,10 @@ jobs:
   staging:
     name: Build and deploy staging
     runs-on: ubuntu-latest
+    # Staging always takes the newest merge, even while an older production deploy awaits approval.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -65,7 +71,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.sha }}
           persist-credentials: false
 
       - name: Set up Node.js 26
@@ -153,6 +159,10 @@ jobs:
   production:
     name: Deploy production
     needs: staging
+    # One production deploy at a time; a newer one queued behind an unapproved one replaces it.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment: production
     permissions:

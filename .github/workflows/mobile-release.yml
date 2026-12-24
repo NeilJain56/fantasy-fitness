@@ -2,8 +2,15 @@ name: Mobile Release
 
 # Builds signed production apps (VITE_API_BASE_URL unset = https://app.playscrimmage.com) and
 # uploads them for testing: iOS to TestFlight, and (opt-in) Android to the Play internal track as a draft.
-# Version = the tag without "v" (v1.2.0 -> 1.2.0) or the `version` input; build number =
-# github.run_number + vars.BUILD_NUMBER_OFFSET (default 0).
+# Runs by itself after every Deploy Backend run from main that reaches production (so the app and
+# the API it talks to ship from the same commit), when app code changed since the last TestFlight
+# build. Also on a v* tag, or by hand (Run workflow).
+# After upload, the "TestFlight testers" job waits for Apple's processing, sets "What to Test" from
+# the commit messages, adds the build to the external groups in vars.TESTFLIGHT_GROUPS (default
+# "Friends") and submits it for Beta App Review. Internal groups with automatic distribution get it
+# on their own.
+# Version = the tag without "v" (v1.2.0 -> 1.2.0), the `version` input, or else the "version" in
+# apps/mobile/package.json; build number = github.run_number + vars.BUILD_NUMBER_OFFSET (default 0).
 #
 # The iOS job needs GitHub's xcode-27 image, which has little capacity. Retry iOS Runner re-runs it
 # when no runner picked it up; when GitHub still has none, release from a Mac with Xcode 27 instead:
@@ -36,11 +43,16 @@ name: Mobile Release
 on:
   push:
     tags: ["v*"]
+  # Every backend deploy from main that reaches production: build the app from the same commit.
+  workflow_run:
+    workflows: ["Deploy Backend"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
-        description: Marketing version (X.Y.Z), e.g. 1.0.0
-        required: true
+        description: Marketing version (X.Y.Z); empty = apps/mobile/package.json
+        required: false
       platforms:
         description: Which platforms to release
         type: choice
@@ -58,36 +70,66 @@ jobs:
   version:
     name: Resolve version
     runs-on: ubuntu-latest
+    # After an automatic backend deploy, release only when the production deploy succeeded.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     outputs:
       version: ${{ steps.v.outputs.version }}
       build_number: ${{ steps.v.outputs.build_number }}
+      sha: ${{ steps.v.outputs.sha }}
+      release: ${{ steps.v.outputs.release }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
       - id: v
         env:
           INPUT_VERSION: ${{ inputs.version }}
           OFFSET: ${{ vars.BUILD_NUMBER_OFFSET }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
+          sha=$(git rev-parse HEAD)
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
             version="${GITHUB_REF_NAME#v}"
-          else
+          elif [[ -n "$INPUT_VERSION" ]]; then
             version="$INPUT_VERSION"
+          else
+            version=$(node -p "require('./apps/mobile/package.json').version")
           fi
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Version '$version' is not X.Y.Z (tags must look like v1.2.3)"
             exit 1
           fi
+          # An automatic run builds only when app code changed since the last TestFlight build
+          # (tagged ios-build-<n> by the iOS job); backend-only deploys ship no new app.
+          release=true
+          last=$(git tag -l 'ios-build-*' --sort=-v:refname | head -n1)
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" && -n "$last" ]] &&
+            git diff --quiet "$last" "$sha" -- apps/web apps/mobile packages package.json bun.lock; then
+            release=false
+            echo "No app changes since $last; no new TestFlight build needed."
+          fi
           build_number=$(( RUN_NUMBER + ${OFFSET:-0} ))
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
-          echo "Releasing $version ($build_number)"
+          {
+            echo "version=$version"
+            echo "build_number=$build_number"
+            echo "sha=$sha"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $version ($build_number) from $sha: $release"
 
   ios:
     name: iOS -> TestFlight
     needs: version
-    if: github.event_name == 'push' || inputs.platforms != 'android'
+    if: needs.version.outputs.release == 'true' && inputs.platforms != 'android'
     # Capacitor 9 needs Xcode 27; GitHub ships it only on the xcode-27 image (macOS 27, arm64).
+    # That pool is small: Retry iOS Runner re-runs this job when no machine picks it up.
     runs-on: xcode-27
+    permissions:
+      contents: write # tags the built commit ios-build-<n>
     env:
       VERSION: ${{ needs.version.outputs.version }}
       BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
@@ -116,6 +158,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
 
       - name: Select newest Xcode 27+ (Capacitor 9)
@@ -262,6 +305,14 @@ jobs:
           xcrun altool --upload-app --type ios --file "$ipa" \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
 
+      - name: Tag the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/ios-build-$BUILD_NUMBER" \
+            -f sha="$SHA" > /dev/null || echo "::warning::Could not tag ios-build-$BUILD_NUMBER"
+
       - name: Keep the IPA and dSYMs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -277,6 +328,52 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
           rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP/release.mobileprovision" \
             apps/mobile/ios/App/App/GoogleService-Info.plist
+
+  testflight:
+    name: TestFlight testers
+    needs: [version, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write "What to Test" from the app changes since the last build
+        run: |
+          git fetch -q --tags origin
+          prev=$(git tag -l 'ios-build-*' --sort=-v:refname | grep -vx "ios-build-$BUILD_NUMBER" | head -n1 || true)
+          range=${prev:+$prev..HEAD}
+          changes=$(git log --no-merges --format='- %s' "${range:--10}" -- apps/web apps/mobile packages \
+            | sed -E 's/ \(#[0-9]+\)$//' | head -n 15)
+          {
+            echo "WHATS_NEW<<EOF"
+            echo "Build $VERSION ($BUILD_NUMBER)."
+            if [[ -n "$changes" ]]; then echo; echo "Changes:"; echo "$changes"; fi
+            echo
+            echo "Please check that sign-in, your league, and Apple Health sync (steps, sleep, workouts, active and Zone 2 minutes) work, and send feedback from TestFlight."
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Wait for processing, add to tester groups, submit for Beta App Review
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+          BUNDLE_ID: com.playscrimmage.app
+          BETA_GROUPS: ${{ vars.TESTFLIGHT_GROUPS || 'Friends' }}
+          PROCESSING_TIMEOUT_MIN: "60"
+        run: |
+          export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          echo "$ASC_KEY_P8_B64" | base64 --decode > "$ASC_KEY_PATH"
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          python3 -I scripts/testflight-distribute.py
 
   android:
     name: Android -> Play internal (draft)
@@ -311,6 +408,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
 
       - name: Set up Node.js 26
