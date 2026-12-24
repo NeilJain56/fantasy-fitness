@@ -23,8 +23,8 @@ import {
   connectButtonLabel,
   isBrandComingSoon,
   isBrandPlatformMismatch,
-  WATCH_BRANDS,
   watchBrandName,
+  watchBrandsFor,
   watchSetupTip,
 } from "../lib/watch-brands.js";
 
@@ -126,7 +126,7 @@ export function WatchConnectPanel({
         style={{ display: "flex", flexDirection: "column", gap: "12px" }}
       >
         <fieldset className="watch-brand-grid" aria-label="Supported watches">
-          {WATCH_BRANDS.map((brand) => {
+          {watchBrandsFor(platform).map((brand) => {
             const isSelected = brand.id === selectedBrand;
             const showConnected = isSelected && isConnected && native;
             const soon = isBrandComingSoon(brand.id, platform);

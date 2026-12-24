@@ -22,8 +22,8 @@ import {
   healthHubName,
   isBrandComingSoon,
   isBrandPlatformMismatch,
-  WATCH_BRANDS,
   watchBrandName,
+  watchBrandsFor,
   watchSetupTip,
 } from "../lib/watch-brands.js";
 
@@ -193,7 +193,7 @@ export function SetupWalkthrough({
               Which watch do you use?
             </h1>
             <div className="walkthrough-tiles" role="radiogroup" aria-label="Your watch">
-              {WATCH_BRANDS.map((b) => {
+              {watchBrandsFor(platform).map((b) => {
                 const Icon = brandIcon(b.id);
                 const selected = b.id === selectedBrand;
                 const soon = isBrandComingSoon(b.id, platform);

@@ -1,7 +1,7 @@
 import type { PlayoffSeedMatchup } from "@fantasy-fitness/scoring-engine";
 import { LEAGUE_MEDIAN_OPPONENT_ID } from "@fantasy-fitness/scoring-engine";
 import { describe, expect, it } from "vitest";
-import { isUnresolvedBracketBye } from "./StandingsView.js";
+import { isUnresolvedBracketBye, reportNameMailto } from "./StandingsView.js";
 import {
   extractShieldInitials,
   formatSleepDuration,
@@ -95,5 +95,13 @@ describe("Broadcast TeamShield, Lineup Slots & Playoff Bye Display", () => {
     };
     expect(isUnresolvedBracketBye(unresolvedSemifinal)).toBe(true);
     expect(isUnresolvedBracketBye(advancedSemifinal)).toBe(false);
+  });
+});
+
+describe("reportNameMailto", () => {
+  it("mails support with only the league id", () => {
+    const href = reportNameMailto("lg_abc");
+    expect(href.startsWith("mailto:support@playscrimmage.com?subject=")).toBe(true);
+    expect(decodeURIComponent(href)).toContain("League ID: lg_abc");
   });
 });

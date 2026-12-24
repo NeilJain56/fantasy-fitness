@@ -16,6 +16,14 @@ export const WATCH_BRANDS: readonly WatchBrandMeta[] = [
   { id: "whoop", name: "WHOOP" },
 ];
 
+/**
+ * The watches to offer on this platform. Pixel Watch pairs only with Android, so the iOS app
+ * doesn't list it at all (App Review rejects iOS apps that point to other platforms).
+ */
+export function watchBrandsFor(platform: NativePlatformName): readonly WatchBrandMeta[] {
+  return platform === "ios" ? WATCH_BRANDS.filter((b) => b.id !== "pixel_watch") : WATCH_BRANDS;
+}
+
 export function watchBrandName(brand: WatchBrandId): string {
   return WATCH_BRANDS.find((b) => b.id === brand)?.name ?? "Watch";
 }

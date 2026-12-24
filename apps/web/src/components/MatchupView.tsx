@@ -719,7 +719,7 @@ export function MatchupView({
                     <p className="small muted" style={{ marginTop: 0 }}>
                       Every lineup locks weekly on your league&apos;s {detail.league.timezone}{" "}
                       Mon–Sun calendar. All scores sync automatically through the day from your
-                      watch via Apple Health or Health Connect.
+                      watch through your phone&apos;s health app.
                     </p>
                     <div className="table-scroll">
                       <table className="data-table">
