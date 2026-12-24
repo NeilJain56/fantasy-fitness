@@ -1,6 +1,6 @@
 # Scrimmage: App Store listing
 
-Character limits are Apple's. Approved by Neil on 2026-12-23.
+Character limits are Apple's. Approved by Neil on 2026-12-23. 2026-12-24: removed the Android/Pixel Watch line (guideline 2.3.10) and the scoring-style sentence (the app has one scoring style), and pointed Support URL at /support.
 
 ## App name (30 max)
 
@@ -21,7 +21,7 @@ Fantasy football, but you're the player.
 Scrimmage turns staying fit into a season-long league with your friends. Every week you face one league mate head to head, and the points come from what you actually did: your steps, your sleep, your workouts. Win the week, climb the standings, make the playoffs.
 
 NO MANUAL TRACKING
-Connect your watch once through Apple Health and you're done. Scrimmage reads your data in the background and scores it automatically. Nothing to log, no photos to upload, no honor system. Works with Apple Watch, Garmin and WHOOP. Pixel Watch is coming with the Android app.
+Connect your watch once through Apple Health and you're done. Scrimmage reads your data in the background and scores it automatically. Nothing to log, no photos to upload, no honor system. Works with Apple Watch, Garmin and WHOOP.
 
 WHAT EARNS POINTS
 • Steps: points for every 1,000 steps, with a daily cap
@@ -30,7 +30,7 @@ WHAT EARNS POINTS
 • Active: minutes from recorded workouts, plus a bonus for a 20-minute session
 • Streak: a weekly bonus for moving on 5 or more days
 • Cardio: a weekly bonus when your resting heart rate trends down
-Every category is capped, so a marathoner can't run away with it and a lifter still has a fair shot. Leagues pick a scoring style: All-Around, Strength & Gym, Endurance & Cardio or Casual.
+Every category is capped, so a marathoner can't run away with it and a lifter still has a fair shot.
 
 ALLY FLEX
 Each week the league draws you a random ally, never your opponent. Pick one of their categories and bank half of its points. Your friends' good weeks help you too.
@@ -66,7 +66,7 @@ Apple says not to use other companies' brand names (Garmin, WHOOP, Apple Watch) 
 | Primary category | Health & Fitness |
 | Secondary category | Sports |
 | Price | Free |
-| Support URL | https://playscrimmage.com |
+| Support URL | https://playscrimmage.com/support |
 | Marketing URL | https://playscrimmage.com |
 | Privacy policy URL | https://playscrimmage.com/privacy |
 | Copyright | 2026 Neil Jain |
