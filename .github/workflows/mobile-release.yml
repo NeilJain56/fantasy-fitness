@@ -5,10 +5,15 @@ name: Mobile Release
 # Version = the tag without "v" (v1.2.0 -> 1.2.0) or the `version` input; build number =
 # github.run_number + vars.BUILD_NUMBER_OFFSET (default 0).
 #
+# The iOS job needs GitHub's xcode-27 image, which has little capacity. Retry iOS Runner re-runs it
+# when no runner picked it up; when GitHub still has none, release from a Mac with Xcode 27 instead:
+#   scripts/release-ios-local.sh 1.0.0
+#
 # Required configuration:
 #   Repository variables:
 #     APPLE_TEAM_ID                      10-character Apple Developer team id
 #     BUILD_NUMBER_OFFSET (optional)     added to run_number if builds were uploaded by hand before
+#                                        (scripts/release-ios-local.sh bumps it automatically)
 #   iOS secrets:
 #     IOS_GOOGLE_SERVICE_INFO_PLIST_B64  base64 of GoogleService-Info.plist (Firebase iOS app)
 #     IOS_DIST_CERT_P12_B64              base64 of the Apple Distribution certificate (.p12)
