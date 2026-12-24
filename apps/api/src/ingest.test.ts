@@ -195,8 +195,19 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(await useToken(phoneAgain.data.token)).toBe(200);
     expect(await useToken(ipad.data.token)).toBe(200);
 
+    // Older builds send no deviceId: they replace only their own (deviceId-less) tokens and never
+    // revoke a newer install's token.
+    const legacy = await mint({ label, replaceExistingWithLabel: true });
+    expect(legacy.status).toBe(201);
+    const legacyAgain = await mint({ label, replaceExistingWithLabel: true });
+    expect(legacyAgain.data.rotatedTokenIds).toEqual([legacy.data.tokenId]);
+    expect(await useToken(legacy.data.token)).toBe(401);
+    expect(await useToken(legacyAgain.data.token)).toBe(200);
+    expect(await useToken(phoneAgain.data.token)).toBe(200);
+    expect(await useToken(ipad.data.token)).toBe(200);
+
     // Reinstalls create new deviceIds; at the limit the least recently used app token is retired.
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 7; i++) {
       expect((await mint({ label: `Shortcut ${i}` })).status).toBe(201);
     }
     const reinstall = await mint({
@@ -207,11 +218,6 @@ describe("Ingestion & Personal Sync Token HTTP API", () => {
     expect(reinstall.status).toBe(201);
     expect(reinstall.data.rotatedTokenIds).toHaveLength(1);
     expect(await useToken(reinstall.data.token)).toBe(200);
-
-    // Older builds send no deviceId and still replace every token with the label.
-    const legacy = await mint({ label, replaceExistingWithLabel: true });
-    expect(legacy.status).toBe(201);
-    expect(await useToken(reinstall.data.token)).toBe(401);
   });
 
   it("supports idempotent upsert updates, watch > historical manual precedence, and lastUsedAt updates", async () => {
