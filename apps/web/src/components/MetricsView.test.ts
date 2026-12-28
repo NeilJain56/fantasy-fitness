@@ -1,6 +1,13 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+
+// The league fixture builds "this week" from the real clock at import time. On a Monday the week
+// has no synced days yet, so pin the clock to a Thursday before the fixture loads.
+vi.hoisted(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-17T17:00:00.000Z"));
+});
 import {
   FIXTURE_USER_ID,
   fixtureDetail,
