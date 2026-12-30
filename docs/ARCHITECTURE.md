@@ -37,7 +37,7 @@
 
 All routes live in `apps/api/src/server.ts` and `apps/api/src/routes/{leagues,ingest,oauth}.ts`.
 
-- **Public:** `GET/HEAD /api/health` (also `/healthz`; reports `store`), `GET/HEAD /api/config/public`, `POST /api/client-errors`, `POST /api/leagues/invites/preview`.
+- **Public:** `GET/HEAD /api/health` (also `/healthz`; reports `store`), `GET/HEAD /api/config/public`, `POST /api/client-errors`, `POST /api/leagues/invites/preview`, `POST /api/app-updates` and `GET /api/app-updates/bundles/{version}.zip` (over-the-air web bundles for the native apps; off unless `APP_UPDATES_ENABLED=true`, see [`MOBILE_RELEASE_GUIDE.md`](./MOBILE_RELEASE_GUIDE.md#7-over-the-air-web-updates)).
 - **Profile and account:** `GET/PATCH /api/me/profile`, `GET /api/me/sync-status`, `GET /api/me/metrics`, `DELETE /api/me/data` (body `{ "confirm": "DELETE_MY_DATA" }`), `DELETE /api/me/account` (body `{ "confirm": "DELETE_MY_ACCOUNT" }`).
 - **Ingest:** `POST /api/ingest/metrics`, `POST /api/ingest/native-raw`; sync tokens via `GET/POST /api/tokens/ingest` and `DELETE /api/tokens/ingest/{tokenId}` (max 10 active per user, rotation by label). `POST /api/dev/mock-watch-sync` exists only when `ENABLE_MOCK_WATCH=true` (staging).
 - **Leagues:** `GET/POST /api/leagues`, `POST /api/leagues/join`, `GET/PATCH/DELETE /api/leagues/{id}`, `PATCH …/members/me`, `POST …/members/{uid}/drop`, `POST …/lock-schedule`, `POST …/leave`, `POST …/share-invite` and `…/share-invite/reset`, `GET/POST …/invites`, `DELETE …/invites/{inviteId}`, `POST …/rulesets`, `PUT …/weeks/{n}/ally-pick`, `POST …/weeks/{n}/ir-pass`, `GET …/ir-preview`, `GET …/weeks/{n}/matchups`, `GET …/standings`.
@@ -85,7 +85,7 @@ All routes live in `apps/api/src/server.ts` and `apps/api/src/routes/{leagues,in
 
 - Project `dynamic-arcade-d5zxv`, region `us-east1`. Each service runs as its own service account with Firestore access limited to its own database (prod may still be switching over to `ff-prod-run`).
 - One service serves all three hosts. `CANONICAL_SITE_DOMAIN` (a plain hostname) selects the domain; unset means `playscrimmage.com`. Staging sets `CANONICAL_SITE_DOMAIN=fantasyfitness.club` and `ENABLE_MOCK_WATCH=true`.
-- Other runtime configuration: `FIREBASE_PROJECT_ID` (required on Cloud Run), `FIRESTORE_DATABASE_ID`, `FIREBASE_WEB_*` (public web config), `EDGE_SHARED_SECRET`, `PUBLIC_BASE_URL`, optional `PUBLIC_IOS_APP_URL` / `PUBLIC_ANDROID_APP_URL` (store links in `/app-config.js`), `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (Universal Links / App Links), `CORS_ALLOWED_ORIGINS`.
+- Other runtime configuration: `FIREBASE_PROJECT_ID` (required on Cloud Run), `FIRESTORE_DATABASE_ID`, `FIREBASE_WEB_*` (public web config), `EDGE_SHARED_SECRET`, `PUBLIC_BASE_URL`, optional `PUBLIC_IOS_APP_URL` / `PUBLIC_ANDROID_APP_URL` (store links in `/app-config.js`), `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (Universal Links / App Links), `CORS_ALLOWED_ORIGINS`, `APP_UPDATES_ENABLED` (over-the-air web updates; off by default).
 - The support email is `support@playscrimmage.com` everywhere. Staging mobile builds set `VITE_API_BASE_URL=https://app.fantasyfitness.club`; prod builds leave it unset.
 
 ### Edge router (Cloudflare)

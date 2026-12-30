@@ -7,6 +7,7 @@
 #   - packages/*/{package.json,dist}, apps/api/{package.json,dist}
 #   - apps/web/dist and apps/marketing/dist (served by the API), with their package.json files so
 #     the Bun workspace resolves
+#   - apps/web/ota/{prod,staging}: over-the-air web bundles for the native apps
 #   - production node_modules for @fantasy-fitness/api only
 #
 # Usage: scripts/build-deploy-dir.sh [dest]   (default: .deploy)
@@ -52,6 +53,9 @@ done
 copy_dist apps/api
 copy_dist apps/web
 copy_dist apps/marketing
+
+# Over-the-air web bundles for the native apps, served by the API (apps/api/src/app-updates.ts).
+"$repo_root/scripts/build-ota-bundles.sh" "$dest/apps/web/ota"
 
 # Production dependencies of the API only (not the web app's browser packages, which are already
 # bundled into apps/web/dist). The lockfile is the repo's, so versions match CI exactly.

@@ -158,13 +158,41 @@ npx cap sync
 
 Then open `apps/mobile/ios/App/App.xcodeproj` in Xcode, or run `./gradlew bundleRelease` (or `assembleDebug`) in `apps/mobile/android`.
 
-## 7. End-User Watch Setup
+## 7. Over-the-air web updates
+
+From 1.0.1, the apps can pick up a new web bundle (the React app in `apps/web`) without an App Store or Play release, using [`@capgo/capacitor-updater`](https://github.com/Cap-go/capacitor-updater) against our own API. Nothing goes to Capgo's servers (`statsUrl` and `channelUrl` are empty).
+
+**How it works**
+
+- Every deploy stages two zips of the web app with `scripts/build-ota-bundles.sh` (called by `scripts/build-deploy-dir.sh`): `apps/web/ota/prod` (as built) and `apps/web/ota/staging` (rebuilt with `VITE_API_BASE_URL=https://app.fantasyfitness.club`, like staging app builds). Each has a `manifest.json` with the version and SHA-256. The deploy workflow serves both from a local copy and checks them before deploying.
+- Bundle versions are `web-L<nativeLevel>-<commit unix time>-<short sha>` (`scripts/ota-version.sh`). `apps/mobile/capacitor.config.ts` stamps the app's built-in bundle the same way at `cap sync`.
+- The app checks `POST <app origin>/api/app-updates` each time it comes to the foreground (`apps/api/src/app-updates.ts`). The API offers its bundle only if `APP_UPDATES_ENABLED=true`, the native level matches, and the bundle's commit is newer than what the phone has. So a rollback or a newer App Store build never downgrades anyone.
+- The app downloads in the background, checks the SHA-256, and switches the next time it goes to the background (`autoUpdate: "atBackground"`), so the screen never reloads mid-use.
+- After switching, the web app calls `notifyAppReady()` once it renders (`AppReadySignal`). If that doesn't happen within 10 s the plugin rolls back to the previous bundle, deletes the bad one, and won't install that version again.
+- A new App Store build drops downloaded bundles and starts from its own built-in one (`resetWhenUpdate`).
+
+**Turning it on** (only after a build with the plugin, 1.0.1 or later, is live):
+
+```bash
+gcloud run services update fantasy-fitness-staging --update-env-vars APP_UPDATES_ENABLED=true --region us-east1 --project dynamic-arcade-d5zxv
+gcloud run services update fantasy-fitness --update-env-vars APP_UPDATES_ENABLED=true --region us-east1 --project dynamic-arcade-d5zxv
+```
+
+From then on, every production deploy reaches installed apps within a launch or two. **Kill switch:** set `APP_UPDATES_ENABLED=false` (phones keep the bundle they have, and get no new ones). To undo a bad bundle that renders but misbehaves, deploy a fix. A newer commit always wins.
+
+**When native code changes** (any change to `apps/mobile/package.json` dependencies, Capacitor plugins or native files the web app relies on): raise `nativeLevel` in `apps/mobile/ota.json` in the same PR and ship a new store build. Web bundles from that commit on only reach binaries with the new level; older binaries keep the last compatible bundle until they update from the store. The `apps/mobile/ota.json` test fails when the dependencies change without updating `nativeDependencyHash`, as a reminder.
+
+**What can't go over the air:** native code, plugins, permissions, entitlements, widgets, icons, the launch screen and anything in `Info.plist` / `AndroidManifest.xml`. App Store rules (guideline 2.5.2) also require that updates don't change the app's main purpose. Bug fixes, copy, layout and features built from existing native plugins are fine.
+
+**Testing locally:** run the API with `APP_UPDATES_ENABLED=true APP_UPDATES_DIR=<dir with bundle.zip + manifest.json> APP_UPDATES_BASE_URL=http://localhost:8787 PORT=8787`, and build the app after `OTA_UPDATE_URL=http://localhost:8787/api/app-updates npx cap sync ios` (plain http is allowed only for localhost). Re-run `npx cap sync` without it before a real build.
+
+## 8. End-User Watch Setup
 
 - **Apple Watch (iPhone):** choose Apple Watch → Connect → allow read-only Apple Health access.
 - **Garmin (iOS or Android):** in Garmin Connect, turn on sharing to Apple Health or Health Connect, then Connect.
 - **Pixel Watch (Android):** make sure the Pixel Watch app syncs to Health Connect, then Connect.
 - **WHOOP (iOS or Android):** turn on sharing to Apple Health or Health Connect (keep Steps on for step scoring), then Connect.
 
-## 8. Open Follow-Ups
+## 9. Open Follow-Ups
 
 - **Sign-out token revocation:** signing out clears the device's local sync token but does not revoke it on the server (disconnecting the watch does). Consider revoking on sign-out for shared devices.

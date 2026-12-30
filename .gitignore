@@ -52,3 +52,6 @@ google-services.json
 # OS & Logs
 .DS_Store
 *.log
+
+# Over-the-air bundles are staged into .deploy only
+apps/web/ota/

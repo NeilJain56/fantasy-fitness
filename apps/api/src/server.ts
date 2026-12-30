@@ -1,8 +1,17 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname, extname, posix, relative, resolve, sep } from "node:path";
+import { dirname, extname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_SCORING_RULESET } from "@fantasy-fitness/scoring-engine";
+import {
+  APP_UPDATE_BUNDLE_PREFIX,
+  APP_UPDATES_PATH,
+  appUpdateResponseBody,
+  decideAppUpdate,
+  loadOtaManifest,
+  MAX_APP_UPDATE_BODY_BYTES,
+  tryServeAppUpdateBundle,
+} from "./app-updates.js";
 import type { AuthVerifier } from "./auth.js";
 import {
   type CanonicalHosts,
@@ -366,6 +375,8 @@ export interface AppServerOptions {
   env?: NodeJS.ProcessEnv | undefined;
   /** Per-IP abuse limits; `false` turns them off (tests that replay many requests). */
   rateLimits?: readonly RateLimitRule[] | false | undefined;
+  /** Folder holding `prod/` and `staging/` over-the-air web bundles (see app-updates.ts). */
+  appUpdatesRoot?: string | null | undefined;
 }
 
 function sanitizeOptionalHttpsUrl(
@@ -388,6 +399,24 @@ function sanitizeOptionalHttpsUrl(
   } catch {
     return null;
   }
+}
+
+/**
+ * APP_UPDATES_BASE_URL lets a local test server hand out plain-http bundle links
+ * (http://localhost or 127.0.0.1 only); deployed services always use their https app origin.
+ */
+function resolveLocalUpdateBaseUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const local = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    if (parsed.protocol === "https:" || (parsed.protocol === "http:" && local))
+      return parsed.origin;
+  } catch {
+    // Ignored: fall back to the app origin.
+  }
+  return null;
 }
 
 /**
@@ -677,6 +706,19 @@ export function createAppServer(options: AppServerOptions = {}): Server {
       ? null
       : createRateLimitGuard(options.rateLimits ?? DEFAULT_RATE_LIMIT_RULES);
   const storeKind = store instanceof InMemoryAppStore ? "memory" : "firestore";
+  // Over-the-air web updates: this service offers the bundle built for its own environment.
+  const appUpdatesEnabled = serverEnv.APP_UPDATES_ENABLED === "true";
+  const otaManifest = loadOtaManifest(
+    serverEnv.APP_UPDATES_DIR?.trim() ||
+      (options.appUpdatesRoot
+        ? join(
+            options.appUpdatesRoot,
+            canonicalHosts.site === "playscrimmage.com" ? "prod" : "staging",
+          )
+        : null),
+  );
+  const appUpdateBundleBaseUrl =
+    resolveLocalUpdateBaseUrl(serverEnv.APP_UPDATES_BASE_URL) ?? canonicalHosts.appOrigin;
 
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
@@ -865,6 +907,26 @@ export function createAppServer(options: AppServerOptions = {}): Server {
         );
         res.writeHead(204, { "cache-control": "no-store" });
         res.end();
+        return;
+      }
+
+      if (method === "POST" && pathname === APP_UPDATES_PATH) {
+        const body = await readJsonBody(req, { maxBytes: MAX_APP_UPDATE_BODY_BYTES });
+        const answer = decideAppUpdate(body, otaManifest, {
+          enabled: appUpdatesEnabled,
+          bundleBaseUrl: appUpdateBundleBaseUrl,
+        });
+        sendJson(res, 200, appUpdateResponseBody(answer));
+        return;
+      }
+
+      if (
+        (method === "GET" || method === "HEAD") &&
+        pathname.startsWith(APP_UPDATE_BUNDLE_PREFIX)
+      ) {
+        if (!tryServeAppUpdateBundle(res, method, pathname, otaManifest, appUpdatesEnabled)) {
+          sendJsonOrHead(res, method, 404, { error: "Not found", code: "NOT_FOUND" });
+        }
         return;
       }
 
@@ -1117,6 +1179,7 @@ if (isEntrypoint) {
     firebaseConfig,
     staticDir,
     marketingStaticDir,
+    appUpdatesRoot: resolve(dirname(fileURLToPath(import.meta.url)), "../../web/ota"),
   });
   server.listen(port, host, () => {
     const displayHost = host === "127.0.0.1" ? "localhost" : host;
