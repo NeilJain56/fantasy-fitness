@@ -7,7 +7,7 @@
 - **2026-12-20:** The public demo sandbox was removed; staging (sample data) and production replace it ([`specs/remove-demo.md`](./specs/remove-demo.md)).
 - **Next release, iOS 1.0.1** (submit once 1.0.0 is approved and live; never swap a build into a pending review):
   - [ ] Home Screen widget: a WidgetKit extension showing this week's matchup score and/or today's progress. Data passes from the app through a shared App Group. Pick which to show before building.
-  - [ ] Over-the-air web updates (a Capacitor live-update plugin such as Capgo or Ionic Appflow), so later web-only UI fixes reach the app without App Review. Native changes (widgets, plugins, permissions) still need a reviewed build.
+  - [x] Over-the-air web updates: self-hosted `@capgo/capacitor-updater` served by our API (PR pending; see [`MOBILE_RELEASE_GUIDE.md`](./MOBILE_RELEASE_GUIDE.md#7-over-the-air-web-updates)). Ships in the 1.0.1 build; turn on `APP_UPDATES_ENABLED` only once 1.0.1 is live.
 - Entries below are a historical log: URLs, service names and features in them describe the state at the time.
 
 ---

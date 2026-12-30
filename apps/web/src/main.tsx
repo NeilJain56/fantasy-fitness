@@ -12,6 +12,7 @@ import "@fontsource/nunito/800.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
+import { AppReadySignal } from "./components/AppReadySignal.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { installGlobalErrorHandlers } from "./lib/client-errors.js";
 import "./styles.css";
@@ -25,6 +26,7 @@ if (rootElement) {
     <StrictMode>
       <ErrorBoundary>
         <App />
+        <AppReadySignal />
       </ErrorBoundary>
     </StrictMode>,
   );

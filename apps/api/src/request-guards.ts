@@ -221,6 +221,19 @@ export const DEFAULT_RATE_LIMIT_RULES: readonly RateLimitRule[] = [
     windowMs: 60_000,
     matches: (m, p) => m === "POST" && p === "/api/client-errors",
   },
+  {
+    // Native apps check on each foreground; a phone stays far below this.
+    name: "app-updates",
+    limit: 60,
+    windowMs: 60_000,
+    matches: (m, p) => m === "POST" && p === "/api/app-updates",
+  },
+  {
+    name: "app-update-bundles",
+    limit: 20,
+    windowMs: 60_000,
+    matches: (m, p) => (m === "GET" || m === "HEAD") && p.startsWith("/api/app-updates/bundles/"),
+  },
 ];
 
 export function createRateLimitGuard(rules: readonly RateLimitRule[]) {

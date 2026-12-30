@@ -112,6 +112,35 @@ jobs:
           fi
           echo "Local check passed: /api/health=200, /api/me/profile=401"
 
+      - name: Check the over-the-air web bundles locally
+        # Updates stay off on the real services until APP_UPDATES_ENABLED=true is set on them; this
+        # turns them on for a local copy only, to prove the staged bundles are served intact.
+        working-directory: .deploy
+        run: |
+          for env in prod staging; do
+            domain=$([[ $env == prod ]] && echo playscrimmage.com || echo fantasyfitness.club)
+            APP_UPDATES_ENABLED=true CANONICAL_SITE_DOMAIN=$domain PORT=18081 \
+              node apps/api/dist/server.js > "$RUNNER_TEMP/ota-$env.log" 2>&1 &
+            pid=$!
+            for _ in $(seq 1 30); do
+              curl --silent --fail --output /dev/null http://127.0.0.1:18081/api/health && break
+              sleep 1
+            done
+            version=$(jq -r .version "apps/web/ota/$env/manifest.json")
+            sha=$(jq -r .sha256 "apps/web/ota/$env/manifest.json")
+            level=$(jq -r .nativeLevel "apps/web/ota/$env/manifest.json")
+            answer=$(curl --silent -X POST http://127.0.0.1:18081/api/app-updates \
+              -d "{\"platform\":\"ios\",\"app_id\":\"com.playscrimmage.app\",\"version_build\":\"web-L${level}-1-0000000\",\"version_name\":\"builtin\"}")
+            got=$(curl --silent --fail "http://127.0.0.1:18081/api/app-updates/bundles/$version.zip" | sha256sum | cut -d' ' -f1)
+            kill "$pid"; wait "$pid" 2>/dev/null || true
+            if [[ $(jq -r .version <<< "$answer") != "$version" || $(jq -r .checksum <<< "$answer") != "$sha" || "$got" != "$sha" ]]; then
+              cat "$RUNNER_TEMP/ota-$env.log"
+              echo "::error::Over-the-air check failed for $env: answer=$answer, zip sha256=$got (want $sha)"
+              exit 1
+            fi
+            echo "Over-the-air check passed for $env: $version"
+          done
+
       - name: Package the deploy artifact
         id: artifact
         run: |
