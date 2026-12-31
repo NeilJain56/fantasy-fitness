@@ -22,7 +22,7 @@
     "@capgo/capacitor-health": "^9.0.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "^9.2.0",
+    "@capacitor/cli": "^9.2.1",
     "typescript": "^7.1.2"
   }
 }
