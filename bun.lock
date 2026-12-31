@@ -30,7 +30,7 @@
       "devDependencies": {
         "@fantasy-fitness/scoring-engine": "workspace:*",
         "@fontsource/barlow-condensed": "^5.3.1",
-        "@fontsource/inter": "^5.3.2",
+        "@fontsource/inter": "^6.0.1",
         "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.4.0",
@@ -54,7 +54,7 @@
         "@fantasy-fitness/connectors": "workspace:*",
         "@fantasy-fitness/scoring-engine": "workspace:*",
         "@fontsource/barlow-condensed": "^5.3.1",
-        "@fontsource/inter": "^5.3.2",
+        "@fontsource/inter": "^6.0.1",
         "@fontsource/nunito": "^5.3.1",
         "firebase": "^13.5.1",
         "lucide-react": "^1.95.0",
@@ -223,7 +223,7 @@
 
     "@fontsource/barlow-condensed": ["@fontsource/barlow-condensed@5.3.1", "", {}, "sha512-SEowCWoitdlMlYn4zSME7DcmpLwU5KFOnoyetqwJ7FowreqvUlBVIF1vD4csKU8zEcRMOlcE8yBmf0nuJKXBrg=="],
 
-    "@fontsource/inter": ["@fontsource/inter@5.3.2", "", {}, "sha512-I+pXQo1WKffhFiryhbijhnUhoTYAy5WXaAXrRWe7VzMFEKUyQEnSrbNB3IogsYpw1rD0RUNm5SzrV5CCuBMQ7w=="],
+    "@fontsource/inter": ["@fontsource/inter@6.0.1", "", {}, "sha512-OEfXjNhEHDwkhyLHPWjk3ru0vV65JPP8eL5ga9n28bENQk7YPkkSOzcHwOkuFECruvrKhT1j0a7ezGOVhdIGwg=="],
 
     "@fontsource/nunito": ["@fontsource/nunito@5.3.1", "", {}, "sha512-3/rJbalkzyF1Hj6lXnS15AJc+B8fLWLmSGtseDLYFKaNyamJXz6fMNUMbvpnkAQShRaLiS+su5t7oap4UpvlIA=="],
 
