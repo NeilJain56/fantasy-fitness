@@ -20,7 +20,7 @@
     "@fantasy-fitness/connectors": "workspace:*",
     "@fantasy-fitness/scoring-engine": "workspace:*",
     "@fontsource/barlow-condensed": "^5.3.1",
-    "@fontsource/inter": "^5.3.2",
+    "@fontsource/inter": "^6.0.1",
     "@fontsource/nunito": "^5.3.1",
     "firebase": "^13.5.1",
     "lucide-react": "^1.95.0",
