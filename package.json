@@ -23,7 +23,7 @@
     "test:rules": "npx --yes firebase-tools@16.0.1 emulators:exec --only firestore --project demo-scrimmage-rules \"vitest run --config vitest.rules.config.ts\""
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@firebase/rules-unit-testing": "^6.0.0",
     "@google-cloud/firestore": "^9.4.1",
     "@types/node": "^26.6.12",
