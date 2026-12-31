@@ -47,7 +47,7 @@
         "@capacitor-firebase/authentication": "^9.0.0",
         "@capacitor/app": "^9.0.3",
         "@capacitor/browser": "^9.0.3",
-        "@capacitor/core": "^9.2.0",
+        "@capacitor/core": "^9.2.1",
         "@capacitor/preferences": "^9.0.3",
         "@capacitor/share": "^9.0.3",
         "@capgo/capacitor-health": "^9.0.1",
@@ -109,7 +109,7 @@
 
     "@capacitor/browser": ["@capacitor/browser@9.0.3", "", { "peerDependencies": { "@capacitor/core": ">=9.0.0" } }, "sha512-qc58WrfYhTaAVZB9e8EO+QkzNoIJo2XexbOnTTkr8q/cI+qGwS5sYwfwB/SdnjBqmRCUn9uthKkxFWTEeKghUg=="],
 
-    "@capacitor/core": ["@capacitor/core@9.2.0", "", { "dependencies": { "tslib": "^2.1.0" } }, "sha512-9vQsUqeDrHHhfZPcqbgcg2X/0QEy3rzIlt6UxL2ozgSnET3ELJBDxJedMl9bHyfeCrOnEmdYBLDyuGPgEVUiWA=="],
+    "@capacitor/core": ["@capacitor/core@9.2.1", "", { "dependencies": { "tslib": "^2.1.0" } }, "sha512-yckk7ImcP0zO3Ic9bK1SMx32YN8l86Hkfd69a5jBYtwPjfjjsEWrk37vukJLw/15jrUyKkbSvEZ5IHxbXPO8+w=="],
 
     "@capacitor/preferences": ["@capacitor/preferences@9.0.3", "", { "peerDependencies": { "@capacitor/core": ">=9.0.0" } }, "sha512-osnNB4vdpMF8bqiicvm1eZ7Aujhky0yO/XzKtEplluYU7kxRUsVWX8jrQXRuPhjVh3I6OPMaPbRwDtuPbeq7kA=="],
 
